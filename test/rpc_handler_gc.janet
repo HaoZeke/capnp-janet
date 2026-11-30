@@ -72,22 +72,38 @@
 
 # A cfunction fill shares argv. Nilling the slot must drop the builder
 # root. Replacing the slot must not unroot the value stored there.
-(def nclient (capnp/rpc-connect))
-(gccollect)
-(def before (capnp/builder-ptr-live))
-(def freed-before (capnp/victim-freed))
-(for i 0 40
-  (assert (number? (capnp/rpc-call nclient 0 1 0 1 0 capnp/fill-nil))
-          "nil fill"))
-(gccollect)
-(assert (= before (capnp/builder-ptr-live))
-        (string "nil fill builders " before " -> " (capnp/builder-ptr-live)))
-(assert (number? (capnp/rpc-call nclient 0 1 0 1 0 capnp/fill-swap))
-        "swap fill")
-(gccollect)
-(assert (= freed-before (capnp/victim-freed))
-        "swap fill unrooted its replacement")
-(assert (= before (capnp/builder-ptr-live))
-        (string "swap fill builders " before " -> " (capnp/builder-ptr-live)))
+# fill-swap holds one root of its own so that unroot is visible; drop it
+# after the check. The names are looked up so a build without the hooks
+# compiles and skips this part.
+(defn hook [name]
+  (get (get (curenv) (symbol "capnp/" name)) :value))
+(def hook-live (hook "builder-ptr-live"))
+(def hook-nil (hook "fill-nil"))
+(def hook-swap (hook "fill-swap"))
+(def hook-freed (hook "victim-freed"))
+(if (and hook-live hook-nil hook-swap hook-freed)
+  (do
+    (def nclient (capnp/rpc-connect))
+    (gccollect)
+    (def before (hook-live))
+    (def freed-before (hook-freed))
+    (for i 0 40
+      (assert (number? (capnp/rpc-call nclient 0 1 0 1 0 hook-nil))
+              "nil fill"))
+    (gccollect)
+    (assert (= before (hook-live))
+            (string "nil fill builders " before " -> " (hook-live)))
+    (assert (number? (capnp/rpc-call nclient 0 1 0 1 0 hook-swap))
+            "swap fill")
+    (gccollect)
+    (assert (= freed-before (hook-freed))
+            "swap fill unrooted its replacement")
+    (assert (= before (hook-live))
+            (string "swap fill builders " before " -> " (hook-live)))
+    (hook-freed true)
+    (gccollect)
+    (assert (= (+ freed-before 1) (hook-freed))
+            "swap fill still held its root"))
+  (print "skip capnp test hooks"))
 
 (print "ok rpc handler gc")

@@ -116,12 +116,16 @@ static int builder_gc(void *p, size_t len) {
   return 0;
 }
 
+#ifdef CAPNP_JANET_TEST_HOOKS
 static int32_t builder_ptr_live;
+#endif
 
 static int builder_ptr_gc(void *p, size_t len) {
   (void)len;
   capnp_builder_ptr_wrap *w = (capnp_builder_ptr_wrap *)p;
+#ifdef CAPNP_JANET_TEST_HOOKS
   builder_ptr_live--;
+#endif
   scope_release(w->scope);
   w->scope = NULL;
   return 0;
@@ -272,7 +276,9 @@ static Janet make_builder_ptr(Janet builder_abs, const capnp_bptr_t *body,
                               builder_scope_t *scope) {
   capnp_builder_ptr_wrap *w =
       janet_abstract(&builder_ptr_type, sizeof(capnp_builder_ptr_wrap));
+#ifdef CAPNP_JANET_TEST_HOOKS
   builder_ptr_live++;
+#endif
   w->body = *body;
   w->dwords = dwords;
   w->pwords = pwords;
@@ -2056,7 +2062,10 @@ static Janet cfun_rpc_stream_finish(int32_t argc, Janet *argv) {
   return janet_wrap_nil();
 }
 
+#ifdef CAPNP_JANET_TEST_HOOKS
 static int victim_freed;
+static Janet swap_victim;
+static int swap_victim_rooted;
 
 static int victim_gc(void *p, size_t len) {
   (void)p;
@@ -2069,6 +2078,14 @@ static const JanetAbstractType victim_type = {
     .name = "capnp/root-victim",
     .gc = victim_gc,
 };
+
+static void drop_swap_victim(void) {
+  if (!swap_victim_rooted)
+    return;
+  janet_gcunroot(swap_victim);
+  swap_victim = janet_wrap_nil();
+  swap_victim_rooted = 0;
+}
 
 static Janet cfun_builder_ptr_live(int32_t argc, Janet *argv) {
   (void)argv;
@@ -2085,20 +2102,28 @@ static Janet cfun_fill_nil(int32_t argc, Janet *argv) {
   return janet_wrap_nil();
 }
 
+/* One root, taken here, is what makes a bad unroot observable. The call
+ * unroots the copies it took before the call, so this root stays. A helper
+ * that unroots the live slot drops it and the next collection frees the
+ * abstract. victim-freed drops the root once the test has checked that. */
 static Janet cfun_fill_swap(int32_t argc, Janet *argv) {
   Janet extra;
   janet_fixarity(argc, 1);
   extra = janet_wrap_abstract(janet_abstract(&victim_type, sizeof(int)));
   janet_gcroot(extra);
+  swap_victim = extra;
+  swap_victim_rooted = 1;
   argv[0] = extra;
   return janet_wrap_nil();
 }
 
 static Janet cfun_victim_freed(int32_t argc, Janet *argv) {
-  (void)argv;
-  janet_fixarity(argc, 0);
+  janet_arity(argc, 0, 1);
+  if (argc == 1 && janet_truthy(argv[0]))
+    drop_swap_victim();
   return janet_wrap_integer(victim_freed);
 }
+#endif
 
 static const JanetReg capnp_cfuns[] = {
     {"message-from-buffer", cfun_message_from_buffer,
@@ -2294,6 +2319,7 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/build-message dwords pwords fields)\n\n"
      "Build a framed root struct. fields: array of "
      "[:u16|:u32|:u64|:f64|:bool|:text off val]."},
+#ifdef CAPNP_JANET_TEST_HOOKS
     {"builder-ptr-live", cfun_builder_ptr_live,
      "(capnp/builder-ptr-live)\n\n"
      "How many capnp/builder-ptr values have not been collected."},
@@ -2304,8 +2330,10 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/fill-swap params)\n\n"
      "Parameter fill that stores a separately rooted abstract in the slot."},
     {"victim-freed", cfun_victim_freed,
-     "(capnp/victim-freed)\n\n"
-     "How many abstracts fill-swap rooted have since been collected."},
+     "(capnp/victim-freed &opt drop)\n\n"
+     "How many abstracts fill-swap rooted have since been collected. "
+     "A truthy drop unroots the one fill-swap is still holding."},
+#endif
     {NULL, NULL, NULL}};
 
 /* Embedding path: the host injects into a root env that applies no import

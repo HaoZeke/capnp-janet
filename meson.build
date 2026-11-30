@@ -121,6 +121,8 @@ capnp_eval = executable(
 # module and they never skip for want of it.
 janet_dep = dependency('janet', required: get_option('janet'))
 janet_module = []
+janet_hook_module = []
+janet_hook_path = ''
 if janet_dep.found()
   janet_module = [shared_module(
     'capnp',
@@ -130,6 +132,9 @@ if janet_dep.found()
     install: true,
     install_dir: get_option('libdir') / 'janet',
   )]
+  # Separate file: Janet imports capnp.so by name, and the installed
+  # module must not contain the test cfuns.
+  subdir('test/hooks')
 endif
 
 test_inc = include_directories('test')
@@ -544,11 +549,12 @@ if cpp_ok and capnp_rpc_dep.found() and capnp_tool.found() and capnpc_cpp.found(
     'rpc_janet_host',
     bash,
     args: [meson.project_source_root() / 'test/test_rpc_janet_host.sh'],
-    depends: [rpc_peer_server, rpc_peer_client] + janet_module,
+    depends: [rpc_peer_server, rpc_peer_client] + janet_module + janet_hook_module,
     workdir: meson.project_source_root(),
     env: {
       'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
       'CAPNP_JANET_BUILD': meson.project_build_root(),
+      'CAPNP_JANET_MODULE': janet_hook_path,
     },
     timeout: 60,
   )
