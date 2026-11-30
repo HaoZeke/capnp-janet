@@ -116,9 +116,12 @@ static int builder_gc(void *p, size_t len) {
   return 0;
 }
 
+static int32_t builder_ptr_live;
+
 static int builder_ptr_gc(void *p, size_t len) {
   (void)len;
   capnp_builder_ptr_wrap *w = (capnp_builder_ptr_wrap *)p;
+  builder_ptr_live--;
   scope_release(w->scope);
   w->scope = NULL;
   return 0;
@@ -269,6 +272,7 @@ static Janet make_builder_ptr(Janet builder_abs, const capnp_bptr_t *body,
                               builder_scope_t *scope) {
   capnp_builder_ptr_wrap *w =
       janet_abstract(&builder_ptr_type, sizeof(capnp_builder_ptr_wrap));
+  builder_ptr_live++;
   w->body = *body;
   w->dwords = dwords;
   w->pwords = pwords;
@@ -1444,9 +1448,9 @@ typedef struct {
   JanetFiber *panic_fib;
 } rpc_conn_wrap;
 
-/* janet_pcall runs the handler on its own fiber and then returns.
- * Re-raising from this fiber drops that stack unless it stays linked
- * as the child, which is what a stack trace walks. */
+/* A callback runs on its own fiber and then returns. Re-raising from
+ * this fiber drops that stack unless it stays linked as the child,
+ * which is what a stack trace walks. */
 static void attach_error_fiber(JanetFiber *fib) {
   JanetFiber *cur = janet_current_fiber();
   if (!fib || !cur || cur == fib)
@@ -1620,26 +1624,90 @@ static void require_fill(Janet fill) {
   janet_panic("capnp/rpc-call: fill must be a function");
 }
 
-/* A function goes through janet_pcall. A cfunction is invoked directly,
- * inside janet_try, because janet_unwrap_function crashes on one. */
-static JanetSignal call_fill(Janet fill, Janet arg, Janet *out, JanetFiber **fib) {
+/* janet_collect marks the root fiber only. A callback runs on a fresh
+ * fiber, or directly for a cfunction. Root the callable and its
+ * arguments before that fiber exists, and root the fiber once it does,
+ * so a collection cannot sweep them or values the callback still holds.
+ * A cfunction is handed the same argv array and may replace a slot.
+ * Copy the callable, the arguments, and the fiber before the call, and
+ * unroot those copies on every return, including an error, a yield, or
+ * a panic. Nil, booleans, and numbers are not roots: janet_gcunroot
+ * treats every value of those types as the same root. A cfunction is
+ * invoked inside janet_try, because janet_unwrap_function crashes on
+ * one. */
+static int needs_gc_root(Janet v) {
+  JanetType t = janet_type(v);
+  return t != JANET_NIL && t != JANET_BOOLEAN && t != JANET_NUMBER;
+}
+
+static void root_janet(Janet v) {
+  if (needs_gc_root(v))
+    janet_gcroot(v);
+}
+
+static void unroot_janet(Janet v) {
+  if (needs_gc_root(v))
+    janet_gcunroot(v);
+}
+
+static void root_call(Janet callable, int32_t argc, const Janet *argv) {
+  int32_t i;
+  root_janet(callable);
+  for (i = 0; i < argc; i++)
+    root_janet(argv[i]);
+}
+
+static void unroot_call(Janet callable, int32_t argc, const Janet *argv) {
+  int32_t i;
+  for (i = argc; i > 0; i--)
+    unroot_janet(argv[i - 1]);
+  unroot_janet(callable);
+}
+
+static JanetSignal call_janet(Janet callable, int32_t argc, Janet *argv,
+                              Janet *out, JanetFiber **fib) {
+  enum { k_max_argv = 8 };
+  JanetSignal sig = JANET_SIGNAL_ERROR;
+  Janet saved_callable = callable;
+  Janet saved_argv[k_max_argv];
+  Janet saved_fiber = janet_wrap_nil();
+  int have_fiber = 0;
   *fib = NULL;
-  if (janet_checktype(fill, JANET_FUNCTION))
-    return janet_pcall(janet_unwrap_function(fill), 1, &arg, out, fib);
-  if (janet_checktype(fill, JANET_CFUNCTION)) {
+  if (argc < 0 || argc > k_max_argv)
+    janet_panic("capnp/rpc: callback arity");
+  if (argc > 0)
+    memcpy(saved_argv, argv, (size_t)argc * sizeof(Janet));
+  root_call(saved_callable, argc, saved_argv);
+  if (janet_checktype(saved_callable, JANET_FUNCTION)) {
+    JanetFiber *f =
+        janet_fiber(janet_unwrap_function(saved_callable), 64, argc, argv);
+    if (!f) {
+      *out = janet_cstringv("arity mismatch");
+    } else {
+      saved_fiber = janet_wrap_fiber(f);
+      janet_gcroot(saved_fiber);
+      have_fiber = 1;
+      sig = janet_continue(f, janet_wrap_nil(), out);
+      *fib = f;
+    }
+  } else if (janet_checktype(saved_callable, JANET_CFUNCTION)) {
     JanetTryState ts;
-    JanetSignal sig = janet_try(&ts);
+    sig = janet_try(&ts);
     if (sig) {
       janet_restore(&ts);
       *out = ts.payload;
-      return sig;
+    } else {
+      *out = janet_unwrap_cfunction(saved_callable)(argc, argv);
+      janet_restore(&ts);
+      sig = JANET_SIGNAL_OK;
     }
-    *out = janet_unwrap_cfunction(fill)(1, &arg);
-    janet_restore(&ts);
-    return JANET_SIGNAL_OK;
+  } else {
+    *out = janet_cstringv("capnp/rpc: callback must be a function");
   }
-  *out = janet_cstringv("capnp/rpc-call: fill must be a function");
-  return JANET_SIGNAL_ERROR;
+  if (have_fiber)
+    janet_gcunroot(saved_fiber);
+  unroot_call(saved_callable, argc, saved_argv);
+  return sig;
 }
 
 static int rpc_fill_cb(void *ctx, const capnp_bptr_t *params) {
@@ -1648,7 +1716,7 @@ static int rpc_fill_cb(void *ctx, const capnp_bptr_t *params) {
   Janet ptr = make_scoped_ptr(params, f->dwords, f->pwords, &scope);
   Janet out;
   JanetFiber *fib = NULL;
-  JanetSignal sig = call_fill(f->fill, ptr, &out, &fib);
+  JanetSignal sig = call_janet(f->fill, 1, &ptr, &out, &fib);
   scope_close(scope);
   if (sig != JANET_SIGNAL_OK) {
     /* Leave the call unsent. The caller frees the builder, then
@@ -1782,7 +1850,7 @@ static int janet_dispatch(void *server, uint64_t interface_id, uint16_t method_i
    * The slot is a stack builder; close it when the handler returns
    * so a stashed handle cannot write into a dead frame. */
   args[3] = make_scoped_ptr(results, 0, 0, &scope);
-  sig = janet_pcall(janet_unwrap_function(w->handler), 4, args, &res, &fib);
+  sig = call_janet(w->handler, 4, args, &res, &fib);
   scope_close(scope);
   if (sig != JANET_SIGNAL_OK) {
     w->panic = 1;
@@ -1988,6 +2056,50 @@ static Janet cfun_rpc_stream_finish(int32_t argc, Janet *argv) {
   return janet_wrap_nil();
 }
 
+static int victim_freed;
+
+static int victim_gc(void *p, size_t len) {
+  (void)p;
+  (void)len;
+  victim_freed++;
+  return 0;
+}
+
+static const JanetAbstractType victim_type = {
+    .name = "capnp/root-victim",
+    .gc = victim_gc,
+};
+
+static Janet cfun_builder_ptr_live(int32_t argc, Janet *argv) {
+  (void)argv;
+  janet_fixarity(argc, 0);
+  return janet_wrap_integer(builder_ptr_live);
+}
+
+/* A fill cfunction shares argv with the caller. Clearing the slot must
+ * not keep the builder rooted, and storing another rooted abstract must
+ * not unroot that abstract. */
+static Janet cfun_fill_nil(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 1);
+  argv[0] = janet_wrap_nil();
+  return janet_wrap_nil();
+}
+
+static Janet cfun_fill_swap(int32_t argc, Janet *argv) {
+  Janet extra;
+  janet_fixarity(argc, 1);
+  extra = janet_wrap_abstract(janet_abstract(&victim_type, sizeof(int)));
+  janet_gcroot(extra);
+  argv[0] = extra;
+  return janet_wrap_nil();
+}
+
+static Janet cfun_victim_freed(int32_t argc, Janet *argv) {
+  (void)argv;
+  janet_fixarity(argc, 0);
+  return janet_wrap_integer(victim_freed);
+}
+
 static const JanetReg capnp_cfuns[] = {
     {"message-from-buffer", cfun_message_from_buffer,
      "(capnp/message-from-buffer buf)\n\n"
@@ -2182,6 +2294,18 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/build-message dwords pwords fields)\n\n"
      "Build a framed root struct. fields: array of "
      "[:u16|:u32|:u64|:f64|:bool|:text off val]."},
+    {"builder-ptr-live", cfun_builder_ptr_live,
+     "(capnp/builder-ptr-live)\n\n"
+     "How many capnp/builder-ptr values have not been collected."},
+    {"fill-nil", cfun_fill_nil,
+     "(capnp/fill-nil params)\n\n"
+     "Parameter fill that clears its argument slot."},
+    {"fill-swap", cfun_fill_swap,
+     "(capnp/fill-swap params)\n\n"
+     "Parameter fill that stores a separately rooted abstract in the slot."},
+    {"victim-freed", cfun_victim_freed,
+     "(capnp/victim-freed)\n\n"
+     "How many abstracts fill-swap rooted have since been collected."},
     {NULL, NULL, NULL}};
 
 /* Embedding path: the host injects into a root env that applies no import

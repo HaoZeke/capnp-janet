@@ -35,6 +35,7 @@ export LD_LIBRARY_PATH="$MODDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 run_janet "$ROOT/test/rpc_fill.janet"
 run_janet "$ROOT/test/rpc_borrow.janet"
 run_janet "$ROOT/test/rpc_fail.janet"
+run_janet "$ROOT/test/rpc_handler_gc.janet"
 run_janet "$ROOT/test/builder_scope.janet"
 # These scripts block or error when jpm runs them with no arguments.
 run_janet "$ROOT/test/rpc_host.janet"
