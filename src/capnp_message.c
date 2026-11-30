@@ -513,16 +513,57 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
   return resolve_word(m, seg, word, w, depth - 1, out);
 }
 
+/* True when the root pointer is a byte list, the wire form of Text and
+ * Data. readTextPointer and readDataPointer do not consult nestingLimit,
+ * and followFars does not add a check. Near, far, and double-far
+ * tags all count. Anything else keeps the struct and list check. */
+static int root_is_byte_list(const capnp_message_t *m) {
+  uint64_t w;
+  uint32_t seg, off;
+
+  if (bounds_word(m, 0, 0))
+    return 0;
+  w = read_word(m, 0, 0);
+  if (capnp_wp_kind(w) == CAPNP_WK_LIST)
+    return capnp_wp_list_esize(w) == CAPNP_SZ_BYTE;
+  if (capnp_wp_kind(w) != CAPNP_WK_FAR)
+    return 0;
+  seg = capnp_wp_far_seg(w);
+  off = capnp_wp_far_off(w);
+  if (seg_unread(m, seg))
+    return 0;
+  if (capnp_wp_far_two(w)) {
+    if (off > UINT32_MAX - 1u || bounds_word(m, seg, off) ||
+        bounds_word(m, seg, (size_t)off + 1u))
+      return 0;
+    w = read_word(m, seg, (size_t)off + 1u);
+  } else {
+    if (bounds_word(m, seg, off))
+      return 0;
+    w = read_word(m, seg, off);
+  }
+  return capnp_wp_kind(w) == CAPNP_WK_LIST &&
+         capnp_wp_list_esize(w) == CAPNP_SZ_BYTE;
+}
+
 /* The pointer word inside its parent is charged with the parent. C++
- * charges the root pointer twice: in getRootInternal and in getRoot. */
+ * charges the root pointer twice: in getRootInternal and in getRoot.
+ * getRoot does not spend a nesting level. readStructPointer and
+ * readListPointer then require nestingLimit > 0 and store one less.
+ * readTextPointer and readDataPointer skip that check, so a root byte
+ * list is landed even when depth_limit is already zero. */
 int capnp_root(capnp_message_t *m, capnp_ptr_t *out) {
+  int depth;
   if (!m || !out || m->nsegs == 0)
     return CAPNP_ERR_ARG;
   if (bounds_word(m, 0, 0))
     return CAPNP_ERR_BOUNDS;
   if (charge(m, 2))
     return CAPNP_ERR_TRAVERSAL;
-  return resolve_ptr(m, 0, 0, m->depth_limit, out);
+  depth = m->depth_limit;
+  if (depth < 1 && root_is_byte_list(m))
+    depth = 1;
+  return resolve_ptr(m, 0, 0, depth, out);
 }
 
 capnp_message_t capnp_poison_msg;

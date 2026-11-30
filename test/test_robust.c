@@ -607,6 +607,178 @@ static void test_u32_grow(void) {
         "byte size overflow");
 }
 
+/* Flat messages written by Cap'n Proto C++ 1.4.0. Text and Data report
+ * length 2 at nesting limits 0 and 1. A UInt32 list and a one-word struct
+ * throw at limit 0 and read at limit 1. Text in a struct field does too. */
+static const uint8_t k_root_text[] = {
+    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x1a, 0x00, 0x00, 0x00, 0x68, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t k_root_data[] = {
+    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x12, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t k_root_u32[] = {
+    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x14, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00};
+static const uint8_t k_root_struct[] = {
+    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t k_field_text[] = {
+    0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00,
+    0x68, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t k_far_text[] = {
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x68, 0x69, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00};
+static const uint8_t k_dfar_data[] = {
+    0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x12, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static int read_flat_root(const uint8_t *bytes, size_t n, int lim,
+                          capnp_message_t *m, capnp_ptr_t *root) {
+  int rc;
+  memset(m, 0, sizeof(*m));
+  rc = capnp_message_from_flat(m, bytes, n);
+  if (rc)
+    return rc;
+  m->depth_limit = lim;
+  return capnp_root(m, root);
+}
+
+static int byte_list_is(const capnp_ptr_t *p, const void *want, size_t n) {
+  const uint8_t *b;
+  if (p->kind != CAPNP_PK_LIST || p->esize != CAPNP_SZ_BYTE ||
+      (size_t)p->count != n || p->depth_left != 0)
+    return 0;
+  b = p->msg->segs[p->seg].data + p->word * CAPNP_WORD_BYTES;
+  return memcmp(b, want, n) == 0;
+}
+
+static void test_root_nesting_limits(void) {
+  capnp_message_t m;
+  capnp_ptr_t root, nested;
+  const char *text = NULL;
+  size_t text_len = 0;
+  int rc;
+  static const uint8_t hi[3] = {0x68, 0x69, 0x00};
+  static const uint8_t raw[2] = {0x00, 0xff};
+
+  rc = read_flat_root(k_root_text, sizeof k_root_text, 0, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, hi, 3),
+        "root text at nesting 0 is \"hi\"");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_root_text, sizeof k_root_text, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, hi, 3),
+        "root text at nesting 1 is \"hi\"");
+  capnp_message_free(&m);
+
+  rc = read_flat_root(k_root_data, sizeof k_root_data, 0, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, raw, 2),
+        "root data at nesting 0 has length 2");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_root_data, sizeof k_root_data, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, raw, 2),
+        "root data at nesting 1 has length 2");
+  capnp_message_free(&m);
+
+  rc = read_flat_root(k_far_text, sizeof k_far_text, 0, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, hi, 3),
+        "far root text at nesting 0 is \"hi\"");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_far_text, sizeof k_far_text, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, hi, 3),
+        "far root text at nesting 1 is \"hi\"");
+  capnp_message_free(&m);
+
+  rc = read_flat_root(k_dfar_data, sizeof k_dfar_data, 0, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, raw, 2),
+        "double-far root data at nesting 0 has length 2");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_dfar_data, sizeof k_dfar_data, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && byte_list_is(&root, raw, 2),
+        "double-far root data at nesting 1 has length 2");
+  capnp_message_free(&m);
+
+  rc = read_flat_root(k_root_u32, sizeof k_root_u32, 0, &m, &root);
+  CHECK(rc == CAPNP_ERR_DEPTH, "root list at nesting 0 is too deep");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_root_u32, sizeof k_root_u32, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && root.kind == CAPNP_PK_LIST &&
+            root.esize == CAPNP_SZ_FOUR && root.count == 2 &&
+            root.depth_left == 0 && capnp_list_get_u32(&root, 0, 0) == 7 &&
+            capnp_list_get_u32(&root, 1, 0) == 8,
+        "root list at nesting 1 is 7, 8");
+  capnp_message_free(&m);
+
+  rc = read_flat_root(k_root_struct, sizeof k_root_struct, 0, &m, &root);
+  CHECK(rc == CAPNP_ERR_DEPTH, "root struct at nesting 0 is too deep");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_root_struct, sizeof k_root_struct, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && root.kind == CAPNP_PK_STRUCT && root.depth_left == 0 &&
+            capnp_get_u32(&root, 0, 0) == 1,
+        "root struct at nesting 1 has x=1");
+  capnp_message_free(&m);
+
+  rc = read_flat_root(k_field_text, sizeof k_field_text, 0, &m, &root);
+  CHECK(rc == CAPNP_ERR_DEPTH, "text field at nesting 0 is too deep");
+  capnp_message_free(&m);
+  rc = read_flat_root(k_field_text, sizeof k_field_text, 1, &m, &root);
+  CHECK(rc == CAPNP_OK && root.depth_left == 0 &&
+            capnp_get_text(&root, 0, &text, &text_len) == CAPNP_OK &&
+            text_len == 2 && memcmp(text, "hi", 2) == 0 &&
+            capnp_getp(&root, 0, &nested) == CAPNP_ERR_DEPTH,
+        "text field at nesting 1 is \"hi\"");
+  capnp_message_free(&m);
+}
+
+/* Eighty nested structs: C++ reads the leaf at nesting limit 80 and
+ * rejects the same message at 79. */
+static void test_nest_chain_80(void) {
+  capnp_builder_t b;
+  capnp_bptr_t root, body, cur, slot, next;
+  uint8_t *flat = NULL;
+  size_t flen = 0;
+  capnp_message_t m = {0};
+  capnp_ptr_t p;
+  int i, rc;
+  uint8_t v = 0;
+
+  capnp_builder_init(&b);
+  CHECK(capnp_builder_root(&b, &root) == CAPNP_OK, "chain root");
+  CHECK(capnp_builder_struct(&root, 1, 1, &body) == CAPNP_OK, "chain top");
+  cur = body;
+  for (i = 0; i < 79; i++) {
+    CHECK(capnp_builder_slot(&cur, 1, 0, &slot) == CAPNP_OK, "chain slot");
+    CHECK(capnp_builder_struct(&slot, 1, 1, &next) == CAPNP_OK, "chain next");
+    cur = next;
+  }
+  CHECK(capnp_builder_set_u8(&cur, 0, 7) == CAPNP_OK, "chain leaf");
+  CHECK(capnp_builder_serialize(&b, &flat, &flen) == CAPNP_OK, "chain ser");
+  capnp_builder_free(&b);
+
+  CHECK(capnp_message_from_flat(&m, flat, flen) == CAPNP_OK, "chain parse");
+  m.depth_limit = 79;
+  rc = capnp_root(&m, &p);
+  for (i = 0; rc == CAPNP_OK && i < 79; i++)
+    rc = capnp_getp(&p, 0, &p);
+  CHECK(rc == CAPNP_ERR_DEPTH, "80-deep struct chain fails at nesting 79");
+  capnp_message_free(&m);
+
+  CHECK(capnp_message_from_flat(&m, flat, flen) == CAPNP_OK, "chain parse 80");
+  free(flat);
+  m.depth_limit = 80;
+  rc = capnp_root(&m, &p);
+  for (i = 0; rc == CAPNP_OK && i < 79; i++)
+    rc = capnp_getp(&p, 0, &p);
+  if (rc == CAPNP_OK)
+    v = capnp_get_u8(&p, 0, 0);
+  CHECK(rc == CAPNP_OK && v == 7, "80-deep struct chain reads 7 at nesting 80");
+  capnp_message_free(&m);
+}
+
 int main(void) {
   test_truncated_framing();
   test_reparse_releases_storage();
@@ -618,6 +790,8 @@ int main(void) {
   test_negative_composite_count();
   test_depth_limit_and_cycle();
   test_blob_at_depth_limit();
+  test_root_nesting_limits();
+  test_nest_chain_80();
   test_text_requires_nul();
   test_builder_offset_overflow();
   test_many_segments_roundtrip();
