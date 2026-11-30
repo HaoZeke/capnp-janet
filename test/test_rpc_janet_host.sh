@@ -36,6 +36,12 @@ run_janet "$ROOT/test/rpc_fill.janet"
 run_janet "$ROOT/test/rpc_borrow.janet"
 run_janet "$ROOT/test/rpc_fail.janet"
 run_janet "$ROOT/test/rpc_handler_gc.janet"
+run_janet "$ROOT/test/rpc_restorer.janet"
+if command -v valgrind >/dev/null 2>&1; then
+  echo "valgrind rpc-restore panic"
+  valgrind --error-exitcode=42 --quiet --leak-check=full \
+    janet "$ROOT/test/rpc_restorer.janet" unprintable
+fi
 run_janet "$ROOT/test/builder_scope.janet"
 # These scripts block or error when jpm runs them with no arguments.
 run_janet "$ROOT/test/rpc_host.janet"

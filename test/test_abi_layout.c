@@ -154,6 +154,12 @@ static void layout_64(void) {
   check_n("offsetof capnp_rpc_conn_t.bootstrap_dispatch", offsetof(capnp_rpc_conn_t, bootstrap_dispatch), 1056600);
   check_n("offsetof capnp_rpc_conn_t.send", offsetof(capnp_rpc_conn_t, send), 1056608);
   check_n("offsetof capnp_rpc_conn_t.send_ctx", offsetof(capnp_rpc_conn_t, send_ctx), 1056616);
+  check_n("sizeof capnp_rpc_capability_t", sizeof(capnp_rpc_capability_t), 16);
+  check_n("alignof capnp_rpc_capability_t", _Alignof(capnp_rpc_capability_t), 8);
+  check_n("offsetof capnp_rpc_capability_t.server",
+          offsetof(capnp_rpc_capability_t, server), 0);
+  check_n("offsetof capnp_rpc_capability_t.dispatch",
+          offsetof(capnp_rpc_capability_t, dispatch), 8);
   check_n("sizeof capnp_link_t", sizeof(capnp_link_t), 1056632);
   check_n("alignof capnp_link_t", _Alignof(capnp_link_t), 8);
   check_n("offsetof capnp_link_t.conn", offsetof(capnp_link_t, conn), 0);

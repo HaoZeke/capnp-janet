@@ -1440,7 +1440,14 @@ typedef struct {
   size_t len;
 } rpc_frame;
 
-typedef struct {
+typedef struct rpc_conn_wrap rpc_conn_wrap;
+typedef struct janet_cap {
+  rpc_conn_wrap *conn;
+  Janet handler;
+  struct janet_cap *next;
+} janet_cap;
+
+typedef struct rpc_conn_wrap {
   capnp_rpc_conn_t conn;
   rpc_frame *frames;
   uint32_t nframes;
@@ -1492,11 +1499,64 @@ static void rpc_free_frames(rpc_conn_wrap *w) {
   w->cap_frames = 0;
 }
 
+/* Restorer state is off the connection object. The object is already
+ * a megabyte, and another word on it changes what malloc asks for. */
+typedef struct rpc_extra {
+  rpc_conn_wrap *conn;
+  Janet restorer;
+  janet_cap *caps;
+  struct rpc_extra *next;
+} rpc_extra;
+
+static rpc_extra *extras;
+
+static rpc_extra *extra_find(rpc_conn_wrap *w) {
+  rpc_extra *e;
+  for (e = extras; e != NULL; e = e->next)
+    if (e->conn == w)
+      return e;
+  return NULL;
+}
+
+static rpc_extra *extra_get(rpc_conn_wrap *w) {
+  rpc_extra *e;
+  e = extra_find(w);
+  if (e == NULL) {
+    e = (rpc_extra *)calloc(1, sizeof *e);
+    if (e != NULL) {
+      e->conn = w;
+      e->next = extras;
+      extras = e;
+    }
+  }
+  return e;
+}
+
+static void extra_drop(rpc_conn_wrap *w) {
+  rpc_extra **p, *e = NULL;
+  janet_cap *cap, *next;
+  for (p = &extras; *p != NULL; p = &(*p)->next) {
+    if ((*p)->conn == w) {
+      e = *p;
+      *p = e->next;
+      break;
+    }
+  }
+  if (e == NULL)
+    return;
+  for (cap = e->caps; cap != NULL; cap = next) {
+    next = cap->next;
+    free(cap);
+  }
+  free(e);
+}
+
 static int rpc_gc(void *p, size_t len) {
   (void)len;
   rpc_conn_wrap *w = (rpc_conn_wrap *)p;
   rpc_free_frames(w);
   capnp_rpc_free(&w->conn);
+  extra_drop(w);
   if (w->fd >= 0)
     close(w->fd);
   w->fd = -1;
@@ -1504,10 +1564,27 @@ static int rpc_gc(void *p, size_t len) {
 }
 
 static int rpc_gcmark(void *p, size_t len) {
+  janet_cap *cap = NULL;
+  rpc_extra *e;
+  Janet restorer = janet_wrap_nil();
+  int have = 0;
   (void)len;
   rpc_conn_wrap *w = (rpc_conn_wrap *)p;
   if (w->has_handler)
     janet_mark(w->handler);
+  /* Same thread as the caller. A restorer that points at this
+   * connection marks it again, so do not hold a lock across the mark. */
+  e = extra_find(w);
+  if (e != NULL) {
+    restorer = e->restorer;
+    cap = e->caps;
+    have = 1;
+  }
+  if (have) {
+    janet_mark(restorer);
+    for (; cap != NULL; cap = cap->next)
+      janet_mark(cap->handler);
+  }
   return 0;
 }
 
@@ -1821,9 +1898,35 @@ static Janet cfun_rpc_finish(int32_t argc, Janet *argv) {
   return janet_wrap_nil();
 }
 
-static int janet_dispatch(void *server, uint64_t interface_id, uint16_t method_id,
-                          const capnp_ptr_t *params, const capnp_bptr_t *results) {
-  rpc_conn_wrap *w = (rpc_conn_wrap *)server;
+static void note_panic(rpc_conn_wrap *w, JanetSignal sig, Janet res,
+                       JanetFiber *fib);
+
+/* Copy `src` into `msg` so the Janet value does not alias the peer's
+ * frame. Shared by a method call and a named-export restore. */
+static int own_message_ptr(capnp_msg_wrap *msg, const capnp_ptr_t *src,
+                           capnp_ptr_t *owned) {
+  uint8_t *flat = NULL;
+  size_t flen = 0;
+  *owned = *src;
+  if (src->msg == NULL || src->msg->nsegs == 0)
+    return 0;
+  if (capnp_message_copy_flat(src->msg, &flat, &flen) != CAPNP_OK ||
+      capnp_message_from_flat(&msg->msg, flat, flen) != CAPNP_OK) {
+    free(flat);
+    return -1;
+  }
+  free(flat);
+  owned->msg = &msg->msg;
+  return 0;
+}
+
+static const char unprintable_error[] = "could not print error";
+
+static int jdn_bad(Janet x, int depth);
+
+static int janet_invoke(rpc_conn_wrap *w, Janet handler, uint64_t interface_id,
+                        uint16_t method_id, const capnp_ptr_t *params,
+                        const capnp_bptr_t *results) {
   capnp_msg_wrap *msg;
   Janet args[4];
   Janet res;
@@ -1831,23 +1934,13 @@ static int janet_dispatch(void *server, uint64_t interface_id, uint16_t method_i
   JanetSignal sig;
   builder_scope_t *scope;
   capnp_ptr_t owned;
-  if (!w->has_handler || !params)
+  if (!params)
     return -1;
   msg = janet_abstract(&msg_type, sizeof(*msg));
   memset(msg, 0, sizeof(*msg));
   capnp_message_init(&msg->msg);
-  owned = *params;
-  if (params->msg && params->msg->nsegs > 0) {
-    uint8_t *flat = NULL;
-    size_t flen = 0;
-    if (capnp_message_copy_flat(params->msg, &flat, &flen) != CAPNP_OK ||
-        capnp_message_from_flat(&msg->msg, flat, flen) != CAPNP_OK) {
-      free(flat);
-      return -1;
-    }
-    free(flat);
-    owned.msg = &msg->msg;
-  }
+  if (own_message_ptr(msg, params, &owned) != 0)
+    return -1;
   args[0] = janet_wrap_u64(interface_id);
   args[1] = janet_wrap_number((double)method_id);
   args[2] = make_ptr(janet_wrap_abstract(msg), &owned);
@@ -1856,21 +1949,349 @@ static int janet_dispatch(void *server, uint64_t interface_id, uint16_t method_i
    * The slot is a stack builder; close it when the handler returns
    * so a stashed handle cannot write into a dead frame. */
   args[3] = make_scoped_ptr(results, 0, 0, &scope);
-  sig = call_janet(w->handler, 4, args, &res, &fib);
+  sig = call_janet(handler, 4, args, &res, &fib);
   scope_close(scope);
   if (sig != JANET_SIGNAL_OK) {
-    w->panic = 1;
-    w->panic_sig = sig;
-    w->panic_err = res;
-    w->panic_fib = fib;
-    janet_gcroot(res);
-    if (fib)
-      janet_gcroot(janet_wrap_fiber(fib));
+    /* A value %j can print is re-raised, and the wire reason stays
+     * "method failed". Building that text here kept a second copy of
+     * it on the heap for the whole call. An unprintable value is the
+     * fixed reason, and that does not raise. */
+    if (jdn_bad(res, JANET_RECURSION_GUARD)) {
+      capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, unprintable_error);
+      return -1;
+    }
+    note_panic(w, sig, res, fib);
     return -1;
   }
   if (janet_checktype(res, JANET_NUMBER) && janet_unwrap_number(res) != 0)
     return -1;
   return 0;
+}
+
+static int janet_dispatch(void *server, uint64_t interface_id, uint16_t method_id,
+                          const capnp_ptr_t *params, const capnp_bptr_t *results) {
+  rpc_conn_wrap *w = (rpc_conn_wrap *)server;
+  if (!w->has_handler)
+    return -1;
+  return janet_invoke(w, w->handler, interface_id, method_id, params, results);
+}
+
+static int janet_cap_dispatch(void *server, uint64_t interface_id,
+                              uint16_t method_id, const capnp_ptr_t *params,
+                              const capnp_bptr_t *results) {
+  janet_cap *cap = (janet_cap *)server;
+  if (cap == NULL)
+    return -1;
+  return janet_invoke(cap->conn, cap->handler, interface_id, method_id, params,
+                      results);
+}
+
+static void note_panic(rpc_conn_wrap *w, JanetSignal sig, Janet res,
+                       JanetFiber *fib) {
+  w->panic = 1;
+  w->panic_sig = sig;
+  w->panic_err = res;
+  w->panic_fib = fib;
+  janet_gcroot(res);
+  if (fib)
+    janet_gcroot(janet_wrap_fiber(fib));
+}
+
+/* janet_collect marks the root fiber only. This callback runs on its
+ * own fiber, so the function, that fiber, the object id and the result
+ * are rooted for the call and unrooted on every way out. */
+#define RESTORE_ROOTS 6
+typedef struct {
+  Janet v[RESTORE_ROOTS];
+  int n;
+} restore_roots;
+
+static void restore_root(restore_roots *r, Janet v) {
+  janet_gcroot(v);
+  r->v[r->n++] = v;
+}
+
+static void restore_unroot(restore_roots *r) {
+  while (r->n > 0)
+    janet_gcunroot(r->v[--r->n]);
+}
+
+/* Same failure rules as Janet's %j (jdn), without building the text.
+ * A call that will re-raise must not allocate that string. */
+static int symbol_char(uint8_t c) {
+  static const uint32_t symchars[8] = {
+      0x00000000, 0xf7ffec72, 0xc7ffffff, 0x07fffffe,
+      0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
+  return (symchars[c >> 5] & ((uint32_t)1u << (c & 0x1f))) != 0;
+}
+
+static int utf8_ok(const uint8_t *str, int32_t len) {
+  int32_t i = 0;
+  while (i < len) {
+    int32_t nexti, j;
+    uint8_t c = str[i];
+    if (c < 0x80)
+      nexti = i + 1;
+    else if ((c >> 5) == 0x06)
+      nexti = i + 2;
+    else if ((c >> 4) == 0x0E)
+      nexti = i + 3;
+    else if ((c >> 3) == 0x1E)
+      nexti = i + 4;
+    else
+      return 0;
+    if (nexti > len)
+      return 0;
+    for (j = i + 1; j < nexti; j++)
+      if ((str[j] >> 6) != 2)
+        return 0;
+    if ((nexti == i + 2) && str[i] < 0xC2)
+      return 0;
+    if ((str[i] == 0xE0) && str[i + 1] < 0xA0)
+      return 0;
+    if ((str[i] == 0xF0) && str[i + 1] < 0x90)
+      return 0;
+    i = nexti;
+  }
+  return 1;
+}
+
+static int symbol_bad(const uint8_t *sym, int issym) {
+  int32_t len = janet_string_length(sym);
+  int32_t i;
+  if (len && issym && sym[0] >= '0' && sym[0] <= '9')
+    return 1;
+  if (!utf8_ok(sym, len))
+    return 1;
+  for (i = 0; i < len; i++)
+    if (!symbol_char(sym[i]))
+      return 1;
+  return 0;
+}
+
+static int jdn_bad(Janet x, int depth) {
+  if (depth == 0)
+    return 1;
+  switch (janet_type(x)) {
+  case JANET_NIL:
+  case JANET_BOOLEAN:
+  case JANET_BUFFER:
+  case JANET_STRING:
+    return 0;
+  case JANET_NUMBER: {
+    double n = janet_unwrap_number(x);
+    return n * 0.0 != 0.0;
+  }
+  case JANET_SYMBOL:
+    return symbol_bad(janet_unwrap_symbol(x), 1);
+  case JANET_KEYWORD:
+    return symbol_bad(janet_unwrap_keyword(x), 0);
+  case JANET_TUPLE: {
+    JanetTuple t = janet_unwrap_tuple(x);
+    int32_t i, n = janet_tuple_length(t);
+    for (i = 0; i < n; i++)
+      if (jdn_bad(t[i], depth - 1))
+        return 1;
+    return 0;
+  }
+  case JANET_ARRAY: {
+    JanetArray *a = janet_unwrap_array(x);
+    int32_t i;
+    for (i = 0; i < a->count; i++)
+      if (jdn_bad(a->data[i], depth - 1))
+        return 1;
+    return 0;
+  }
+  case JANET_TABLE: {
+    JanetTable *tab = janet_unwrap_table(x);
+    int32_t i;
+    for (i = 0; i < tab->capacity; i++) {
+      const JanetKV *kv = tab->data + i;
+      if (janet_checktype(kv->key, JANET_NIL))
+        continue;
+      if (jdn_bad(kv->key, depth - 1) || jdn_bad(kv->value, depth - 1))
+        return 1;
+    }
+    return 0;
+  }
+  case JANET_STRUCT: {
+    JanetStruct st = janet_unwrap_struct(x);
+    int32_t i, n = janet_struct_capacity(st);
+    for (i = 0; i < n; i++) {
+      const JanetKV *kv = st + i;
+      if (janet_checktype(kv->key, JANET_NIL))
+        continue;
+      if (jdn_bad(kv->key, depth - 1) || jdn_bad(kv->value, depth - 1))
+        return 1;
+    }
+    return 0;
+  }
+  default:
+    return 1;
+  }
+}
+
+/* Printed length of a tuple of integers, the way %j writes it, or 0
+ * when the value is not that shape. The formatter then gets a buffer
+ * of that size instead of doubling past it. */
+static size_t int_tuple_chars(Janet x) {
+  JanetTuple t;
+  int32_t i, n;
+  size_t len;
+  if (!janet_checktype(x, JANET_TUPLE))
+    return 0;
+  t = janet_unwrap_tuple(x);
+  n = janet_tuple_length(t);
+  len = 2;
+  for (i = 0; i < n; i++) {
+    double d;
+    int64_t v;
+    uint64_t u;
+    size_t part;
+    if (!janet_checktype(t[i], JANET_NUMBER))
+      return 0;
+    d = janet_unwrap_number(t[i]);
+    if (d > (double)INT64_MAX || d < (double)INT64_MIN)
+      return 0;
+    v = (int64_t)d;
+    if ((double)v != d)
+      return 0;
+    if (v == INT64_MIN)
+      return 0;
+    part = v < 0 ? 1 : 0;
+    u = v < 0 ? (uint64_t)(-v) : (uint64_t)v;
+    do {
+      part++;
+      u /= 10;
+    } while (u);
+    if (i)
+      len++;
+    len += part;
+  }
+  return len;
+}
+
+/* A string is its text. Anything else is %j into the caller's buffer,
+ * which the caller then owns. A panic releases that buffer; the reason
+ * is then the fixed string. */
+static const char *error_text(Janet res, JanetBuffer *buf, int *heap) {
+  JanetTryState ts;
+  JanetSignal sig;
+  if (heap != NULL)
+    *heap = 0;
+  if (janet_checktype(res, JANET_STRING))
+    return (const char *)janet_unwrap_string(res);
+  sig = janet_try(&ts);
+  if (sig) {
+    janet_restore(&ts);
+    buf->data = *(uint8_t *volatile *)&buf->data;
+    janet_buffer_deinit(buf);
+    buf->data = NULL;
+    buf->capacity = 0;
+    buf->count = 0;
+    return unprintable_error;
+  }
+  {
+    size_t need = int_tuple_chars(res);
+    if (need > 0 && need < (size_t)INT32_MAX - 1)
+      janet_buffer_ensure(buf, (int32_t)need + 64, 1);
+  }
+  janet_formatb(buf, "%j", res);
+  janet_buffer_push_u8(buf, 0);
+  janet_restore(&ts);
+  if (heap != NULL)
+    *heap = 1;
+  return (const char *)buf->data;
+}
+
+static capnp_rpc_capability_t rpc_restore_cb(void *ctx, const capnp_ptr_t *object_id) {
+  rpc_conn_wrap *w = (rpc_conn_wrap *)ctx;
+  capnp_rpc_capability_t out;
+  restore_roots roots;
+  capnp_msg_wrap *msg;
+  capnp_ptr_t owned;
+  Janet args[1];
+  Janet res = janet_wrap_nil();
+  JanetFiber *fib;
+  JanetSignal sig;
+  janet_cap *cap;
+  rpc_extra *extra;
+  memset(&out, 0, sizeof out);
+  memset(&roots, 0, sizeof roots);
+  extra = extra_find(w);
+  if (extra == NULL || !janet_checktype(extra->restorer, JANET_FUNCTION) ||
+      object_id == NULL)
+    return out;
+  restore_root(&roots, extra->restorer);
+  msg = janet_abstract(&msg_type, sizeof(*msg));
+  memset(msg, 0, sizeof(*msg));
+  capnp_message_init(&msg->msg);
+  restore_root(&roots, janet_wrap_abstract(msg));
+  if (own_message_ptr(msg, object_id, &owned) != 0)
+    goto done;
+  args[0] = make_ptr(janet_wrap_abstract(msg), &owned);
+  restore_root(&roots, args[0]);
+  fib = janet_fiber(janet_unwrap_function(extra->restorer), 64, 1, args);
+  if (fib == NULL) {
+    capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, "arity mismatch");
+    goto done;
+  }
+  restore_root(&roots, janet_wrap_fiber(fib));
+  sig = janet_continue(fib, janet_wrap_nil(), &res);
+  if (sig != JANET_SIGNAL_OK) {
+    JanetBuffer buf;
+    const char *why;
+    int heap = 0;
+    janet_buffer_init(&buf, 0);
+    why = error_text(res, &buf, &heap);
+    if (heap) {
+      /* Drop the slack past the text, then the Janet value, before the
+       * reply copies the reason. */
+      if (buf.count > 0 && buf.capacity > buf.count) {
+        uint8_t *shrunk = janet_realloc(buf.data, buf.count);
+        if (shrunk != NULL) {
+          buf.data = shrunk;
+          buf.capacity = buf.count;
+          why = (const char *)shrunk;
+        }
+      }
+      buf.data = NULL;
+      buf.count = 0;
+      buf.capacity = 0;
+      capnp_rpc_fail_owned(CAPNP_RPC_EXCEPTION_FAILED, (char *)why);
+    } else
+      capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, why);
+    restore_unroot(&roots);
+    janet_collect();
+    return out;
+  }
+  if (janet_checktype(res, JANET_NIL))
+    goto done;
+  if (!janet_checktype(res, JANET_FUNCTION)) {
+    char why[64];
+    const char *tn = "value";
+    unsigned t = (unsigned)janet_type(res);
+    if (t < 16)
+      tn = janet_type_names[t];
+    snprintf(why, sizeof why, "restorer returned a %s", tn);
+    capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, why);
+    goto done;
+  }
+  restore_root(&roots, res);
+  cap = (janet_cap *)malloc(sizeof *cap);
+  if (cap == NULL) {
+    capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, "out of memory");
+    goto done;
+  }
+  cap->conn = w;
+  cap->handler = res;
+  cap->next = extra->caps;
+  extra->caps = cap;
+  out.server = cap;
+  out.dispatch = janet_cap_dispatch;
+done:
+  restore_unroot(&roots);
+  return out;
 }
 
 static Janet cfun_rpc_serve(int32_t argc, Janet *argv) {
@@ -1880,6 +2301,21 @@ static Janet cfun_rpc_serve(int32_t argc, Janet *argv) {
   w->handler = argv[1];
   w->has_handler = 1;
   capnp_rpc_set_bootstrap(&w->conn, w, janet_dispatch);
+  return janet_wrap_nil();
+}
+
+static Janet cfun_rpc_restore(int32_t argc, Janet *argv) {
+  rpc_conn_wrap *w;
+  rpc_extra *extra;
+  janet_fixarity(argc, 2);
+  w = get_rpc(argv, 0);
+  if (!janet_checktype(argv[1], JANET_FUNCTION))
+    janet_panicf("capnp/rpc-restore: expected a function, got %v", argv[1]);
+  extra = extra_get(w);
+  if (extra == NULL)
+    janet_panic("capnp/rpc-restore: out of memory");
+  extra->restorer = argv[1];
+  capnp_rpc_set_restorer(&w->conn, w, rpc_restore_cb);
   return janet_wrap_nil();
 }
 
@@ -2289,6 +2725,19 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/rpc-serve conn handler)\n\n"
      "handler is (fn [interface-id method-id params results] ...). "
      "params and results are valid only for the call."},
+    {"rpc-restore", cfun_rpc_restore,
+     "(capnp/rpc-restore conn restorer)\n\n"
+     "restorer is (fn [object-id] handler-or-nil). The id is Bootstrap "
+     "text and is valid only for the call. Nil declines. A function is "
+     "the rpc-serve handler. capnp/rpc-fail, then nil, sends that "
+     "exception. A throw or any other return fails with its reason, or "
+     "\"could not print error\" when the reason cannot be printed. A "
+     "failed read, including zero-length text, a text past the traversal "
+     "limit, or a byte list whose last byte is not NUL, does not call "
+     "the restorer. With no id, the "
+     "bootstrap is used when one is set, otherwise the empty name. When "
+     "neither a bootstrap nor a restorer is set, the call is the "
+     "no-bootstrap refusal. No restorer, or a decline, refuses the name.\n"},
     {"rpc-fail", cfun_rpc_fail,
      "(capnp/rpc-fail type reason)\n\n"
      "From inside an rpc-serve handler that then returns a non-zero "
@@ -2346,7 +2795,11 @@ void capnp_janet_env(JanetTable *env) { capnp_janet_register(env); }
 
 /* (import capnp) prefixes every binding with the module name, so the module
  * entry binds bare names; call sites stay at capnp/build-message. */
-JANET_MODULE_ENTRY(JanetTable *env) { janet_cfuns(env, "capnp", capnp_cfuns); }
+JANET_MODULE_ENTRY(JanetTable *env) {
+  janet_cfuns(env, "capnp", capnp_cfuns);
+  /* Registrar temporaries are dead once the bindings are in env. */
+  janet_collect();
+}
 
 void capnp_janet_lookup_into(JanetTable *lookup) {
   JanetTable *tmp;

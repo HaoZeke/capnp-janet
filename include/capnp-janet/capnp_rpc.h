@@ -119,7 +119,8 @@ typedef struct capnp_rpc_question {
 } capnp_rpc_question_t;
 
 /* Provision fields stay in the connection layout. Provide and Accept
- * are answered with Unimplemented, and nothing writes these slots. */
+ * are answered with Unimplemented. The first slot holds the named-export
+ * restorer; nothing else writes these slots. */
 typedef struct capnp_rpc_provision {
   int used;
   uint64_t nonce;
@@ -213,6 +214,38 @@ CAPNP_JANET_EXPORT void capnp_rpc_free(capnp_rpc_conn_t *c);
 CAPNP_JANET_EXPORT void capnp_rpc_set_bootstrap(capnp_rpc_conn_t *c, void *server,
                              capnp_rpc_dispatch_fn dispatch);
 
+/* A capability this vat hosts. The vat does not own `server`; the
+ * caller keeps it alive while an export of it remains, the same rule
+ * as capnp_rpc_set_bootstrap. A null server is no capability. */
+typedef struct capnp_rpc_capability {
+  void *server;
+  capnp_rpc_dispatch_fn dispatch;
+} capnp_rpc_capability_t;
+
+/* Restore one Cap'n Proto 0.4 named export. `object_id` is text and
+ * is valid only for this call. An empty text is the default object
+ * id. The C callback returns the hosted server, or a null server to
+ * decline. The Janet callback returns a Janet function. A cfunction
+ * is rejected. capnp_rpc_fail during the call answers with that
+ * exception, as a restorer that throws does. */
+typedef capnp_rpc_capability_t (*capnp_rpc_restorer_fn)(
+    void *ctx, const capnp_ptr_t *object_id);
+
+/* Install that callback. With no restorer, a named Bootstrap is
+ * refused before the id text is read. With a restorer, a zero-length
+ * text is a failed Return. A text whose final byte differs from NUL
+ * is a failed Return. The callback runs once the id has been read as
+ * text, as SturdyRefRestorer<Text> does. A failed read skips the
+ * callback. When the callback declines, the answer is the exception a
+ * vat with no restorer returns for a named export. A Bootstrap with
+ * no object id uses the server from capnp_rpc_set_bootstrap when one
+ * is set. Otherwise the callback receives empty text. With neither a
+ * bootstrap nor a restorer, the answer is the exception a vat with no
+ * public interface returns. The Janet callback returns a Janet
+ * function. A cfunction is rejected. */
+CAPNP_JANET_EXPORT void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx,
+                            capnp_rpc_restorer_fn restore);
+
 /* Export a capability, or return the id it already holds; -1 when full. */
 CAPNP_JANET_EXPORT int capnp_rpc_export(capnp_rpc_conn_t *c, void *server,
                      capnp_rpc_dispatch_fn dispatch);
@@ -293,6 +326,10 @@ enum {
  * Without it the exception is "method failed" of type failed. Returns
  * -1 outside a dispatch. */
 CAPNP_JANET_EXPORT int capnp_rpc_fail(int type, const char *reason);
+/* Same answer, but `reason` is a malloc'd string this call keeps and
+ * later frees, so the answer reuses that buffer. A literal still goes
+ * through capnp_rpc_fail. */
+CAPNP_JANET_EXPORT int capnp_rpc_fail_owned(int type, char *reason);
 
 /* capnp_rpc_fail with the exception capnp-C++ raises for a method its
  * server does not implement: type unimplemented, naming the interface

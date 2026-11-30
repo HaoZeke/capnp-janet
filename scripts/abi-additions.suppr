@@ -62,3 +62,11 @@
 [suppress_function]
   change_kind = deleted-function
   name = capnp_rpc_set_vat
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_rpc_set_restorer
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_rpc_fail_owned

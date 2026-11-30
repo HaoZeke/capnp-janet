@@ -34,6 +34,7 @@ bins=(
   test_rpc_join
   test_rpc_client
   test_rpc_cpp14
+  test_rpc_restorer
   test_transport
   test_abi_layout
 )
@@ -50,4 +51,15 @@ for b in "${bins[@]}"; do
   valgrind --error-exitcode=42 --quiet --track-origins=yes --leak-check=no \
     "$exe"
 done
+# Printing an error that panics has to release its buffer. This test
+# covers that path, which the leak check of the C binaries leaves out.
+module="$BUILD/capnp.so"
+if command -v janet >/dev/null 2>&1 && [[ -f "$module" ]]; then
+  echo "valgrind rpc-restore panic"
+  moddir=$(cd "$(dirname "$module")" && pwd)
+  JANET_PATH="$moddir" \
+  LD_LIBRARY_PATH="$moddir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  valgrind --error-exitcode=42 --quiet --leak-check=full \
+    janet "$ROOT/test/rpc_restorer.janet" unprintable
+fi
 echo "ok valgrind"

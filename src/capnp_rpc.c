@@ -257,6 +257,11 @@ typedef struct rpc_side {
   uint32_t *qbytes;
 } rpc_side_t;
 
+/* Two pointers on this block showed up as extra heap on every
+ * connection. 144 is the size without them. */
+_Static_assert(sizeof(void *) != 8 || sizeof(rpc_side_t) == 144,
+               "rpc_side_t");
+
 static pthread_mutex_t side_lock = PTHREAD_MUTEX_INITIALIZER;
 static rpc_side_t *side_list;
 
@@ -537,6 +542,41 @@ void capnp_rpc_set_bootstrap(capnp_rpc_conn_t *c, void *server,
   c->bootstrap_dispatch = dispatch;
 }
 
+void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx,
+                            capnp_rpc_restorer_fn restore)
+{
+  capnp_rpc_provision_t *p;
+  capnp_rpc_restorer_fn fn;
+  if (c == NULL)
+    return;
+  /* The provision array is unused by Provide and Accept. Its first
+   * slot is already in the connection, so a restorer adds no side
+   * block and no heap. */
+  p = &c->own_vat.provisions[0];
+  fn = restore;
+  p->used = fn != NULL;
+  p->server = fn != NULL ? ctx : NULL;
+  if (fn == NULL)
+    memset(&p->dispatch, 0, sizeof p->dispatch);
+  else
+    memcpy(&p->dispatch, &fn, sizeof fn);
+}
+
+static void restorer_lookup(const capnp_rpc_conn_t *c, capnp_rpc_restorer_fn *fn,
+                            void **ctx)
+{
+  const capnp_rpc_provision_t *p;
+  *fn = NULL;
+  *ctx = NULL;
+  if (c == NULL)
+    return;
+  p = &c->own_vat.provisions[0];
+  if (!p->used)
+    return;
+  memcpy(fn, &p->dispatch, sizeof *fn);
+  *ctx = p->server;
+}
+
 int capnp_rpc_export(capnp_rpc_conn_t *c, void *server,
                      capnp_rpc_dispatch_fn dispatch)
 {
@@ -783,6 +823,19 @@ int capnp_rpc_fail(int type, const char *reason)
   return 0;
 }
 
+int capnp_rpc_fail_owned(int type, char *reason)
+{
+  result_caps_t *r = current_results;
+  if (r == NULL || reason == NULL || type < 0 || type > 0xffff) {
+    free(reason);
+    return -1;
+  }
+  free(r->fail_reason);
+  r->fail_reason = reason;
+  r->fail_type = (uint16_t)type;
+  return 0;
+}
+
 int capnp_rpc_unimplemented(const char *interface_name, uint64_t interface_id,
                             uint16_t method_id)
 {
@@ -808,6 +861,20 @@ int capnp_rpc_result_cap(const capnp_rpc_cap_ref_t *cap)
     return -1;
   r->caps[r->n] = *cap;
   return (int)r->n++;
+}
+
+/* Run `fn` while capnp_rpc_fail records into `caps`. The thread-local
+ * is cleared on this function's only exit. */
+static void with_results(capnp_rpc_conn_t *c, result_caps_t *caps,
+                         void (*fn)(void *), void *ctx)
+{
+  result_caps_t *outer = current_results;
+  memset(caps, 0, sizeof *caps);
+  caps->c = c;
+  caps->fail_type = EXCEPTION_TYPE_FAILED;
+  current_results = caps;
+  fn(ctx);
+  current_results = outer;
 }
 
 /* Start a Return message: root Message, its Return, and its Payload. */
@@ -1044,14 +1111,26 @@ static int write_exception(const capnp_bptr_t *body, uint16_t dwords,
  * rpc.c++ keeps the answer: its question id stays in use, and a call
  * pipelined on it fails with the same reason. A call that asked for
  * sendResultsTo.yourself keeps it for takeFromOtherQuestion. */
-static int answer_exception_typed(capnp_rpc_conn_t *c, uint32_t qid,
+/* handleBootstrap allocates this many words for the reply: one for the
+ * root, Message, Return, one CapDescriptor, and 32 spare. The exception
+ * text is not in that hint, so a long reason goes in the next segment. */
+#define BOOTSTRAP_REPLY_WORDS (1u + (1u + 1u) + (2u + 1u) + (1u + 1u) + 32u)
+
+static int answer_exception_words(capnp_rpc_conn_t *c, uint32_t qid,
                                   const char *reason, size_t len,
-                                  uint16_t type, int mode, int call)
+                                  uint16_t type, int mode, int call,
+                                  size_t first_words)
 {
   capnp_builder_t b;
   capnp_bptr_t ret;
   int rc;
-  capnp_builder_init(&b);
+  /* A Bootstrap reply is a MallocMessageBuilder of this size. A reason
+   * that does not fit takes a new segment with the landing pad in front
+   * of the text, which is the Return C++ sends. */
+  if (first_words == BOOTSTRAP_REPLY_WORDS)
+    capnp_builder_init_malloc(&b, first_words, CAPNP_ALLOC_GROW_HEURISTICALLY);
+  else
+    capnp_builder_init_sized(&b, first_words);
   rc = build_return_tag(&b, qid, RETURN_TAG_EXCEPTION, &ret);
   if (rc == CAPNP_OK && call &&
       capnp_builder_set_bool(&ret, RETURN_RELEASE_PARAMS_BIT, 1) != CAPNP_OK)
@@ -1064,11 +1143,27 @@ static int answer_exception_typed(capnp_rpc_conn_t *c, uint32_t qid,
   return rc;
 }
 
+static int answer_exception_typed(capnp_rpc_conn_t *c, uint32_t qid,
+                                  const char *reason, size_t len,
+                                  uint16_t type, int mode, int call)
+{
+  return answer_exception_words(c, qid, reason, len, type, mode, call,
+                                CAPNP_BUILDER_DEFAULT_FIRST_WORDS);
+}
+
 static int answer_exception(capnp_rpc_conn_t *c, uint32_t qid,
                             const char *reason, int mode)
 {
   return answer_exception_typed(c, qid, reason, strlen(reason),
                                 EXCEPTION_TYPE_FAILED, mode, 0);
+}
+
+/* A Bootstrap answer. The first segment is the size rpc.c++ uses. */
+static int answer_bootstrap_exception(capnp_rpc_conn_t *c, uint32_t qid,
+                                     const char *reason, size_t len)
+{
+  return answer_exception_words(c, qid, reason, len, EXCEPTION_TYPE_FAILED,
+                                0, 0, BOOTSTRAP_REPLY_WORDS);
 }
 
 /* Abort with rpc.c++'s reason for refusing a message: the connection is
@@ -1153,18 +1248,50 @@ static int cx_fits(const capnp_message_t *m, uint32_t seg, size_t at,
 /* Set while a read runs inside rpc.c++ runCatchingExceptions: the reason
  * lands here and nothing is sent. */
 #define CX_REASON_MAX 768
-static _Thread_local char *cx_caught;
+/* One thread-local pointer, the same width as before. The length sits
+ * in the caller's frame: a %c of a NUL is a byte in the reason, and
+ * strlen would stop there. */
+typedef struct cx_catch {
+  char *buf;
+  size_t len;
+} cx_catch_t;
+static _Thread_local cx_catch_t *cx_catch;
+
+static void cx_arm(cx_catch_t *h, char *buf)
+{
+  buf[0] = '\0';
+  h->buf = buf;
+  h->len = 0;
+  cx_catch = h;
+}
+
+static void cx_disarm(void) { cx_catch = NULL; }
 
 static int cx_abort(capnp_rpc_conn_t *c, const char *fmt, ...)
 {
   char reason[CX_REASON_MAX];
+  char *dst = cx_catch != NULL ? cx_catch->buf : reason;
+  int n;
   va_list ap;
   va_start(ap, fmt);
-  vsnprintf(cx_caught != NULL ? cx_caught : reason, CX_REASON_MAX, fmt, ap);
+  n = vsnprintf(dst, CX_REASON_MAX, fmt, ap);
   va_end(ap);
-  if (cx_caught == NULL)
+  if (cx_catch == NULL)
     capnp_rpc_abort_typed(c, EXCEPTION_TYPE_FAILED, reason);
+  else if (n < 0)
+    cx_catch->len = 0;
+  else if ((size_t)n >= CX_REASON_MAX)
+    cx_catch->len = CX_REASON_MAX - 1;
+  else
+    cx_catch->len = (size_t)n;
   return -1;
+}
+
+/* A segment of zero words is missing. tryGetSegment sees an empty
+ * array the same way it sees a null one. */
+static int cx_segment(const capnp_message_t *m, uint32_t id)
+{
+  return id < m->nsegs && m->segs[id].words != 0;
 }
 
 /* followFars for the pointer at word `at` of segment `seg`. 0 when `o`
@@ -1187,7 +1314,7 @@ static int cx_follow(capnp_rpc_conn_t *c, const capnp_message_t *m,
     return 0;
   }
   pseg = capnp_wp_far_seg(ref);
-  if (pseg >= m->nsegs)
+  if (!cx_segment(m, pseg))
     return cx_abort(c, "expected segment != nullptr [0 != nullptr]; Message "
                        "contains far pointer to unknown segment.");
   pat = cx_offset(m, pseg, 0, capnp_wp_far_off(ref));
@@ -1201,7 +1328,7 @@ static int cx_follow(capnp_rpc_conn_t *c, const capnp_message_t *m,
     o->at = cx_offset(m, pseg, pat + 1, capnp_wp_offset(pad));
     return 0;
   }
-  if (capnp_wp_far_seg(pad) >= m->nsegs)
+  if (!cx_segment(m, capnp_wp_far_seg(pad)))
     return cx_abort(c, "expected newSegment != nullptr [0 != nullptr]; "
                        "Message contains double-far pointer to unknown "
                        "segment.");
@@ -1213,6 +1340,36 @@ static int cx_follow(capnp_rpc_conn_t *c, const capnp_message_t *m,
   o->seg = capnp_wp_far_seg(pad);
   o->at = cx_offset(m, o->seg, 0, capnp_wp_far_off(pad));
   return 0;
+}
+
+/* followFars charges the landing pad in boundsCheck: one word, or two
+ * when the pointer is double-far. An out-of-range pad is not charged.
+ * The object body is not part of this charge. */
+static int cx_follow_pad(capnp_rpc_conn_t *c, const capnp_message_t *m,
+                         uint32_t seg, size_t at, cx_obj_t *o)
+{
+  uint64_t ref, pads;
+  uint32_t pseg;
+  size_t pat;
+  capnp_message_t *live;
+  if (seg >= m->nsegs || at >= m->segs[seg].words)
+    return cx_follow(c, m, seg, at, o);
+  ref = cx_word(m, seg, at);
+  if (ref != 0 && capnp_wp_kind(ref) == CAPNP_WK_FAR) {
+    pseg = capnp_wp_far_seg(ref);
+    pads = capnp_wp_far_two(ref) ? 2 : 1;
+    if (cx_segment(m, pseg)) {
+      pat = cx_offset(m, pseg, 0, capnp_wp_far_off(ref));
+      if (cx_fits(m, pseg, pat, pads)) {
+        live = (capnp_message_t *)m;
+        if (pads > live->traversal_left)
+          return cx_abort(c, "Exceeded message traversal limit.  See "
+                             "capnp::ReaderOptions.");
+        live->traversal_left -= pads;
+      }
+    }
+  }
+  return cx_follow(c, m, seg, at, o);
 }
 
 /* The word of pointer `idx` of struct `s`, or 0 past its pointers. */
@@ -1345,7 +1502,7 @@ static int cx_has(capnp_rpc_conn_t *c, const capnp_ptr_t *s, uint16_t idx)
   size_t at;
   if (!cx_ptr_word(s, idx, &at))
     return 0;
-  if (cx_follow(c, s->msg, s->seg, at, &o))
+  if (cx_follow_pad(c, s->msg, s->seg, at, &o))
     return -1;
   if (o.null)
     return 0;
@@ -1364,7 +1521,7 @@ static int cx_text(capnp_rpc_conn_t *c, const capnp_ptr_t *s, uint16_t idx)
   uint32_t size;
   if (!cx_ptr_word(s, idx, &at))
     return 0;
-  if (cx_follow(c, s->msg, s->seg, at, &o) || o.null)
+  if (cx_follow_pad(c, s->msg, s->seg, at, &o) || o.null)
     return o.null ? 0 : -1;
   if (capnp_wp_kind(o.ref) != CAPNP_WK_LIST)
     return cx_abort(c, "expected ref->kind() == WirePointer::LIST [%d == 1]; "
@@ -1381,28 +1538,43 @@ static int cx_text(capnp_rpc_conn_t *c, const capnp_ptr_t *s, uint16_t idx)
     return cx_abort(c, "expected boundsCheck(segment, ptr, "
                        "roundBytesUpToWords(size)); Message contained "
                        "out-of-bounds text pointer. " OOB_DETAIL);
+  /* boundsCheck charges the body after followFars has charged the pad.
+   * This tests the body. The caller that lands the text spends it. */
+  if (cx_limit(c, o.m, ((uint64_t)size + 7) / 8))
+    return -1;
   if (size == 0)
     return cx_abort(c, "expected size > ZERO * BYTES [0 > 0]; Message "
                        "contains text that is not NUL-terminated.");
   if (o.m->segs[o.seg].data[o.at * CAPNP_WORD_BYTES + size - 1] != 0) {
-    /* kj prints both chars as they are, the NUL included. */
-    static const char head[] = "expected cptr[unboundedSize] == '\\0' [";
-    static const char tail[] = "]; Message contains text that is not "
-                               "NUL-terminated.";
-    char reason[sizeof head + sizeof tail + 8];
-    size_t n = sizeof head - 1;
-    rpc_side_t *sd = side_get(c, 0);
-    memcpy(reason, head, n);
-    reason[n++] = (char)o.m->segs[o.seg].data[o.at * CAPNP_WORD_BYTES + size - 1];
-    memcpy(reason + n, " == ", 4);
-    n += 4;
-    reason[n++] = 0;
-    memcpy(reason + n, tail, sizeof tail - 1);
-    n += sizeof tail - 1;
-    if (sd == NULL || !sd->aborted)
-      protocol_abort_len(c, EXCEPTION_TYPE_FAILED, reason, n);
-    return -1;
+    /* Recoverable, like every other read failure: a caught read is a
+     * failed Return and the connection stays up. */
+    return cx_abort(c, "expected cptr[unboundedSize] == '\\0' [%c == %c]; "
+                       "Message contains text that is not NUL-terminated.",
+                    o.m->segs[o.seg].data[o.at * CAPNP_WORD_BYTES + size - 1],
+                    0);
   }
+  return 0;
+}
+
+/* Spend the list body readTextPointer charges after the pad. cx_text has
+ * already tested these words and spent the pad. */
+static int cx_take_text_body(capnp_rpc_conn_t *c, const capnp_ptr_t *s,
+                             uint16_t idx)
+{
+  cx_obj_t o;
+  size_t at;
+  uint64_t words;
+  capnp_message_t *live;
+  if (!cx_ptr_word(s, idx, &at))
+    return 0;
+  if (cx_follow(c, s->msg, s->seg, at, &o) || o.null)
+    return o.null ? 0 : -1;
+  words = ((uint64_t)capnp_wp_list_count(o.ref) + 7) / 8;
+  live = (capnp_message_t *)s->msg;
+  if (words > live->traversal_left)
+    return cx_abort(c, "Exceeded message traversal limit.  See "
+                       "capnp::ReaderOptions.");
+  live->traversal_left -= words;
   return 0;
 }
 
@@ -1640,15 +1812,29 @@ static int cx_payload(capnp_rpc_conn_t *c, const capnp_ptr_t *s, uint16_t idx,
 
 /* What toException reads of `exc`: the reason, then the trace if
  * hasTrace says there is one. */
+/* cx_text spends a far pad the way readTextPointer does. The landing
+ * reads the text again, so a check that is not the landing gives the
+ * words back. */
+static int cx_text_check(capnp_rpc_conn_t *c, const capnp_ptr_t *s, uint16_t idx)
+{
+  capnp_message_t *m = s != NULL ? (capnp_message_t *)s->msg : NULL;
+  uint64_t left = m != NULL ? m->traversal_left : 0;
+  if (cx_text(c, s, idx))
+    return -1;
+  if (m != NULL)
+    m->traversal_left = left;
+  return 0;
+}
+
 static int cx_reason_trace(capnp_rpc_conn_t *c, const capnp_ptr_t *exc)
 {
   int has;
-  if (cx_text(c, exc, 0))
+  if (cx_text_check(c, exc, 0))
     return -1;
   has = cx_has(c, exc, 1);
   if (has < 0)
     return -1;
-  return has ? cx_text(c, exc, 1) : 0;
+  return has ? cx_text_check(c, exc, 1) : 0;
 }
 
 /* toException on the Exception in pointer `idx` of `s`. */
@@ -1856,45 +2042,15 @@ static int answer_no_bootstrap(capnp_rpc_conn_t *c, uint32_t qid)
   return rc;
 }
 
-static int handle_bootstrap(capnp_rpc_conn_t *c, const capnp_ptr_t *boot)
+static int answer_hosted(capnp_rpc_conn_t *c, uint32_t qid, void *server,
+                         capnp_rpc_dispatch_fn dispatch)
 {
   capnp_builder_t b;
   capnp_bptr_t ret, payload;
-  uint32_t qid = capnp_get_u32(boot, QUESTIONID_OFF, 0);
   int eid, rc;
-
-  if (answer_find(c, qid) != NULL) {
-    char reason[96];
-    snprintf(reason, sizeof reason,
-             "expected !answer.active; questionId is already in use; "
-             "answerId = %u",
-             (unsigned)qid);
-    return protocol_abort(c, reason);
-  }
-  /* rpc.c++ answers a 0.4-style named export with this exception when,
-   * like this vat, it has no restorer. hasDeprecatedObjectId runs inside
-   * runCatchingExceptions, so a pointer it refuses is answered too. */
-  {
-    char caught[CX_REASON_MAX];
-    int has;
-    cx_caught = caught;
-    has = cx_has(c, boot, 0);
-    cx_caught = NULL;
-    if (has < 0)
-      return answer_exception(c, qid, caught, 0);
-    if (has)
-      return answer_exception(c, qid,
-                              "This vat only supports a bootstrap interface, "
-                              "not the old Cap'n-Proto-0.4-style named "
-                              "exports.",
-                              0);
-  }
-  if (c->bootstrap == NULL)
-    return answer_no_bootstrap(c, qid);
-  eid = capnp_rpc_export(c, c->bootstrap, c->bootstrap_dispatch);
+  eid = capnp_rpc_export(c, server, dispatch);
   if (eid < 0)
     return answer_exception(c, qid, "export table full", KEEP_SEND);
-
   capnp_builder_init(&b);
   rc = begin_return(&b, qid, &ret, &payload);
   if (rc == CAPNP_OK)
@@ -1905,6 +2061,151 @@ static int handle_bootstrap(capnp_rpc_conn_t *c, const capnp_ptr_t *boot)
     rc = flush_answer(c, &b, qid);
   capnp_builder_free(&b);
   return rc;
+}
+
+static const char named_refusal[] =
+    "This vat only supports a bootstrap interface, not the old "
+    "Cap'n-Proto-0.4-style named exports.";
+
+typedef struct {
+  capnp_rpc_restorer_fn fn;
+  void *ctx;
+  const capnp_ptr_t *object_id;
+  capnp_rpc_capability_t cap;
+} restore_call_t;
+
+static void run_restore(void *v)
+{
+  restore_call_t *a = v;
+  a->cap = a->fn(a->ctx, a->object_id);
+}
+
+/* getAs<Text>() of a null reader is the empty string: one NUL byte. */
+static void empty_text_id(capnp_ptr_t *out, capnp_message_t *m,
+                          capnp_segment_t *seg, uint8_t *buf)
+{
+  memset(buf, 0, CAPNP_WORD_BYTES);
+  memset(seg, 0, sizeof *seg);
+  memset(m, 0, sizeof *m);
+  memset(out, 0, sizeof *out);
+  seg->data = buf;
+  seg->words = 1;
+  m->segs = seg;
+  m->nsegs = 1;
+  out->msg = m;
+  out->kind = CAPNP_PK_LIST;
+  out->esize = CAPNP_SZ_BYTE;
+  out->count = 1;
+  out->depth_left = CAPNP_DEFAULT_DEPTH_LIMIT;
+}
+
+static int answer_caught(capnp_rpc_conn_t *c, uint32_t qid, const char *caught,
+                         size_t n)
+{
+  rpc_side_t *sd = side_get(c, 0);
+  if (sd != NULL && sd->aborted)
+    return 0;
+  if (n == 0)
+    n = strlen(caught);
+  return answer_bootstrap_exception(c, qid, caught, n);
+}
+
+static int answer_restored(capnp_rpc_conn_t *c, uint32_t qid,
+                           capnp_rpc_restorer_fn fn, void *ctx,
+                           const capnp_ptr_t *object_id)
+{
+  restore_call_t call;
+  result_caps_t caps;
+  char *why;
+  memset(&call, 0, sizeof call);
+  call.fn = fn;
+  call.ctx = ctx;
+  call.object_id = object_id;
+  with_results(c, &caps, run_restore, &call);
+  why = caps.fail_reason;
+  if (call.cap.server != NULL && call.cap.dispatch != NULL) {
+    free(why);
+    return answer_hosted(c, qid, call.cap.server, call.cap.dispatch);
+  }
+  if (why != NULL) {
+    capnp_builder_t b;
+    capnp_bptr_t ret;
+    int rc;
+    size_t len = strlen(why);
+    /* The reason is already one buffer. Copy it into the reply, then
+     * drop it before the message is flattened. */
+    capnp_builder_init_malloc(&b, BOOTSTRAP_REPLY_WORDS,
+                              CAPNP_ALLOC_GROW_HEURISTICALLY);
+    rc = build_return_tag(&b, qid, RETURN_TAG_EXCEPTION, &ret);
+    if (rc == CAPNP_OK)
+      rc = write_exception_typed(&ret, RETURN_DW, 0, why, len, caps.fail_type);
+    free(why);
+    if (rc == CAPNP_OK)
+      rc = keep_answer(c, &b, qid, KEEP_SEND);
+    capnp_builder_free(&b);
+    return rc;
+  }
+  return answer_bootstrap_exception(c, qid, named_refusal, strlen(named_refusal));
+}
+
+static int handle_bootstrap(capnp_rpc_conn_t *c, const capnp_ptr_t *boot)
+{
+  uint32_t qid = capnp_get_u32(boot, QUESTIONID_OFF, 0);
+  capnp_rpc_restorer_fn fn = NULL;
+  void *ctx = NULL;
+  char caught[CX_REASON_MAX];
+  cx_catch_t hold;
+  int has;
+
+  if (answer_find(c, qid) != NULL) {
+    char reason[96];
+    snprintf(reason, sizeof reason,
+             "expected !answer.active; questionId is already in use; "
+             "answerId = %u",
+             (unsigned)qid);
+    return protocol_abort(c, reason);
+  }
+  /* hasDeprecatedObjectId charges a far landing pad. A far it cannot
+   * follow, or a pad past the traversal limit, is that exception. */
+  cx_arm(&hold, caught);
+  has = cx_has(c, boot, 0);
+  cx_disarm();
+  if (has < 0)
+    return answer_caught(c, qid, caught, hold.len);
+  restorer_lookup(c, &fn, &ctx);
+  if (has) {
+    capnp_ptr_t object_id;
+    /* No restorer: the named-export refusal, without reading the body.
+     * With one, getAs<Text> charges the pad again and the body. A bad
+     * read is a failed Return; it is not the named-export refusal. */
+    if (fn == NULL)
+      return answer_bootstrap_exception(c, qid, named_refusal,
+                                       sizeof named_refusal - 1);
+    cx_arm(&hold, caught);
+    if (cx_text(c, boot, 0) || cx_take_text_body(c, boot, 0)) {
+      cx_disarm();
+      return answer_caught(c, qid, caught, hold.len);
+    }
+    cx_disarm();
+    /* The pad and the body are already charged. Land the pointer
+     * without charging them again. */
+    if (getp_again(boot, 0, &object_id) != CAPNP_OK)
+      return answer_caught(c, qid, caught, hold.len);
+    return answer_restored(c, qid, fn, ctx, &object_id);
+  }
+  /* No object id. The bootstrap capability wins. A restorer alone is
+   * baseCreateFor, which restores the empty default id. */
+  if (c->bootstrap != NULL)
+    return answer_hosted(c, qid, c->bootstrap, c->bootstrap_dispatch);
+  if (fn != NULL) {
+    uint8_t buf[CAPNP_WORD_BYTES];
+    capnp_segment_t seg;
+    capnp_message_t msg;
+    capnp_ptr_t object_id;
+    empty_text_id(&object_id, &msg, &seg, buf);
+    return answer_restored(c, qid, fn, ctx, &object_id);
+  }
+  return answer_no_bootstrap(c, qid);
 }
 
 /* --- third-party descriptors in a payload ------------------------- */
@@ -2137,6 +2438,37 @@ static uint64_t *param_holds(capnp_rpc_conn_t *c, const capnp_ptr_t *payload,
   return keys;
 }
 
+typedef struct {
+  capnp_rpc_conn_t *c;
+  int eid;
+  const capnp_ptr_t *call;
+  const capnp_ptr_t *params;
+  capnp_bptr_t *results;
+  const char *params_error;
+  int failed;
+} dispatch_ctx_t;
+
+static void run_dispatch(void *v)
+{
+  dispatch_ctx_t *a = v;
+  result_caps_t *caps = current_results;
+  int outer_read = capnp_poison_read;
+  capnp_poison_read = 0;
+  a->failed = a->c->exports[a->eid].dispatch(
+                  a->c->exports[a->eid].server, capnp_get_u64(a->call, 8, 0),
+                  capnp_get_u16(a->call, 4, 0), a->params, a->results) != 0;
+  /* A method that read params rpc.c++ cannot read has thrown there. */
+  if (capnp_poison_read && a->params_error[0] != '\0') {
+    free(caps->fail_reason);
+    caps->fail_reason = (char *)malloc(strlen(a->params_error) + 1);
+    if (caps->fail_reason != NULL)
+      strcpy(caps->fail_reason, a->params_error);
+    caps->fail_type = EXCEPTION_TYPE_FAILED;
+    a->failed = 1;
+  }
+  capnp_poison_read = outer_read;
+}
+
 static int call_answer(capnp_rpc_conn_t *c, const capnp_ptr_t *call,
                        uint32_t qid, int eid, const char *failure,
                        uint16_t ftype, int mode, const capnp_ptr_t *params,
@@ -2156,6 +2488,7 @@ static int handle_call(capnp_rpc_conn_t *c, const capnp_ptr_t *call)
   uint64_t *keys = NULL;
   size_t nkeys = 0;
   char refusal[CX_REASON_MAX], params_error[CX_REASON_MAX];
+  cx_catch_t hold;
   uint32_t taken = 0;
 
   /* The checks and their order are rpc.c++ handleCall's: the target,
@@ -2179,9 +2512,9 @@ static int handle_call(capnp_rpc_conn_t *c, const capnp_ptr_t *call)
   /* The cap table describes the message, not the dispatch: a call this
    * vat cannot route still told us where a third party's capability
    * lives. */
-  cx_caught = refusal;
+  cx_arm(&hold, refusal);
   failed = cx_payload(c, call, 1, &taken);
-  cx_caught = NULL;
+  cx_disarm();
   if (failed) {
     /* rpc.c++ imports each capability as it reads the table, so those
      * before the one it refuses go back, last first, ahead of the Abort. */
@@ -2195,9 +2528,9 @@ static int handle_call(capnp_rpc_conn_t *c, const capnp_ptr_t *call)
   if (capnp_getp(call, 1, &params_payload) == CAPNP_OK) {
     /* The content is read when the method asks for its params; a pointer
      * rpc.c++ refuses there fails the call at that read. */
-    cx_caught = params_error;
+    cx_arm(&hold, params_error);
     failed = cx_struct(c, &params_payload, 0);
-    cx_caught = NULL;
+    cx_disarm();
     if (failed) {
       params.msg = &capnp_poison_msg;
       params.kind = CAPNP_PK_NULL;
@@ -2270,33 +2603,22 @@ static int call_answer(capnp_rpc_conn_t *c, const capnp_ptr_t *call,
     /* The server allocates the result struct. A fixed 1-word body would
      * drop every field past that, which C++ does not do. */
     result_caps_t caps;
-    result_caps_t *outer = current_results;
+    dispatch_ctx_t dctx;
     uint32_t i;
-    caps.c = c;
-    caps.n = 0;
-    caps.fail_reason = NULL;
-    caps.fail_type = EXCEPTION_TYPE_FAILED;
+    memset(&caps, 0, sizeof caps);
     if (capnp_builder_slot(&payload, PAYLOAD_DW, 0, &results)) {
       rc = CAPNP_ERR_ALLOC;
     } else {
-      int failed, outer_read = capnp_poison_read;
-      current_results = &caps;
-      capnp_poison_read = 0;
-      failed = c->exports[eid].dispatch(c->exports[eid].server,
-                                        capnp_get_u64(call, 8, 0),
-                                        capnp_get_u16(call, 4, 0), params,
-                                        &results) != 0;
-      /* A method that read params rpc.c++ cannot read has thrown there. */
-      if (capnp_poison_read && params_error[0] != '\0') {
-        free(caps.fail_reason);
-        caps.fail_reason = (char *)malloc(strlen(params_error) + 1);
-        if (caps.fail_reason != NULL)
-          strcpy(caps.fail_reason, params_error);
-        caps.fail_type = EXCEPTION_TYPE_FAILED;
-        failed = 1;
-      }
-      capnp_poison_read = outer_read;
-      current_results = outer;
+      int failed;
+      memset(&dctx, 0, sizeof dctx);
+      dctx.c = c;
+      dctx.eid = eid;
+      dctx.call = call;
+      dctx.params = params;
+      dctx.results = &results;
+      dctx.params_error = params_error;
+      with_results(c, &caps, run_dispatch, &dctx);
+      failed = dctx.failed;
       if (failed) {
         /* A method that fails is answered with an exception, as rpc.c++
          * does when one throws; otherwise the caller waits forever. */

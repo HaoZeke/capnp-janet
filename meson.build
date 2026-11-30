@@ -404,6 +404,35 @@ test(
   env: {'CAPNP_JANET_SOURCE_ROOT': meson.project_source_root()},
 )
 
+test_rpc_restorer = executable(
+  'test_rpc_restorer',
+  'test/test_rpc_restorer.c',
+  dependencies: capnp_janet_dep,
+  include_directories: test_inc,
+)
+test(
+  'rpc_restorer',
+  test_rpc_restorer,
+  workdir: meson.project_source_root(),
+  env: {'CAPNP_JANET_SOURCE_ROOT': meson.project_source_root()},
+)
+
+# The traversal-limit frame is built here, not in test_rpc_restorer:
+# copying it is 64MiB, and that peak is not part of the restorer binary.
+test_rpc_traversal = executable(
+  'test_rpc_traversal',
+  'test/test_rpc_traversal.c',
+  dependencies: capnp_janet_dep,
+  include_directories: test_inc,
+)
+test(
+  'rpc_traversal',
+  test_rpc_traversal,
+  workdir: meson.project_source_root(),
+  env: {'CAPNP_JANET_SOURCE_ROOT': meson.project_source_root()},
+  timeout: 120,
+)
+
 test_transport = executable(
   'test_transport',
   'test/test_transport.c',
@@ -579,6 +608,7 @@ if bash.found()
     test_rpc_join,
     test_rpc_client,
     test_rpc_cpp14,
+    test_rpc_restorer,
     test_transport,
     test_abi_layout,
   ]
@@ -613,6 +643,17 @@ if bash.found()
     workdir: meson.project_source_root(),
     timeout: 600,
   )
+  capnp_cli = find_program('capnp', required: false)
+  gen_cxx = find_program('g++', required: false)
+  if capnp_cli.found() and gen_cxx.found()
+    test(
+      'rpc_restorer_frames',
+      bash,
+      args: [meson.project_source_root() / 'scripts/gen-rpc-restorer-frames.sh', '--check'],
+      workdir: meson.project_source_root(),
+      timeout: 120,
+    )
+  endif
 endif
 
 install_data(
