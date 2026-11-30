@@ -79,8 +79,13 @@ static uint64_t raw_ptr_word(const capnp_ptr_t *p, int k) {
                              CAPNP_WORD_BYTES);
 }
 
+/* setRoot keeps each struct's full size. Canonical form truncates it. */
+static _Thread_local int copy_keep_size;
+
 static int trimmed_dwords(const capnp_ptr_t *p) {
   int nd = p->dwords;
+  if (copy_keep_size)
+    return nd;
   while (nd > 0) {
     if (capnp_get_u64(p, (uint32_t)(nd - 1) * 8, 0) != 0)
       break;
@@ -91,6 +96,8 @@ static int trimmed_dwords(const capnp_ptr_t *p) {
 
 static int trimmed_pwords(const capnp_ptr_t *p) {
   int np = p->pwords;
+  if (copy_keep_size)
+    return np;
   if (canon_soft) {
     while (np > 0 && raw_ptr_word(p, np - 1) == 0)
       np--;
@@ -117,6 +124,11 @@ static int trimmed_pwords(const capnp_ptr_t *p) {
 
 static void composite_trim(const capnp_ptr_t *list, int *nd, int *np) {
   uint32_t i;
+  if (copy_keep_size) {
+    *nd = list->dwords;
+    *np = list->pwords;
+    return;
+  }
   *nd = 0;
   *np = 0;
   for (i = 0; i < list->count; i++) {
@@ -442,6 +454,49 @@ int capnp_canonicalize_recover(const capnp_ptr_t *root, uint8_t **out,
   rc = canonicalize_root(root, out, out_len);
   canon_soft = NULL;
   return rc;
+}
+
+/* Flat message from copying the root the way a builder setRoot does:
+ * reachable objects only, each struct at its full size. */
+int capnp_message_set_root_flat(const capnp_message_t *m, uint8_t **out,
+                                size_t *out_len) {
+  uint8_t *raw = NULL;
+  size_t raw_len = 0;
+  uint8_t *buf;
+  size_t total;
+  capnp_ptr_t root;
+  capnp_message_t mut;
+  int rc;
+
+  if (!m || !out || !out_len)
+    return CAPNP_ERR_ARG;
+  *out = NULL;
+  *out_len = 0;
+  mut = *m;
+  mut.owned = NULL;
+  mut.ready = 0;
+  rc = capnp_root(&mut, &root);
+  if (rc)
+    return rc;
+  copy_keep_size = 1;
+  rc = canonicalize_root(&root, &raw, &raw_len);
+  copy_keep_size = 0;
+  if (rc)
+    return rc;
+  total = 8 + raw_len;
+  buf = (uint8_t *)malloc(total ? total : 1);
+  if (!buf) {
+    free(raw);
+    return CAPNP_ERR_ALLOC;
+  }
+  capnp_store_le32(buf, 0);
+  capnp_store_le32(buf + 4, (uint32_t)(raw_len / CAPNP_WORD_BYTES));
+  if (raw_len)
+    memcpy(buf + 8, raw, raw_len);
+  free(raw);
+  *out = buf;
+  *out_len = total;
+  return CAPNP_OK;
 }
 
 int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out,

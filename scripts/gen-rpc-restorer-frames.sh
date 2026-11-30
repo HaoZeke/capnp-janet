@@ -13,10 +13,34 @@ command -v capnp >/dev/null || {
   echo "gen-rpc-restorer-frames: no capnp CLI on PATH" >&2
   exit 1
 }
+# Headers come from the same prefix as the capnp binary. A 1.4.0
+# compiler with 1.5.0 headers fails this check in a way that depends
+# on which pkg-config file is found first.
+capnp_bin=$(readlink -f "$(command -v capnp)")
+prefix=$(cd "$(dirname "$capnp_bin")/.." && pwd)
+pc_dir=""
+for d in "$prefix/lib/pkgconfig" "$prefix/lib64/pkgconfig"; do
+  if [[ -f $d/capnp.pc ]]; then
+    pc_dir=$d
+    break
+  fi
+done
+if [[ -z $pc_dir ]]; then
+  echo "gen-rpc-restorer-frames: no capnp.pc beside $capnp_bin" >&2
+  exit 1
+fi
+export PKG_CONFIG_PATH="$pc_dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 pkg-config --exists capnp || {
   echo "gen-rpc-restorer-frames: no capnp pkg-config" >&2
   exit 1
 }
+pcver=$(pkg-config --modversion capnp)
+cli_ver=$(capnp --version)
+cli_ver=${cli_ver##* }
+if [[ $cli_ver != "$pcver" ]]; then
+  echo "gen-rpc-restorer-frames: capnp CLI ($cli_ver) and pkg-config ($pcver) disagree" >&2
+  exit 1
+fi
 command -v "$cxx" >/dev/null || {
   echo "gen-rpc-restorer-frames: no C++ compiler ($cxx)" >&2
   exit 1

@@ -41,6 +41,62 @@ CAPNP_JANET_HIDDEN void capnp_builder_init_malloc(capnp_builder_t *b,
                                                   size_t first_words,
                                                   int strategy);
 
+/* Last zeroObject refusal, or NULL. The word is left as it was. */
+CAPNP_JANET_HIDDEN const char *capnp_builder_failure(const capnp_builder_t *b);
+
+CAPNP_JANET_HIDDEN int capnp_builder_drop_word(capnp_builder_t *b, uint32_t seg,
+                                               size_t word);
+
+CAPNP_JANET_HIDDEN int capnp_builder_transfer_struct(const capnp_bptr_t *dst,
+                                                     const capnp_bptr_t *src,
+                                                     uint16_t dwords,
+                                                     uint16_t pwords);
+CAPNP_JANET_HIDDEN int capnp_builder_take_pointer(const capnp_bptr_t *dst,
+                                                  uint16_t dst_dw,
+                                                  uint16_t dst_ix,
+                                                  const capnp_bptr_t *src,
+                                                  uint16_t src_dw,
+                                                  uint16_t src_ix);
+CAPNP_JANET_HIDDEN int capnp_builder_finish_orphan(capnp_orphan_t *o,
+                                                   const capnp_bptr_t *body,
+                                                   uint16_t dwords,
+                                                   uint16_t pwords);
+/* Text and data allocated as orphans: the blob has no landing pad, and
+ * the pointer write supplies one. */
+/* Flat copy of the root with each struct at its full size. */
+CAPNP_JANET_HIDDEN int capnp_message_set_root_flat(const capnp_message_t *m,
+                                                   uint8_t **out,
+                                                   size_t *out_len);
+
+CAPNP_JANET_HIDDEN int capnp_builder_adopt_text(const capnp_bptr_t *body,
+                                                uint16_t dwords,
+                                                uint16_t ptr_index,
+                                                const char *text,
+                                                size_t text_len);
+CAPNP_JANET_HIDDEN int capnp_builder_adopt_data(const capnp_bptr_t *body,
+                                                uint16_t dwords,
+                                                uint16_t ptr_index,
+                                                const uint8_t *data,
+                                                size_t data_len);
+/* Body and pointer are the same word. Store a struct pointer of offset -1. */
+CAPNP_JANET_HIDDEN int capnp_builder_seal_overlap(const capnp_bptr_t *slot,
+                                                  uint16_t dwords,
+                                                  uint16_t pwords);
+
+CAPNP_JANET_HIDDEN int capnp_builder_read_slot(const capnp_bptr_t *body,
+                                               uint16_t dwords,
+                                               uint16_t ptr_index,
+                                               uint64_t *out);
+CAPNP_JANET_HIDDEN int capnp_builder_write_slot_raw(const capnp_bptr_t *body,
+                                                    uint16_t dwords,
+                                                    uint16_t ptr_index,
+                                                    uint64_t w);
+
+CAPNP_JANET_HIDDEN int capnp_builder_scratch_struct(capnp_builder_t *b,
+                                                    uint16_t dwords,
+                                                    uint16_t pwords,
+                                                    capnp_bptr_t *body);
+
 /* A zeroed list of void, bit or 1/2/4/8-byte elements. `start` (may be
  * NULL) receives the first content word, to fill in little-endian. */
 CAPNP_JANET_HIDDEN int capnp_builder_init_list(const capnp_bptr_t *body,

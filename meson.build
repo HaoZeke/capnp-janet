@@ -283,6 +283,28 @@ test(
   args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
 )
 
+peak_preload = shared_library(
+  'peak_preload',
+  'test/peak_preload.c',
+  name_prefix: '',
+  dependencies: libdl,
+)
+test_schema_group_write = executable(
+  'test_schema_group_write',
+  'test/test_schema_group_write.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  c_args: robust_c_args,
+  dependencies: [threads, libdl],
+)
+test(
+  'schema_group_write',
+  test_schema_group_write,
+  args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
+  depends: peak_preload,
+  env: {'CAPNP_PEAK_SO': peak_preload.full_path()},
+)
+
 if bash.found()
   test(
     'codegen',
