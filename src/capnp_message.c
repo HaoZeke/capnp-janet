@@ -76,6 +76,7 @@ static void fault_set(const capnp_message_t *m, int what, uint64_t a,
 
 
 static void amp_take(const capnp_message_t *m, uint64_t n);
+static void hold_take(const capnp_message_t *m, uint64_t n);
 
 
 /* m must already be zeroed or initialized. ready is only meaningful
@@ -289,18 +290,20 @@ static void fill_obj(capnp_ptr_t *out, capnp_message_t *m, uint32_t seg,
   out->depth_left = depth;
 }
 
-static int ptr_target(size_t word, int32_t off, size_t *target) {
-  int64_t base;
-  if (word > (size_t)INT64_MAX)
-    return CAPNP_ERR_BOUNDS;
-  base = (int64_t)word + 1;
-  if (off > 0 && base > INT64_MAX - (int64_t)off)
-    return CAPNP_ERR_BOUNDS;
-  base += (int64_t)off;
-  if (base < 0)
-    return CAPNP_ERR_BOUNDS;
-  *target = (size_t)base;
-  return CAPNP_OK;
+/* SegmentReader::checkOffset. An offset outside the segment lands on the
+ * segment end. A zero-word object at that end is in bounds. Near, far,
+ * and double-far targets all use this. */
+static size_t check_off(const capnp_message_t *m, uint32_t seg, int64_t from,
+                        int64_t off) {
+  int64_t words, min, max;
+  if (seg >= m->nsegs)
+    return 0;
+  words = (int64_t)m->segs[seg].words;
+  min = -from;
+  max = words - from;
+  if (off >= min && off <= max)
+    return (size_t)(from + off);
+  return (size_t)words;
 }
 
 /* Word count of a non-composite list body. Composite lists carry a tag
@@ -377,7 +380,11 @@ static int land_struct(capnp_message_t *m, uint32_t seg, size_t body,
     { fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
     return CAPNP_ERR_BOUNDS;
   }
-  return charge(m, nwords);
+  if (charge(m, nwords))
+    return CAPNP_ERR_TRAVERSAL;
+  /* The size walk recorded this body for the copy. This read is that copy. */
+  hold_take(m, nwords);
+  return CAPNP_OK;
 }
 
 static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
@@ -491,33 +498,19 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
   }
 }
 
-/* A negative or overflowing offset is out of range. checkOffset turns
- * that into the segment end, and a zero-word object still lands. */
+/* The target word comes from checkOffset. Zero-word objects at the
+ * segment end stay in bounds, and any other size does not. */
 static int land_struct_off(capnp_message_t *m, uint32_t seg, size_t ptr_word,
                            int32_t off, uint16_t dw, uint16_t pw, int depth,
                            capnp_ptr_t *out) {
-  size_t body = 0;
-  int rc = ptr_target(ptr_word, off, &body);
-  if (rc) {
-    if (dw == 0 && pw == 0 && seg < m->nsegs)
-      return land_struct(m, seg, m->segs[seg].words, 0, 0, depth, out);
-    fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
-    return rc;
-  }
+  size_t body = check_off(m, seg, (int64_t)ptr_word + 1, off);
   return land_struct(m, seg, body, dw, pw, depth, out);
 }
 
 static int land_list_off(capnp_message_t *m, uint32_t seg, size_t ptr_word,
                          int32_t off, int esize, uint32_t count, int depth,
                          capnp_ptr_t *out) {
-  size_t start = 0;
-  int rc = ptr_target(ptr_word, off, &start);
-  if (rc) {
-    if (list_zero_words(esize, count) && seg < m->nsegs)
-      return land_list(m, seg, m->segs[seg].words, esize, count, depth, out);
-    fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
-    return rc;
-  }
+  size_t start = check_off(m, seg, (int64_t)ptr_word + 1, off);
   return land_list(m, seg, start, esize, count, depth, out);
 }
 
@@ -526,9 +519,33 @@ __attribute__((noinline, cold)) static int far_pad_miss(capnp_message_t *m) {
   return CAPNP_ERR_BOUNDS;
 }
 
+/* getStruct / getList expected-kind check. A null pointer is the default.
+ * Bit lists fail only after the body is in bounds, matching readListPointer.
+ * expect_kind < 0 accepts whatever the wire holds. */
+static int expect_wire(capnp_message_t *m, int wk, int expect_kind) {
+  if (expect_kind < 0 || wk == expect_kind)
+    return 0;
+  if (expect_kind == CAPNP_WK_LIST)
+    fault_set(m, CAPNP_FAULT_NEED_LIST, 0, 0, wk);
+  else
+    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, wk);
+  return CAPNP_ERR_KIND;
+}
+
+static int expect_after_list(capnp_message_t *m, const capnp_ptr_t *out, int expect_kind,
+                             int expect_esize) {
+  if (expect_kind == CAPNP_WK_LIST && expect_esize == CAPNP_SZ_COMPOSITE &&
+      out->kind == CAPNP_PK_LIST && out->esize == CAPNP_SZ_BIT) {
+    fault_set(m, CAPNP_FAULT_BIT, 0, 0, 0);
+    return CAPNP_ERR_KIND;
+  }
+  return 0;
+}
+
 static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
-                        uint64_t w, int depth, capnp_ptr_t *out) {
-  int kind;
+                        uint64_t w, int depth, capnp_ptr_t *out,
+                        int expect_kind, int expect_esize) {
+  int kind, rc;
   if (w == 0) {
     fill_obj(out, m, seg, word, CAPNP_PK_NULL, depth);
     return CAPNP_OK;
@@ -560,43 +577,59 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
         return far_pad_miss(m);
       if (charge(m, 2))
         return CAPNP_ERR_TRAVERSAL;
+      hold_take(m, 2);
       pad = read_word(m, tseg, toff);
       tag = read_word(m, tseg, (size_t)toff + 1u);
       cseg = capnp_wp_far_seg(pad);
-      coff = capnp_wp_far_off(pad);
       if (seg_unread(m, cseg))
         return CAPNP_ERR_IO;
       if (cseg >= m->nsegs || m->segs[cseg].words == 0)
         { fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
         return cseg >= m->nsegs ? CAPNP_ERR_SEGMENT : CAPNP_ERR_BOUNDS;
       }
-      /* C++ ignores the pad's own double-far bit and the tag's offset. */
+      /* C++ ignores the pad's own double-far bit and the tag's offset.
+       * The content word is checkOffset from the start of that segment. */
+      coff = (uint32_t)check_off(m, cseg, 0, (int64_t)capnp_wp_far_off(pad));
       if (capnp_wp_kind(pad) != CAPNP_WK_FAR)
         return CAPNP_ERR_KIND;
-      if (capnp_wp_kind(tag) == CAPNP_WK_STRUCT)
+      kind = capnp_wp_kind(tag);
+      if ((rc = expect_wire(m, kind, expect_kind)))
+        return rc;
+      if (kind == CAPNP_WK_STRUCT)
         return land_struct(m, cseg, coff, capnp_wp_struct_dwords(tag),
                            capnp_wp_struct_pwords(tag), depth, out);
-      if (capnp_wp_kind(tag) == CAPNP_WK_LIST)
-        return land_list(m, cseg, coff, capnp_wp_list_esize(tag),
-                         capnp_wp_list_count(tag), depth, out);
+      if (kind == CAPNP_WK_LIST) {
+        rc = land_list(m, cseg, coff, capnp_wp_list_esize(tag),
+                       capnp_wp_list_count(tag), depth, out);
+        if (rc)
+          return rc;
+        return expect_after_list(m, out, expect_kind, expect_esize);
+      }
       return CAPNP_ERR_KIND;
     }
     if (bounds_word(m, tseg, toff))
       return far_pad_miss(m);
     if (charge(m, 1))
       return CAPNP_ERR_TRAVERSAL;
+    hold_take(m, 1);
     w = read_word(m, tseg, toff);
     kind = capnp_wp_kind(w);
     if (kind == CAPNP_WK_FAR)
       return CAPNP_ERR_KIND;
+    if ((rc = expect_wire(m, kind, expect_kind)))
+      return rc;
     if (kind == CAPNP_WK_STRUCT)
       return land_struct_off(m, tseg, toff, capnp_wp_offset(w),
                              capnp_wp_struct_dwords(w), capnp_wp_struct_pwords(w),
                              depth, out);
-    if (kind == CAPNP_WK_LIST)
-      return land_list_off(m, tseg, toff, capnp_wp_offset(w),
-                           capnp_wp_list_esize(w), capnp_wp_list_count(w), depth,
-                           out);
+    if (kind == CAPNP_WK_LIST) {
+      rc = land_list_off(m, tseg, toff, capnp_wp_offset(w),
+                         capnp_wp_list_esize(w), capnp_wp_list_count(w), depth,
+                         out);
+      if (rc)
+        return rc;
+      return expect_after_list(m, out, expect_kind, expect_esize);
+    }
     if ((uint32_t)w == CAPNP_WK_CAP) {
       fill_obj(out, m, tseg, toff, CAPNP_PK_CAP, depth);
       out->count = (uint32_t)(w >> 32);
@@ -605,14 +638,20 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
     return CAPNP_ERR_KIND;
   }
 
+  if ((rc = expect_wire(m, kind, expect_kind)))
+    return rc;
   if (kind == CAPNP_WK_STRUCT)
     return land_struct_off(m, seg, word, capnp_wp_offset(w),
                            capnp_wp_struct_dwords(w), capnp_wp_struct_pwords(w),
                            depth, out);
 
-  if (kind == CAPNP_WK_LIST)
-    return land_list_off(m, seg, word, capnp_wp_offset(w), capnp_wp_list_esize(w),
-                         capnp_wp_list_count(w), depth, out);
+  if (kind == CAPNP_WK_LIST) {
+    rc = land_list_off(m, seg, word, capnp_wp_offset(w), capnp_wp_list_esize(w),
+                       capnp_wp_list_count(w), depth, out);
+    if (rc)
+      return rc;
+    return expect_after_list(m, out, expect_kind, expect_esize);
+  }
 
   if (kind == CAPNP_WK_CAP) {
     if ((uint32_t)w != CAPNP_WK_CAP)
@@ -625,8 +664,9 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
 }
 
 __attribute__((aligned(64)))
-static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
-                       capnp_ptr_t *out) {
+static int resolve_ptr_ex(capnp_message_t *m, uint32_t seg, size_t word,
+                          int depth, capnp_ptr_t *out, int expect_kind,
+                          int expect_esize) {
   uint64_t w;
   {
     struct capnp_load_st *st = capnp_load_state(m);
@@ -636,7 +676,12 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
   if (bounds_word(m, seg, word))
     return CAPNP_ERR_BOUNDS;
   w = read_word(m, seg, word);
-  return resolve_word(m, seg, word, w, depth - 1, out);
+  return resolve_word(m, seg, word, w, depth - 1, out, expect_kind, expect_esize);
+}
+
+static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
+                       capnp_ptr_t *out) {
+  return resolve_ptr_ex(m, seg, word, depth, out, -1, -1);
 }
 
 struct pad_fr {
@@ -646,9 +691,14 @@ struct pad_fr {
   uint16_t dw, pw;
   int depth, mode;
 };
+/* Struct bodies and a second far landing. The later read takes what it
+ * opens. capnp_amp_rest charges the rest, which is the copy of a pointer
+ * that read never follows. */
 
 
 /* The following read spends this amplification itself. */
+
+
 
 
 
@@ -671,6 +721,26 @@ static void amp_take(const capnp_message_t *m, uint64_t n) {
     st->amp = 0;
   else
     st->amp -= n;
+}
+
+static void hold_add(const capnp_message_t *m, uint64_t n) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  if (!st)
+    return;
+  if (n > UINT64_MAX - st->hold)
+    st->hold = UINT64_MAX;
+  else
+    st->hold += n;
+}
+
+static void hold_take(const capnp_message_t *m, uint64_t n) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  if (!st || !st->held || n == 0)
+    return;
+  if (n >= st->hold)
+    st->hold = 0;
+  else
+    st->hold -= n;
 }
 
 void capnp_amp_clear(capnp_message_t *m) {
@@ -739,9 +809,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   if (capnp_wp_kind(w) != CAPNP_WK_FAR) {
     if (seg >= m->nsegs)
       return 1;
-    if (ptr_target(pword, capnp_wp_offset(w), oword) ||
-        *oword > m->segs[seg].words)
-      *oword = m->segs[seg].words;
+    *oword = check_off(m, seg, (int64_t)pword + 1, capnp_wp_offset(w));
     *tag = w;
     *oseg = seg;
     return 0;
@@ -763,15 +831,16 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   }
   if (charge(m, pad))
     return 1;
+  /* The copy charges this pad again. capnp_amp_rest keeps that charge
+   * when the later read leaves the pointer closed. */
+  hold_add(m, (uint64_t)pad);
   landing = read_word(m, tseg, toff);
   if (!two) {
     if (capnp_wp_kind(landing) == CAPNP_WK_FAR)
       { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, CAPNP_WK_FAR);
       return 1;
     }
-    if (ptr_target(toff, capnp_wp_offset(landing), oword) ||
-        *oword > m->segs[tseg].words)
-      *oword = m->segs[tseg].words;
+    *oword = check_off(m, tseg, (int64_t)toff + 1, capnp_wp_offset(landing));
     *tag = landing;
     *oseg = tseg;
     return 0;
@@ -790,7 +859,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   }
   *tag = tg;
   *oseg = cseg;
-  *oword = capnp_wp_far_off(landing);
+  *oword = check_off(m, cseg, 0, (int64_t)capnp_wp_far_off(landing));
   return 0;
 }
 __attribute__((noinline, optimize("Os"))) static int
@@ -818,6 +887,9 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     if (sz_span(m, oseg, oword, words, CAPNP_FAULT_STRUCT_OOB, 0))
       return 1;
     *give += words;
+    /* Refunded with the other bodies. The copy's charge stays pending
+     * until the later read opens this struct, or capnp_amp_rest spends it. */
+    hold_add(m, (uint64_t)words);
     if (!pw || oword > SIZE_MAX - dw)
       return pw ? 1 : 0;
     return sz_push(m, fr, sp, oseg, oword + dw, pw, 0, 0, 0, depth, 0);
@@ -976,7 +1048,9 @@ int capnp_root(capnp_message_t *m, capnp_ptr_t *out) {
 capnp_message_t capnp_poison_msg;
 _Thread_local int capnp_poison_read;
 
-int capnp_getp(const capnp_ptr_t *s, uint16_t ptr_index, capnp_ptr_t *out) {
+static int get_at(const capnp_ptr_t *s, uint16_t ptr_index, capnp_ptr_t *out,
+                  int expect_kind, int expect_esize) {
+  size_t word;
   if (s && s->msg == &capnp_poison_msg)
     capnp_poison_read = 1;
   if (!s || !out || s->kind != CAPNP_PK_STRUCT)
@@ -985,27 +1059,21 @@ int capnp_getp(const capnp_ptr_t *s, uint16_t ptr_index, capnp_ptr_t *out) {
     fill_obj(out, s->msg, s->seg, 0, CAPNP_PK_NULL, s->depth_left);
     return CAPNP_OK;
   }
-  size_t word = s->word + s->dwords + ptr_index;
-  return resolve_ptr(s->msg, s->seg, word, s->depth_left, out);
+  word = s->word + s->dwords + ptr_index;
+  return resolve_ptr_ex(s->msg, s->seg, word, s->depth_left, out, expect_kind,
+                        expect_esize);
+}
+
+int capnp_getp(const capnp_ptr_t *s, uint16_t ptr_index, capnp_ptr_t *out) {
+  return get_at(s, ptr_index, out, -1, -1);
+}
+
+int capnp_get_struct_ptr(const capnp_ptr_t *s, uint16_t idx, capnp_ptr_t *out) {
+  return get_at(s, idx, out, CAPNP_WK_STRUCT, -1);
 }
 
 int capnp_get_struct_list(const capnp_ptr_t *s, uint16_t idx, capnp_ptr_t *out) {
-  int rc = capnp_getp(s, idx, out);
-  int wk;
-  if (rc)
-    return rc;
-  if (!out || out->kind == CAPNP_PK_NULL)
-    return CAPNP_OK;
-  if (out->kind != CAPNP_PK_LIST) {
-    wk = out->kind == CAPNP_PK_CAP ? CAPNP_WK_CAP : CAPNP_WK_STRUCT;
-    fault_set(s->msg, CAPNP_FAULT_NEED_LIST, 0, 0, wk);
-    return CAPNP_ERR_KIND;
-  }
-  if (out->esize == CAPNP_SZ_BIT)
-    { fault_set(s->msg, CAPNP_FAULT_BIT, 0, 0, 0);
-    return CAPNP_ERR_KIND;
-  }
-  return CAPNP_OK;
+  return get_at(s, idx, out, CAPNP_WK_LIST, CAPNP_SZ_COMPOSITE);
 }
 
 /* Data section size in bits. Upgrade views set data_bits to the element

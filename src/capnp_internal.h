@@ -229,16 +229,21 @@ CAPNP_JANET_HIDDEN int capnp_amp_rest(capnp_message_t *m);
 /* Drop pending amplification. Used between schema nodes. */
 CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
 
+/* Pointer `idx` as a struct, PointerReader::getStruct. A null pointer is
+ * the default empty struct. Any other kind is a schema mismatch. */
+CAPNP_JANET_HIDDEN int capnp_get_struct_ptr(const capnp_ptr_t *s, uint16_t idx,
+                                            capnp_ptr_t *out);
 /* Pointer `idx` as List(struct), PointerReader::getList(INLINE_COMPOSITE).
- * A null pointer is an empty list. A bit list is refused here, which is
- * the upgrade check readListPointer applies and land_list does not. */
+ * A null pointer is an empty list. A bit list is refused. Other element
+ * sizes are the upgrade readListPointer allows. */
 CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
                                              uint16_t idx, capnp_ptr_t *out);
 
 /* StructReader::totalSize, then the copy's amplification of pointers
- * the later read does not open. Bodies come back only when the size
+ * the later read leaves closed. Bodies come back only when the size
  * walk finishes. A far pad stays charged, and a failed pointer leaves
- * those words spent. A void list counts one word per element. A
+ * those words spent. A struct body and a second far landing stay pending
+ * until that read opens them. A void list counts one word per element. A
  * zero-size composite counts its tag and one word per element. The
  * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);

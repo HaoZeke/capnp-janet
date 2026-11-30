@@ -1,4 +1,5 @@
 #include <capnp-janet/capnp_dyn.h>
+#include <capnp-janet/capnp_pointer.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -596,6 +597,7 @@ static void check_super(const char *dir) {
       {"super-self.bin", "BadIface", "()", 2, "nestingLimit > 0",
        "too deeply-nested"},
       {"super-self.bin", "Later", "(x = 1)", 0, NULL, NULL},
+      {"synth-dfar-past.bin", "BadIface", "()", 1, NULL, NULL},
   };
   size_t i;
   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -744,6 +746,10 @@ static void check_sweep(const char *dir) {
       {"super-farzcomp8388584.bin", 8388584u, 1, 8388595u, 0},
       {"super-dfarzcomp8388583.bin", 8388583u, 1, 8388593u, 0},
       {"scope-inh-zcomp8388577.bin", 8388577u, 1, 8388577u, 1},
+      {"ann-void.bin", 3u, 0, 8388590u, 0},
+      {"ann-farvoid.bin", 3u, 0, 8388588u, 0},
+      {"ann-dfarvoid.bin", 3u, 0, 8388586u, 0},
+      {"ann-farzcomp.bin", 3u, 1, 8388587u, 0},
   };
   static const struct {
     const char *bin;
@@ -943,6 +949,438 @@ static int load_rss(const char *path, int *stack, int *anon) {
   return waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) ? -1 : 0;
 }
 
+/* A kept struct decodes. A kept interface or const is exactly "unknown
+ * type". A rejection carries both substrings and the loader prefix. */
+static void expect_node(const char *label, const uint8_t *buf, size_t n,
+                        int mode, const char *a, const char *b) {
+  capnp_dyn_t *d = NULL;
+  int rc;
+  const char *err = "";
+  if (load_buf(buf, n, &d) != 0) {
+    fail(label, "init failed");
+    capnp_dyn_free(d);
+    return;
+  }
+  decode(d, "BadIface", "()", &rc, &err);
+  if (mode == 0)
+    expect_ok(label, rc, err);
+  else if (mode == 1) {
+    if (rc == 0 || !err || strcmp(err, "unknown type") != 0)
+      fail(label, err && err[0] ? err : "interface omitted");
+  } else if (rc == 0 || !has_both(err, a, b) ||
+             !strstr(err, "no schema node loaded")) {
+    fail(label, err && err[0] ? err : "missing error");
+  } else if (a && strstr(a, "out-of-bounds") &&
+             !strstr(err, "regardless of schema")) {
+    fail(label, "bounds text clipped");
+  }
+  capnp_dyn_free(d);
+}
+
+/* Live 1.4.0 SchemaLoader::load on these bases. es < 0 is a struct
+ * pointer (empty, then one data word). Element size 7 is the struct
+ * list's own size, so only a struct slot and the nodes list include it. */
+static void kind_outcome(int slot, int es, int count, int *mode, const char **a,
+                         const char **b) {
+  *a = NULL;
+  *b = NULL;
+  *mode = slot == 2 ? 0 : 1;
+  if (slot == 4) {
+    if (es < 0)
+      return;
+    *mode = 2;
+    *a = "WirePointer::STRUCT";
+    *b = "[1 == 0]";
+    return;
+  }
+  if (es < 0) {
+    *mode = 2;
+    *a = "WirePointer::LIST";
+    *b = "[0 == 1]";
+    return;
+  }
+  if (es == CAPNP_SZ_BIT) {
+    *mode = 2;
+    *a = "Found bit list";
+    *b = "no longer supported";
+    return;
+  }
+  if (slot == 0 && es == CAPNP_SZ_PTR && count == 1) {
+    *mode = 2;
+    *a = "out-of-bounds struct pointer";
+    *b = "boundsCheck(segment, ptr, ref->structRef.wordSize())";
+    return;
+  }
+  if (slot == 3 && es == CAPNP_SZ_PTR && count == 1) {
+    *mode = 2;
+    *a = "out-of-bounds struct pointer";
+    *b = "boundsCheck(segment, ptr, ref->structRef.wordSize())";
+    return;
+  }
+  if (slot == 0 && count == 1) {
+    *mode = 2;
+    *a = "node.getIsGeneric()";
+    *b = "isGeneric must be true";
+  }
+}
+
+static void check_kind(const char *dir) {
+  static const struct {
+    const char *file;
+    uint32_t at;
+    uint64_t was;
+    int slot;
+  } slots[] = {
+      {"kind-params.bin", 144u, 0x0000000700000011ull, 0},
+      {"kind-methods.bin", 128u, 0x0000000700000015ull, 1},
+      {"kind-fields.bin", 128u, 0x0000000700000015ull, 2},
+      {"kind-scopes.bin", 200u, 0x0000000700000001ull, 3},
+      {"kind-const.bin", 136u, 0ull, 4},
+      {"kind-nodes.bin", 16u, 0x000000670000000dull, 5},
+  };
+  static const char *es_name[] = {"void", "bit", "byte", "two",
+                                  "four", "eight", "ptr", "comp"};
+  size_t s;
+  for (s = 0; s < sizeof(slots) / sizeof(slots[0]); s++) {
+    char path[512];
+    uint8_t *orig = NULL;
+    size_t n = 0, i;
+    int es, count, hi;
+    uint64_t was = 0;
+    join_path(path, sizeof(path), dir, slots[s].file);
+    if (read_file(path, &orig, &n) || n < (size_t)slots[s].at + 8u) {
+      fail(slots[s].file, "read");
+      free(orig);
+      continue;
+    }
+    memcpy(&was, orig + slots[s].at, 8);
+    if (was != slots[s].was) {
+      fail(slots[s].file, "slot word");
+      free(orig);
+      continue;
+    }
+    hi = (slots[s].slot == 4 || slots[s].slot == 5) ? 8 : 7;
+    for (es = 0; es < hi; es++) {
+      for (count = 0; count <= 1; count++) {
+        char label[96];
+        uint8_t *buf = (uint8_t *)malloc(n);
+        uint64_t w = capnp_wp_make_list(0, es, (uint32_t)count);
+        int mode;
+        const char *a, *b;
+        snprintf(label, sizeof(label), "%s %s/%d", slots[s].file, es_name[es],
+                 count);
+        if (!buf) {
+          fail(label, "alloc");
+          continue;
+        }
+        memcpy(buf, orig, n);
+        memcpy(buf + slots[s].at, &w, 8);
+        kind_outcome(slots[s].slot, es, count, &mode, &a, &b);
+        expect_node(label, buf, n, mode, a, b);
+        free(buf);
+      }
+    }
+    for (i = 0; i < 2; i++) {
+      char label[96];
+      uint8_t *buf = (uint8_t *)malloc(n);
+      uint64_t w = i == 0 ? capnp_wp_make_struct(-1, 0, 0)
+                          : capnp_wp_make_struct(0, 1, 0);
+      int mode;
+      const char *a, *b;
+      snprintf(label, sizeof(label), "%s %s", slots[s].file,
+               i == 0 ? "empty-struct" : "struct1");
+      if (!buf) {
+        fail(label, "alloc");
+        continue;
+      }
+      memcpy(buf, orig, n);
+      memcpy(buf + slots[s].at, &w, 8);
+      kind_outcome(slots[s].slot, -1, 0, &mode, &a, &b);
+      expect_node(label, buf, n, mode, a, b);
+      free(buf);
+    }
+    free(orig);
+  }
+}
+
+static uint64_t obj_at(const char *obj, int32_t off) {
+  if (strcmp(obj, "zstruct") == 0)
+    return capnp_wp_make_struct(off, 0, 0);
+  if (strcmp(obj, "struct1") == 0)
+    return capnp_wp_make_struct(off, 1, 0);
+  if (strcmp(obj, "void1") == 0)
+    return capnp_wp_make_list(off, CAPNP_SZ_VOID, 1);
+  if (strcmp(obj, "byte0") == 0)
+    return capnp_wp_make_list(off, CAPNP_SZ_BYTE, 0);
+  return capnp_wp_make_list(off, CAPNP_SZ_COMPOSITE, 0);
+}
+
+static uint64_t dfar_tag(const char *obj) {
+  if (strcmp(obj, "zstruct") == 0)
+    return capnp_wp_make_struct(-1, 0, 0);
+  if (strcmp(obj, "struct1") == 0)
+    return capnp_wp_make_struct(0, 1, 0);
+  return obj_at(obj, 0);
+}
+
+static uint8_t *flat_segs(const uint8_t *one, uint32_t n0,
+                          const uint64_t *const *extra, const uint32_t *en,
+                          unsigned nx, size_t *out_n) {
+  unsigned nseg = 1u + nx, ntable = 1u + nseg, i;
+  size_t body = n0, off;
+  uint8_t *out;
+  uint32_t *table;
+  if (ntable % 2u)
+    ntable++;
+  for (i = 0; i < nx; i++)
+    body += en[i];
+  out = (uint8_t *)calloc(1, (size_t)ntable * 4u + body * 8u);
+  if (!out)
+    return NULL;
+  table = (uint32_t *)out;
+  table[0] = nseg - 1u;
+  table[1] = n0;
+  for (i = 0; i < nx; i++)
+    table[2u + i] = en[i];
+  off = (size_t)ntable * 4u;
+  memcpy(out + off, one + 8, (size_t)n0 * 8u);
+  off += (size_t)n0 * 8u;
+  for (i = 0; i < nx; i++) {
+    if (en[i])
+      memcpy(out + off, extra[i], (size_t)en[i] * 8u);
+    off += (size_t)en[i] * 8u;
+  }
+  *out_n = off;
+  return out;
+}
+
+static void place_outcome(const char *obj, const char *pos, const char *kind,
+                          const char **a, const char **b) {
+  *a = NULL;
+  *b = NULL;
+  if (strcmp(pos, "zseg") == 0) {
+    *a = "[0 != nullptr]";
+    *b = strcmp(kind, "dfar") == 0 ? "double-far pointer to unknown segment"
+                                   : "far pointer to unknown segment";
+    return;
+  }
+  if (strcmp(pos, "inside") == 0 || strcmp(pos, "max") == 0)
+    return;
+  if (strcmp(obj, "struct1") == 0) {
+    *a = "out-of-bounds struct pointer";
+    *b = "boundsCheck(segment, ptr, ref->structRef.wordSize())";
+  } else if (strcmp(obj, "zcomp") == 0) {
+    *a = "out-of-bounds list pointer";
+    *b = "wordCount + POINTER_SIZE_IN_WORDS";
+  }
+}
+
+/* Pointer kind by object size by position, on the annotation value of
+ * kind-ann.bin. A zero-size object at the segment end and one word past
+ * it is kept. A one-word struct or a composite tag there is not. A
+ * content segment of zero words is an unknown segment. */
+static void check_place(const char *dir) {
+  static const char *kinds[] = {"near", "far", "dfar"};
+  static const char *objs[] = {"zstruct", "struct1", "void1", "byte0", "zcomp"};
+  static const char *poss[] = {"inside", "end", "past"};
+  char path[512];
+  uint8_t *base = NULL;
+  size_t n = 0;
+  uint32_t n0 = 0, vp, at = 200;
+  uint64_t was = 0;
+  size_t k, o, p;
+  join_path(path, sizeof(path), dir, "kind-ann.bin");
+  if (read_file(path, &base, &n) || n < at + 8u) {
+    fail("kind-ann", "read");
+    free(base);
+    return;
+  }
+  memcpy(&n0, base + 4, 4);
+  memcpy(&was, base + at, 8);
+  vp = (at - 8u) / 8u;
+  if (was != 0x0001000200000004ull || n0 <= vp) {
+    fail("kind-ann", "slot word");
+    free(base);
+    return;
+  }
+  for (k = 0; k < 3; k++) {
+    for (o = 0; o < 5; o++) {
+      for (p = 0; p < 3; p++) {
+        char label[96];
+        uint8_t *msg = NULL;
+        size_t mn = 0;
+        int mode;
+        const char *a, *b;
+        int zcomp = strcmp(objs[o], "zcomp") == 0;
+        int32_t off;
+        snprintf(label, sizeof(label), "%s %s %s", kinds[k], objs[o], poss[p]);
+        place_outcome(objs[o], poss[p], kinds[k], &a, &b);
+        mode = a ? 2 : 1;
+        if (strcmp(kinds[k], "near") == 0) {
+          uint32_t seglen = (uint32_t)vp + (zcomp && p != 0 ? 1u : 2u);
+          off = zcomp ? (p == 2 ? 1 : 0) : (p == 0 ? -1 : (int32_t)p);
+          msg = (uint8_t *)calloc(1, 8u + (size_t)seglen * 8u);
+          if (!msg) {
+            fail(label, "alloc");
+            continue;
+          }
+          mn = 8u + (size_t)seglen * 8u;
+          memcpy(msg, base, mn < n ? mn : n);
+          memcpy(msg + 4, &seglen, 4);
+          {
+            uint64_t w = obj_at(objs[o], off);
+            memcpy(msg + at, &w, 8);
+          }
+          if (zcomp && p == 0) {
+            uint64_t z = 0;
+            memcpy(msg + 8u + ((size_t)vp + 1u) * 8u, &z, 8);
+          }
+        } else if (strcmp(kinds[k], "far") == 0) {
+          uint64_t seg[3];
+          uint32_t sn;
+          const uint64_t *ep[1];
+          uint32_t en[1];
+          uint8_t *patched = (uint8_t *)malloc(n);
+          uint64_t slot = capnp_wp_make_far(0, 0, 1);
+          if (!patched) {
+            fail(label, "alloc");
+            continue;
+          }
+          memcpy(patched, base, n);
+          memcpy(patched + at, &slot, 8);
+          if (zcomp) {
+            seg[0] = obj_at(objs[o], p == 2 ? 1 : 0);
+            seg[1] = 0;
+            sn = p == 0 ? 2u : 1u;
+          } else {
+            off = p == 0 ? 1 : (int32_t)p;
+            seg[0] = obj_at(objs[o], off);
+            seg[1] = 0;
+            seg[2] = 0;
+            sn = p == 0 ? 3u : 2u;
+          }
+          ep[0] = seg;
+          en[0] = sn;
+          msg = flat_segs(patched, n0, ep, en, 1, &mn);
+          free(patched);
+        } else {
+          uint64_t pad[2];
+          uint64_t content = 0;
+          uint32_t coff = p == 0 ? 0u : p == 1 ? 1u : 2u;
+          const uint64_t *ep[2];
+          uint32_t en[2];
+          uint8_t *patched = (uint8_t *)malloc(n);
+          uint64_t slot = capnp_wp_make_far(1, 0, 1);
+          if (!patched) {
+            fail(label, "alloc");
+            continue;
+          }
+          memcpy(patched, base, n);
+          memcpy(patched + at, &slot, 8);
+          pad[0] = capnp_wp_make_far(0, coff, 2);
+          pad[1] = dfar_tag(objs[o]);
+          ep[0] = pad;
+          en[0] = 2;
+          ep[1] = &content;
+          en[1] = 1;
+          msg = flat_segs(patched, n0, ep, en, 2, &mn);
+          free(patched);
+        }
+        if (!msg) {
+          fail(label, "build");
+          continue;
+        }
+        expect_node(label, msg, mn, mode, a, b);
+        free(msg);
+      }
+    }
+  }
+  for (k = 1; k < 3; k++) {
+    for (o = 0; o < 5; o++) {
+      char label[96];
+      uint8_t *patched = (uint8_t *)malloc(n);
+      uint8_t *msg;
+      size_t mn = 0;
+      const char *a, *b;
+      uint64_t slot = capnp_wp_make_far(k == 2, 0, 1);
+      snprintf(label, sizeof(label), "%s %s zseg", kinds[k], objs[o]);
+      place_outcome(objs[o], "zseg", kinds[k], &a, &b);
+      if (!patched) {
+        fail(label, "alloc");
+        continue;
+      }
+      memcpy(patched, base, n);
+      memcpy(patched + at, &slot, 8);
+      if (k == 1) {
+        const uint64_t *ep[1];
+        uint32_t en[1];
+        uint64_t dummy = 0;
+        ep[0] = &dummy;
+        en[0] = 0;
+        msg = flat_segs(patched, n0, ep, en, 1, &mn);
+      } else {
+        uint64_t pad[2];
+        const uint64_t *ep[2];
+        uint32_t en[2];
+        uint64_t dummy = 0;
+        pad[0] = capnp_wp_make_far(0, 0, 2);
+        pad[1] = dfar_tag(objs[o]);
+        ep[0] = pad;
+        en[0] = 2;
+        ep[1] = &dummy;
+        en[1] = 0;
+        msg = flat_segs(patched, n0, ep, en, 2, &mn);
+      }
+      free(patched);
+      if (!msg) {
+        fail(label, "build");
+        continue;
+      }
+      expect_node(label, msg, mn, 2, a, b);
+      free(msg);
+    }
+  }
+  for (o = 0; o < 5; o++) {
+    char label[96];
+    uint8_t *patched;
+    uint8_t *msg;
+    size_t mn = 0;
+    uint64_t pad[2], content = 0;
+    const uint64_t *ep[2];
+    uint32_t en[2];
+    const char *a, *b;
+    if (strcmp(objs[o], "zstruct") != 0 && strcmp(objs[o], "byte0") != 0)
+      continue;
+    snprintf(label, sizeof(label), "dfar %s max", objs[o]);
+    patched = (uint8_t *)malloc(n);
+    if (!patched) {
+      fail(label, "alloc");
+      continue;
+    }
+    memcpy(patched, base, n);
+    {
+      uint64_t slot = capnp_wp_make_far(1, 0, 1);
+      memcpy(patched + at, &slot, 8);
+    }
+    pad[0] = capnp_wp_make_far(0, 0x1fffffffu, 2);
+    pad[1] = dfar_tag(objs[o]);
+    ep[0] = pad;
+    en[0] = 2;
+    ep[1] = &content;
+    en[1] = 1;
+    msg = flat_segs(patched, n0, ep, en, 2, &mn);
+    free(patched);
+    place_outcome(objs[o], "max", "dfar", &a, &b);
+    if (!msg) {
+      fail(label, "build");
+      continue;
+    }
+    expect_node(label, msg, mn, 1, a, b);
+    free(msg);
+  }
+  free(base);
+}
+
 /* 32-deep brand nesting stays on the shallow stack and within one anonymous
  * page of it. A copied thread image shows up as those extra pages. */
 static void check_brand_rss(const char *dir) {
@@ -976,6 +1414,8 @@ int main(int argc, char **argv) {
   check_super(dir);
   check_scope(dir);
   check_sweep(dir);
+  check_kind(dir);
+  check_place(dir);
   check_brand_rss(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");

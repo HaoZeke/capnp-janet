@@ -580,6 +580,20 @@ static const char *reject_named(const capnp_dyn_t *d, const char *name) {
   return NULL;
 }
 
+/* The nodes list failed its struct-list check before any node was read. */
+static const char *reject_prelude(const capnp_dyn_t *d) {
+  uint32_t i;
+  if (!d)
+    return NULL;
+  for (i = 0; i < d->nrejects; i++) {
+    if (d->rejects[i].id == ~(uint64_t)0 && d->rejects[i].name[0] == 0)
+      return d->rejects[i].msg;
+  }
+  return NULL;
+}
+
+static void note_fault_reject(capnp_dyn_t *d, const char *name, uint64_t id);
+
 static const char *reject_by_id(const capnp_dyn_t *d, uint64_t id) {
   uint32_t i;
   if (!d)
@@ -854,9 +868,14 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->scope_id = capnp_get_u64(node, 16, 0);
   extract_names(node, st->name, sizeof(st->name), st->short_name,
                 sizeof(st->short_name));
-  /* Validator checks this before the struct body. */
-  if (capnp_getp(node, 5, &params) == CAPNP_OK &&
-      params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
+  /* Validator checks this before the struct body. getParameters is a
+   * struct list, so a bit list or a struct pointer fails here. */
+  if (capnp_get_struct_list(node, 5, &params)) {
+    note_fault_reject(d, st->name, st->id);
+    drop_last_struct(d);
+    return CAPNP_OK;
+  }
+  if (params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
       !capnp_get_bool(node, 288, 0)) {
     note_reject(d, st->name, st->id,
                 "no schema node loaded; expected node.getIsGeneric(); "
@@ -884,8 +903,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->is_group = capnp_get_bool(node, 224, 0);
   load_struct_annotations(node, st);
 
-  if (capnp_getp(node, 5, &params) == CAPNP_OK &&
-      params.kind == CAPNP_PK_LIST) {
+  if (params.kind == CAPNP_PK_LIST) {
     uint32_t np = capnp_list_len(&params);
     if (np > 0) {
       st->params = (char (*)[96])calloc(np, sizeof(*st->params));
@@ -901,7 +919,12 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     }
   }
 
-  if (capnp_getp(node, 3, &fields) != CAPNP_OK || fields.kind != CAPNP_PK_LIST) {
+  if (capnp_get_struct_list(node, 3, &fields)) {
+    note_fault_reject(d, st->name, st->id);
+    drop_last_struct(d);
+    return CAPNP_OK;
+  }
+  if (fields.kind != CAPNP_PK_LIST) {
     if (st->is_group && st->scope_id == 0) {
       note_reject(d, st->name, st->id,
                   "no schema node loaded; expected scopeId != 0 [0 != 0]; "
@@ -1093,8 +1116,12 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   en->scope_id = capnp_get_u64(node, 16, 0);
   extract_names(node, en->name, sizeof(en->name), en->short_name,
                 sizeof(en->short_name));
-  if (capnp_getp(node, 5, &params) == CAPNP_OK &&
-      params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
+  if (capnp_get_struct_list(node, 5, &params)) {
+    note_fault_reject(d, en->name, en->id);
+    d->nenums--;
+    return CAPNP_OK;
+  }
+  if (params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
       !capnp_get_bool(node, 288, 0)) {
     note_reject(d, en->name, en->id,
                 "no schema node loaded; expected node.getIsGeneric(); "
@@ -1102,8 +1129,12 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     d->nenums--;
     return CAPNP_OK;
   }
-  if (capnp_getp(node, 3, &enumerants) != CAPNP_OK ||
-      enumerants.kind != CAPNP_PK_LIST)
+  if (capnp_get_struct_list(node, 3, &enumerants)) {
+    note_fault_reject(d, en->name, en->id);
+    d->nenums--;
+    return CAPNP_OK;
+  }
+  if (enumerants.kind != CAPNP_PK_LIST)
     return CAPNP_OK;
   n = capnp_list_len(&enumerants);
   if (n > 0) {
@@ -1777,6 +1808,19 @@ __attribute__((hot)) static void fault_text(schema_walk_t *w) {
   }
 }
 
+__attribute__((noinline)) static void note_fault_reject(capnp_dyn_t *d,
+                                                        const char *name,
+                                                        uint64_t id) {
+  schema_walk_t walk;
+  char msg[512];
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = sizeof(msg);
+  fault_text(&walk);
+  note_reject(d, name, id, msg);
+}
+
 __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   capnp_ptr_t prefix, supers, methods, params, sc, brand;
   uint32_t i, n;
@@ -1788,7 +1832,7 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     fault_text(w);
     return 1;
   }
-  rc = capnp_getp(w->node, 3, &methods);
+  rc = capnp_get_struct_list(w->node, 3, &methods);
   if (rc) {
     fault_text(w);
     return 1;
@@ -1801,7 +1845,7 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   /* Parameters are copied after the superclass list, then checked before
    * any superclass id is recorded. A failing check must not leave a
    * placeholder that a later node would see as a kind change. */
-  rc = capnp_getp(w->node, 5, &params);
+  rc = capnp_get_struct_list(w->node, 5, &params);
   if (rc) {
     fault_text(w);
     return 1;
@@ -1817,7 +1861,6 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     n = capnp_list_len(&supers);
     for (i = 0; i < n; i++) {
       uint64_t sid;
-      int wk;
       if (capnp_list_get_struct(&supers, i, &sc) != CAPNP_OK ||
           sc.kind != CAPNP_PK_STRUCT) {
         fault_text(w);
@@ -1829,19 +1872,13 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
       rc = validate_type_id(w, sid, ND_IFACE);
       if (rc)
         return rc;
-      rc = capnp_getp(&sc, 0, &brand);
+      rc = capnp_get_struct_ptr(&sc, 0, &brand);
       if (rc) {
         fault_text(w);
         return 1;
       }
       if (brand.kind == CAPNP_PK_NULL)
         continue;
-      if (brand.kind != CAPNP_PK_STRUCT) {
-        wk = brand.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP;
-        capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0, wk);
-        fault_text(w);
-        return 1;
-      }
       rc = validate_brand(w, &brand, 0);
       if (rc)
         return rc;
@@ -1882,15 +1919,25 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
 
 /* 0 = the node is in the schema map, 1 = rejected, -1 = alloc. */
 static int consider_other(schema_walk_t *w, uint16_t which) {
-  capnp_ptr_t params;
+  capnp_ptr_t params, slot;
   if (which == ND_IFACE)
     return validate_iface(w);
-  if (capnp_getp(w->node, 5, &params) == CAPNP_OK &&
-      params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
+  if (capnp_get_struct_list(w->node, 5, &params)) {
+    fault_text(w);
+    return 1;
+  }
+  if (params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
       !capnp_get_bool(w->node, 288, 0)) {
     snprintf(w->err, w->errn,
              "no schema node loaded; expected node.getIsGeneric(); "
              "if parameter list is non-empty, isGeneric must be true");
+    return 1;
+  }
+  /* Const type and value are structs. Annotation values stay unread. */
+  if (which == ND_CONST &&
+      (capnp_get_struct_ptr(w->node, 3, &slot) ||
+       capnp_get_struct_ptr(w->node, 4, &slot))) {
+    fault_text(w);
     return 1;
   }
   return 0;
@@ -2075,9 +2122,20 @@ __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *reques
   }
   d->load.copy_on = 1;
   capnp_load_bind(&d->msg, &d->load);
-  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
-      capnp_getp(&root, 0, &nodes) != CAPNP_OK ||
-      nodes.kind != CAPNP_PK_LIST) {
+  if (capnp_root(&d->msg, &root) != CAPNP_OK) {
+    capnp_dyn_free(d);
+    return CAPNP_ERR_FRAMING;
+  }
+  /* getNodes is a struct list. A bit list or a struct pointer is the
+   * load error. A null pointer is still a framing error. */
+  if (capnp_get_struct_list(&root, 0, &nodes)) {
+    note_fault_reject(d, "", ~(uint64_t)0);
+    memset(&nodes, 0, sizeof(nodes));
+    d->nodes_list = nodes;
+    *out = d;
+    return CAPNP_OK;
+  }
+  if (nodes.kind != CAPNP_PK_LIST) {
     capnp_dyn_free(d);
     return CAPNP_ERR_FRAMING;
   }
@@ -8403,6 +8461,8 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
       if (!why && walk_schemas(d, 0, type_name, extra, sizeof(extra)) == 0 &&
           extra[0])
         why = extra;
+      if (!why)
+        why = reject_prelude(d);
       dyn_set_err(d, why ? why : "unknown type");
     }
     return CAPNP_ERR_KIND;
