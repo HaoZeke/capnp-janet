@@ -1,0 +1,1 @@
+A Return that describes a capability as `thirdPartyHosted` is an import of that descriptor's `vineId`, which is how Cap'n Proto C++ reads the vine. Dropping the import sends `Release` for the vine. `senderHosted` and `receiverHosted` are unchanged.

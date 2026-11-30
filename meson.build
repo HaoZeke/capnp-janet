@@ -387,6 +387,18 @@ test_rpc_client = executable(
 )
 test('rpc_client', test_rpc_client)
 
+test_rpc_cpp14 = executable(
+  'test_rpc_cpp14',
+  'test/test_rpc_cpp14.c',
+  dependencies: capnp_janet_dep,
+  include_directories: test_inc,
+)
+test(
+  'rpc_cpp14',
+  test_rpc_cpp14,
+  env: {'CAPNP_JANET_SOURCE_ROOT': meson.project_source_root()},
+)
+
 test_transport = executable(
   'test_transport',
   'test/test_transport.c',
@@ -560,6 +572,7 @@ if bash.found()
     test_copy,
     test_rpc_join,
     test_rpc_client,
+    test_rpc_cpp14,
     test_transport,
     test_abi_layout,
   ]

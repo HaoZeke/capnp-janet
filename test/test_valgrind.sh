@@ -33,6 +33,7 @@ bins=(
   test_copy
   test_rpc_join
   test_rpc_client
+  test_rpc_cpp14
   test_transport
   test_abi_layout
 )

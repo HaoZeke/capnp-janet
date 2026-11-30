@@ -1932,6 +1932,14 @@ static void note_imports(capnp_rpc_conn_t *c, const capnp_ptr_t *payload)
     if (tag == CAPDESC_TAG_SENDERHOSTED || tag == CAPDESC_TAG_SENDERPROMISE)
       import_add(c, capnp_get_u32(&desc, CAPDESC_SENDERHOSTED_OFF, 0),
                  tag == CAPDESC_TAG_SENDERPROMISE);
+    else if (tag == CAPDESC_TAG_THIRDPARTYHOSTED) {
+      capnp_ptr_t tpcd;
+      /* rpc.c++ receiveCap imports the vine and ignores the third party.
+       * A null id is not an introduction; the vine is still the cap. */
+      if (capnp_getp(&desc, 0, &tpcd) == CAPNP_OK &&
+          tpcd.kind == CAPNP_PK_STRUCT)
+        import_add(c, capnp_get_u32(&tpcd, TPCD_VINEID_OFF, 0), 0);
+    }
   }
 }
 
@@ -2965,13 +2973,23 @@ static int answer_desc(capnp_rpc_conn_t *c, uint32_t question_id,
     /* senderPromise names an export like senderHosted does; the peer
      * queues calls on it until the promise resolves. */
     uint16_t tag = capnp_get_u16(&desc, CAPDESC_TAG_OFF, 0);
-    out->id = capnp_get_u32(&desc, CAPDESC_SENDERHOSTED_OFF, 0);
-    if (tag == CAPDESC_TAG_SENDERHOSTED || tag == CAPDESC_TAG_SENDERPROMISE) {
-      out->kind = CAPNP_RPC_CAP_IMPORT;
-      rc = 0;
-    } else if (tag == CAPDESC_TAG_RECEIVERHOSTED) {
-      out->kind = CAPNP_RPC_CAP_EXPORT;
-      rc = 0;
+    if (tag == CAPDESC_TAG_THIRDPARTYHOSTED) {
+      capnp_ptr_t tpcd;
+      if (capnp_getp(&desc, 0, &tpcd) == CAPNP_OK &&
+          tpcd.kind == CAPNP_PK_STRUCT) {
+        out->kind = CAPNP_RPC_CAP_IMPORT;
+        out->id = capnp_get_u32(&tpcd, TPCD_VINEID_OFF, 0);
+        rc = 0;
+      }
+    } else {
+      out->id = capnp_get_u32(&desc, CAPDESC_SENDERHOSTED_OFF, 0);
+      if (tag == CAPDESC_TAG_SENDERHOSTED || tag == CAPDESC_TAG_SENDERPROMISE) {
+        out->kind = CAPNP_RPC_CAP_IMPORT;
+        rc = 0;
+      } else if (tag == CAPDESC_TAG_RECEIVERHOSTED) {
+        out->kind = CAPNP_RPC_CAP_EXPORT;
+        rc = 0;
+      }
     }
   }
 out:
