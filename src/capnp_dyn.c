@@ -775,20 +775,18 @@ static int commit_struct(capnp_dyn_t *d, dyn_struct_t *st) {
     return 0;
   }
   if (prior_decl(d, st->scope_id, &kind, &nm) && kind != ND_STRUCT) {
-    /* A field already asked for this group, so the empty placeholder stays
-     * and a later decode reports the missing field. With no such request
-     * a later lookup reports the schema id unloaded. */
-    if (ref_has(d, st->id)) {
-      free(st->fields);
-      st->fields = NULL;
-      st->nfields = 0;
-      st->cap = 0;
-      st->disc_count = 0;
-      st->dwords = 0;
-      st->pwords = 0;
-      return 0;
-    }
-    note_unloaded(d, st->name, st->id);
+    /* The scope is already loaded as some other kind. The node load
+     * fails the expectedKind check and the group stays unloaded. */
+    char msg[384];
+    snprintf(msg, sizeof(msg),
+             "expected node.which() == expectedKind [%u == %u]; "
+             "expected a different kind of node for this ID; id = %llu; "
+             "(uint)expectedKind = %u; (uint)node.which() = %u; "
+             "node.getDisplayName() = %s",
+             (unsigned)kind, (unsigned)ND_STRUCT,
+             (unsigned long long)st->scope_id, (unsigned)ND_STRUCT,
+             (unsigned)kind, nm && nm[0] ? nm : "");
+    note_reject(d, st->name, st->id, msg);
     return 1;
   }
   require_struct_size(d, st->scope_id, st->dwords, st->pwords);
@@ -1602,6 +1600,15 @@ static int resolve_root_type_name(const capnp_dyn_t *d, const char *type_name,
   }
   st = find_struct_id(d, out->type_id);
   if (!st) {
+    free_rtype(out);
+    return CAPNP_ERR_KIND;
+  }
+  /* A group has no pointer. Every codec that takes a root schema stops
+   * here, before it writes. */
+  if (st->is_group) {
+    dyn_set_err((capnp_dyn_t *)d,
+                "expected !schema.getProto().getStruct().getIsGroup(); "
+                "Cannot form pointer to group type.");
     free_rtype(out);
     return CAPNP_ERR_KIND;
   }
@@ -3980,6 +3987,7 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   }
   *out = NULL;
   *len = 0;
+  dyn_set_err(d, "");
   encode_oom = 0;
   encode_wire_err = CAPNP_OK;
   encode_io_err = 0;
@@ -3991,12 +3999,14 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   if (s->kind != CAPNP_PK_STRUCT && s->kind != CAPNP_PK_NULL)
     return CAPNP_ERR_KIND;
   if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
-    const char *why = reject_named(d, type_name);
-    if (why)
-      dyn_set_err(d, why);
-    else
-      snprintf(d->err, sizeof(d->err), "no such type; name = %s",
-               type_name ? type_name : "");
+    if (!d->err[0]) {
+      const char *why = reject_named(d, type_name);
+      if (why)
+        dyn_set_err(d, why);
+      else
+        snprintf(d->err, sizeof(d->err), "no such type; name = %s",
+                 type_name ? type_name : "");
+    }
     return CAPNP_ERR_KIND;
   }
   memset(&b, 0, sizeof(b));
@@ -6878,15 +6888,25 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
       else
         rc = build_json_value_struct(v, &child, depth + 1);
     } else {
-      if (capnp_builder_struct(&slot, cs->dwords, cs->pwords, &child))
+      /* Fill the struct before its pointer is stored, then place that
+       * pointer in the field slot. Placing releases the slot being
+       * replaced. A data word is released only when the body was
+       * allocated on that slot, so the word being replaced is the data.
+       * Parent pointers are stored by their own later place. */
+      if (cs->dwords + cs->pwords == 0) {
+        if (capnp_builder_struct(&slot, 0, 0, &child))
+          rc = -1;
+        else
+          rc = build_struct_from_vnode(d, cs, &ft.brand, v, &child, json,
+                                       depth + 1);
+      } else if (capnp_builder_scratch_struct(slot.b, cs->dwords, cs->pwords,
+                                              &child)) {
         rc = -1;
-      else
+      } else {
         rc = build_struct_from_vnode(d, cs, &ft.brand, v, &child, json,
                                      depth + 1);
-      if (!rc && cs->dwords + cs->pwords > 0 && child.seg == slot.seg &&
-          child.word == slot.word) {
-        if (capnp_builder_drop_word(slot.b, slot.seg, slot.word) ||
-            capnp_builder_seal_overlap(&slot, cs->dwords, cs->pwords))
+        if (!rc && capnp_builder_place_struct(&slot, &child, cs->dwords,
+                                              cs->pwords))
           rc = -1;
       }
     }
@@ -7456,8 +7476,10 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
   d->bad_n = 0;
   value_depth = dyn_max_depth;
   if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
-    const char *why = reject_named(d, type_name);
-    dyn_set_err(d, why ? why : "unknown type");
+    if (!d->err[0]) {
+      const char *why = reject_named(d, type_name);
+      dyn_set_err(d, why ? why : "unknown type");
+    }
     return CAPNP_ERR_KIND;
   }
 

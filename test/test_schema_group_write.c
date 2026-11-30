@@ -549,6 +549,92 @@ static void check_byte_oracle(const char *dir) {
   capnp_dyn_free(probe);
 }
 
+/* Group schemas as a codec root, and the Wrap text whose child word
+ * overlaps that child's pointer. Bytes and errors are Cap'n Proto 1.4.0. */
+static void check_root_table(const char *dir) {
+  static const char *k_group =
+      "expected !schema.getProto().getStruct().getIsGroup(); "
+      "Cannot form pointer to group type.";
+  static const struct {
+    const char *file;
+    const char *name;
+  } rows[] = {
+      {"schema-loader-probe.bin", "WideParent.g"},
+      {"schema-loader-probe.bin", "PtrParent.g"},
+      {"schema-loader-probe.bin", "NestOuter.mid.inner"},
+      {"schema-loader-probe.bin", "DataPtr.g"},
+      {"group-write-late.bin", "Holder.g"},
+  };
+  static const char *k_wrap =
+      "0000000004000000000000000000010000000000000001000000000000000000"
+      "fcffffff01000000";
+  char path[512];
+  capnp_dyn_t *d = NULL;
+  const char *loaded = NULL;
+  size_t i;
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    int json, enc;
+    if (!loaded || strcmp(loaded, rows[i].file) != 0) {
+      capnp_dyn_free(d);
+      d = NULL;
+      join_path(path, sizeof(path), dir, rows[i].file);
+      if (load_dyn(path, &d) != 0) {
+        fail(rows[i].name, "init");
+        continue;
+      }
+      loaded = rows[i].file;
+    }
+    for (json = 0; json < 2; json++) {
+      for (enc = 0; enc < 2; enc++) {
+        char label[96];
+        snprintf(label, sizeof(label), "%s/%s/%s", rows[i].name,
+                 json ? "json" : "text", enc ? "encode" : "decode");
+        if (enc) {
+          capnp_ptr_t root;
+          char *s = NULL;
+          size_t n = 0;
+          int rc;
+          memset(&root, 0, sizeof(root));
+          rc = json ? capnp_dyn_encode_json(d, rows[i].name, &root, &s, &n)
+                    : capnp_dyn_encode_text(d, rows[i].name, &root, &s, &n);
+          if (rc == 0 || s || n || !capnp_dyn_error(d) ||
+              strcmp(capnp_dyn_error(d), k_group) != 0)
+            fail(label, capnp_dyn_error(d) ? capnp_dyn_error(d) : "root");
+          free(s);
+        } else {
+          uint8_t *msg = NULL;
+          size_t n = 0;
+          int rc;
+          const char *in = json ? "{}" : "()";
+          rc = json ? capnp_dyn_decode_json(d, rows[i].name, in, strlen(in),
+                                           &msg, &n)
+                    : capnp_dyn_decode_text(d, rows[i].name, in, strlen(in),
+                                           &msg, &n);
+          if (rc == 0 || msg || n || !capnp_dyn_error(d) ||
+              strcmp(capnp_dyn_error(d), k_group) != 0)
+            fail(label, capnp_dyn_error(d) ? capnp_dyn_error(d) : "root");
+          free(msg);
+        }
+      }
+    }
+  }
+  capnp_dyn_free(d);
+  d = NULL;
+  join_path(path, sizeof(path), dir, "group-write-kinds.bin");
+  if (load_dyn(path, &d) != 0) {
+    fail("Wrap", "init");
+    return;
+  }
+  run_hex(d, "Wrap", 0, "(e = (mid = (inner = (child = (x = 10)))))", NULL,
+          k_wrap);
+  run_hex(d, "Wrap", 0, "(e = (mid = (inner = (child = (x = 14)))))", NULL,
+          k_wrap);
+  expect_round(d, "Wrap", "(e = (mid = (inner = (child = (x = 10)))))",
+               "(e = (mid = (inner = ())))",
+               "{\"e\":{\"mid\":{\"inner\":{}}}}");
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   const char *peak_so = getenv("CAPNP_PEAK_SO");
@@ -994,11 +1080,16 @@ int main(int argc, char **argv) {
   } else {
     static const uint8_t empty[] = {
     0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xfc, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00};
-    static const char *k_kind = "1-2: Struct has no field named 'x'.";
+    static const char *k_scope =
+        "expected node.which() == expectedKind [3 == 1]; "
+        "expected a different kind of node for this ID; id = 273; "
+        "(uint)expectedKind = 1; (uint)node.which() = 3; "
+        "node.getDisplayName() = Iface";
     run_one(d, "Parent", 0, "(g = (x = 7))", k_nox, NULL, 0);
     run_one(d, "Parent", 0, "(g = ())", NULL, empty, sizeof(empty));
     run_one(d, "Parent", 1, "{\"g\":{}}", NULL, empty, sizeof(empty));
-    run_one(d, "Parent.g", 0, "(x = 7)", k_kind, NULL, 0);
+    run_one(d, "Parent.g", 0, "(x = 7)", k_scope, NULL, 0);
+    run_one(d, "Parent.g", 1, "{\"x\":7}", k_scope, NULL, 0);
     expect_round(d, "Parent", "(g = ())", "(g = ())", "{\"g\":{}}");
     capnp_dyn_free(d);
   }
@@ -1096,6 +1187,7 @@ int main(int argc, char **argv) {
   check_long_group_json(dir);
   cmp_encode(dir);
   check_byte_oracle(dir);
+  check_root_table(dir);
   if (g_fail) {
     fprintf(stderr, "schema group write failed\n");
     return 1;

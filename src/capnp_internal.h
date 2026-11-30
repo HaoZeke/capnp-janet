@@ -47,6 +47,13 @@ CAPNP_JANET_HIDDEN const char *capnp_builder_failure(const capnp_builder_t *b);
 CAPNP_JANET_HIDDEN int capnp_builder_drop_word(capnp_builder_t *b, uint32_t seg,
                                                size_t word);
 
+/* Point `slot` at an existing struct body. The slot is the word being
+ * replaced, so it is released first. The body itself is left in place. */
+CAPNP_JANET_HIDDEN int capnp_builder_place_struct(const capnp_bptr_t *slot,
+                                                  const capnp_bptr_t *body,
+                                                  uint16_t dwords,
+                                                  uint16_t pwords);
+
 CAPNP_JANET_HIDDEN int capnp_builder_transfer_struct(const capnp_bptr_t *dst,
                                                      const capnp_bptr_t *src,
                                                      uint16_t dwords,
@@ -78,11 +85,6 @@ CAPNP_JANET_HIDDEN int capnp_builder_adopt_data(const capnp_bptr_t *body,
                                                 uint16_t ptr_index,
                                                 const uint8_t *data,
                                                 size_t data_len);
-/* Body and pointer are the same word. Store a struct pointer of offset -1. */
-CAPNP_JANET_HIDDEN int capnp_builder_seal_overlap(const capnp_bptr_t *slot,
-                                                  uint16_t dwords,
-                                                  uint16_t pwords);
-
 CAPNP_JANET_HIDDEN int capnp_builder_read_slot(const capnp_bptr_t *body,
                                                uint16_t dwords,
                                                uint16_t ptr_index,

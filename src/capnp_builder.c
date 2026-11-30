@@ -867,23 +867,6 @@ int capnp_builder_struct(const capnp_bptr_t *ptr, uint16_t dwords, uint16_t pwor
   return CAPNP_OK;
 }
 
-int capnp_builder_seal_overlap(const capnp_bptr_t *slot, uint16_t dwords,
-                               uint16_t pwords) {
-  capnp_bseg_t *s;
-  if (!slot || !slot->b || slot->seg >= slot->b->nsegs)
-    return CAPNP_ERR_ARG;
-  s = &slot->b->segs[slot->seg];
-  /* Releasing the body can leave the used end on this word. The struct
-   * pointer is stored in it. */
-  if (slot->word > s->words || slot->word >= s->cap)
-    return CAPNP_ERR_BOUNDS;
-  if (slot->word == s->words)
-    s->words = slot->word + 1u;
-  store_w(slot->b, slot->seg, slot->word,
-          capnp_wp_make_struct(-1, dwords, pwords));
-  return CAPNP_OK;
-}
-
 size_t capnp_builder_struct_body(const capnp_bptr_t *struct_ptr) {
   uint64_t w;
   int32_t off;
@@ -2216,6 +2199,32 @@ static int drop_slot(capnp_builder_t *b, uint32_t seg, size_t word) {
 
 int capnp_builder_drop_word(capnp_builder_t *b, uint32_t seg, size_t word) {
   return drop_slot(b, seg, word);
+}
+
+int capnp_builder_place_struct(const capnp_bptr_t *slot, const capnp_bptr_t *body,
+                               uint16_t dwords, uint16_t pwords) {
+  capnp_bseg_t *seg;
+  if (!slot || !slot->b || !body || body->b != slot->b)
+    return CAPNP_ERR_ARG;
+  if (dwords == 0 && pwords == 0)
+    return CAPNP_ERR_ARG;
+  if (slot->seg >= slot->b->nsegs || body->seg >= body->b->nsegs)
+    return CAPNP_ERR_SEGMENT;
+  seg = &slot->b->segs[slot->seg];
+  if (slot->word >= seg->cap &&
+      grow_exact(slot->b, slot->seg, slot->word + 1u))
+    return CAPNP_ERR_BOUNDS;
+  seg = &slot->b->segs[slot->seg];
+  /* Release the pointer that occupied this slot. A body allocated on the
+   * slot occupies it with data, and that data is what gets released. */
+  if (slot->word < seg->words && drop_slot(slot->b, slot->seg, slot->word))
+    return CAPNP_ERR_KIND;
+  if (slot->word > seg->words)
+    return CAPNP_ERR_BOUNDS;
+  if (slot->word == seg->words)
+    seg->words = slot->word + 1u;
+  return write_struct_ptr(slot->b, slot->seg, slot->word, body->seg, body->word,
+                          dwords, pwords);
 }
 
 static int orphan_grow(struct capnp_builder_priv *priv) {
