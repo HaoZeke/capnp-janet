@@ -171,4 +171,73 @@ CAPNP_JANET_HIDDEN int capnp_rpc_abort_typed(struct capnp_rpc_conn *c,
                                              uint16_t type,
                                              const char *reason);
 
+/* Why the last pointer read failed. Schema loading prints the 1.4.0
+ * text from this. Cleared at the start of each resolve. */
+enum {
+  CAPNP_FAULT_NONE = 0,
+  CAPNP_FAULT_STRUCT_OOB,
+  CAPNP_FAULT_LIST_OOB,
+  CAPNP_FAULT_OVERRUN,
+  CAPNP_FAULT_BIT,
+  CAPNP_FAULT_NEED_STRUCT,
+  CAPNP_FAULT_NEED_LIST,
+  CAPNP_FAULT_TAG,
+  CAPNP_FAULT_TRAVERSAL,
+  CAPNP_FAULT_DEPTH,
+  CAPNP_FAULT_SEGMENT,
+  CAPNP_FAULT_SEGMENT2
+};
+
+typedef struct {
+  int what;
+  uint64_t a;
+  uint64_t b;
+  int k;
+} capnp_fault_t;
+
+/* One schema load. The loader object holds this record, and the segment
+ * table points at it for the life of that object. amp and hold are the
+ * size walk's pending counts. ph is the placeholder id list for that
+ * load. copy_on is the copy's second charge of a composite list body. */
+struct capnp_load_st {
+  capnp_fault_t fault;
+  uint64_t amp;
+  uint64_t hold;
+  int held;
+  int copy_on;
+  uint32_t load_i;
+  uint32_t early;
+  uint32_t nph;
+  uint32_t phcap;
+  uint64_t *ph;
+};
+
+CAPNP_JANET_HIDDEN void capnp_load_bind(capnp_message_t *m,
+                                       struct capnp_load_st *st);
+CAPNP_JANET_HIDDEN struct capnp_load_st *
+capnp_load_state(const capnp_message_t *m);
+CAPNP_JANET_HIDDEN void capnp_load_set(capnp_message_t *m, int what,
+                                      uint64_t a, uint64_t b, int k);
+CAPNP_JANET_HIDDEN capnp_fault_t capnp_load_fault(const capnp_message_t *m);
+/* Set while a schema node is read again after its size walk. A void
+ * list or zero-size composite this read charges is taken off the walk's
+ * pending amplification. capnp_amp_rest spends what is left. */
+CAPNP_JANET_HIDDEN void capnp_load_held(capnp_message_t *m, int on);
+/* Spend the amplification left after the second read. Returns 0 or a fault. */
+CAPNP_JANET_HIDDEN int capnp_amp_rest(capnp_message_t *m);
+/* Drop pending amplification. Used between schema nodes. */
+CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
+
+/* Pointer `idx` as List(struct), PointerReader::getList(INLINE_COMPOSITE).
+ * A null pointer is an empty list. A bit list is refused here, which is
+ * the upgrade check readListPointer applies and land_list does not. */
+CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
+                                             uint16_t idx, capnp_ptr_t *out);
+
+/* Give back a struct body, then follow every pointer under it. A far
+ * landing pad stays charged, the same way a size walk leaves pad words
+ * after it gives the object bodies back. An unreadable target is not
+ * an error here; the later read reports it. */
+CAPNP_JANET_HIDDEN void capnp_struct_pads(const capnp_ptr_t *node);
+
 #endif

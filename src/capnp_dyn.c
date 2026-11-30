@@ -167,7 +167,14 @@ struct capnp_dyn {
   dyn_enum_t *enums;
   uint32_t nenums;
   uint32_t ecap;
-  char err[384];
+  /* These three fields are the old 384-byte array: 368 + 8 + 8. The
+   * init allocation stays the same size. A message that does not fit
+   * in err is stored in err_ext, which this object owns. walk_budget
+   * is the traversal counter at the start of the load walk, so a later
+   * lookup of the same message does not spend the leftover. */
+  char err[368 - sizeof(struct capnp_load_st)];
+  char *err_ext;
+  uint64_t walk_budget;
   /* JSON value that failed a type or range check. Points into the
    * input, which outlives the decode. Not owned. */
   const char *bad_src;
@@ -175,7 +182,18 @@ struct capnp_dyn {
   dyn_reject_t *rejects;
   uint32_t nrejects;
   uint32_t rcap;
+  struct capnp_load_st load;
 };
+
+/* Member sizes. 368 counts the error buffer and the load record. */
+_Static_assert(sizeof(struct capnp_dyn) ==
+                   sizeof(capnp_message_t) + sizeof(capnp_ptr_t) +
+                       sizeof(dyn_struct_t *) + sizeof(uint32_t) * 2 +
+                       sizeof(dyn_enum_t *) + sizeof(uint32_t) * 2 + 368 +
+                       sizeof(char *) + sizeof(uint64_t) + sizeof(const char *) +
+                       sizeof(size_t) + sizeof(dyn_reject_t *) +
+                       sizeof(uint32_t) * 2,
+               "loader allocation size");
 
 static int buf_add(buf_t *b, const char *s, size_t n) {
   if (b->n + n + 1 > b->cap) {
@@ -375,7 +393,7 @@ static void parse_disc_options(const capnp_ptr_t *val, disc_opts_t *out) {
   capnp_ptr_t st, p0, p1;
   if (!val || val->kind != CAPNP_PK_STRUCT)
     return;
-  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
+  if (capnp_get_u16(val, 0, 0) != TY_STRUCT)
     return;
   if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
     return;
@@ -396,7 +414,7 @@ static void parse_flatten_options(const capnp_ptr_t *val, char *prefix,
   prefix[0] = 0;
   if (!val || val->kind != CAPNP_PK_STRUCT)
     return;
-  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
+  if (capnp_get_u16(val, 0, 0) != TY_STRUCT)
     return;
   if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
     return;
@@ -461,7 +479,7 @@ static void load_default(const capnp_ptr_t *field, dyn_field_t *f) {
     return;
   f->def_val = value;
   f->has_def_val = 1;
-  which = capnp_get_u16(&value, 0, 0xffff);
+  which = capnp_get_u16(&value, 0, 0);
   switch (which) {
   case TY_BOOL:
     f->def_bits = (uint64_t)capnp_get_bool(&value, 16, 0);
@@ -596,7 +614,7 @@ static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
   *is_ptr = 0;
   if (capnp_getp(field, 2, &typ) != CAPNP_OK || typ.kind != CAPNP_PK_STRUCT)
     return;
-  w = capnp_get_u16(&typ, 0, 0xffff);
+  w = capnp_get_u16(&typ, 0, 0);
   switch (w) {
   case TY_BOOL:
     *bits = 1;
@@ -651,35 +669,104 @@ static void raise_struct_size(dyn_struct_t *sc, uint16_t dw, uint16_t pw) {
   if (sc->pwords < pw) sc->pwords = pw;
 }
 
-static uint32_t dyn_load_i, load_early, load_nph, load_phcap;
-static uint64_t *load_ph;
+
+
+
+/* A group field already stored on a loaded struct is the loadEmpty
+ * reference. The placeholder stays when that group's own node fails. */
+static struct capnp_load_st *load_ids(const capnp_dyn_t *d) {
+  if (!d)
+    return NULL;
+  return capnp_load_state(&d->msg);
+}
 
 static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
                                 uint16_t pw) {
+  struct capnp_load_st *ld = load_ids(d);
   dyn_struct_t *sc = find_struct_id(d, id);
   if (!sc) {
-    if (load_early < UINT32_MAX) load_early++;
+    if (ld && ld->early < UINT32_MAX)
+      ld->early++;
     return;
   }
   raise_struct_size(sc, dw, pw);
 }
 
 static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
+  struct capnp_load_st *ld = load_ids(d);
   uint32_t i;
-  if (!d || !st || load_early == 0)
+  if (!d || !st || !ld || ld->early == 0)
     return;
   for (i = 0; i < d->nstructs; i++) {
     dyn_struct_t *g = &d->structs[i];
     if (g == st || !g->is_group || g->scope_id != st->id)
       continue;
     raise_struct_size(st, g->dwords, g->pwords);
-    if (load_early)
-      load_early--;
+    if (ld->early)
+      ld->early--;
   }
 }
 
-/* A group field already stored on a loaded struct is the loadEmpty
- * reference. The placeholder stays when that group's own node fails. */
+static void clear_load_ids(capnp_dyn_t *d) {
+  struct capnp_load_st *ld = load_ids(d);
+  if (!ld)
+    return;
+  free(ld->ph);
+  ld->ph = NULL;
+  ld->early = ld->nph = ld->phcap = 0;
+}
+
+static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
+                      const char **name) {
+  uint32_t i, n;
+  if (!d || d->nodes_list.kind != CAPNP_PK_LIST)
+    return 0;
+  n = capnp_list_len(&d->nodes_list);
+  {
+    struct capnp_load_st *ld = load_ids(d);
+    if (ld && ld->load_i < n)
+      n = ld->load_i;
+  }
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t node;
+    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
+      continue;
+    if (capnp_get_u64(&node, 0, 0) != id)
+      continue;
+    *kind = capnp_get_u16(&node, 12, 0xffff);
+    *name = node_text(&node, 0);
+    return 1;
+  }
+  return 0;
+}
+
+static int is_ph(const capnp_dyn_t *d, uint64_t id) {
+  struct capnp_load_st *ld = load_ids(d);
+  uint32_t i;
+  if (!ld)
+    return 0;
+  for (i = 0; i < ld->nph; i++)
+    if (ld->ph[i] == id)
+      return 1;
+  return 0;
+}
+
+static void add_ph(capnp_dyn_t *d, uint64_t id) {
+  struct capnp_load_st *ld = load_ids(d);
+  uint64_t *p;
+  if (!ld || is_ph(d, id))
+    return;
+  if (ld->nph == ld->phcap) {
+    uint32_t ncap = ld->phcap ? ld->phcap * 2u : 4u;
+    p = (uint64_t *)realloc(ld->ph, (size_t)ncap * sizeof(*p));
+    if (!p)
+      return;
+    ld->ph = p;
+    ld->phcap = ncap;
+  }
+  ld->ph[ld->nph++] = id;
+}
+
 static int ref_has(const capnp_dyn_t *d, uint64_t id) {
   uint32_t i, j;
   if (!d)
@@ -694,54 +781,9 @@ static int ref_has(const capnp_dyn_t *d, uint64_t id) {
   return 0;
 }
 
-static void clear_load_ids(void) {
-  free(load_ph);
-  load_ph = NULL; load_early = load_nph = load_phcap = 0;
-}
 
-static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
-                      const char **name) {
-  uint32_t i, n;
-  if (!d || d->nodes_list.kind != CAPNP_PK_LIST)
-    return 0;
-  n = capnp_list_len(&d->nodes_list);
-  if (dyn_load_i < n)
-    n = dyn_load_i;
-  for (i = 0; i < n; i++) {
-    capnp_ptr_t node;
-    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
-      continue;
-    if (capnp_get_u64(&node, 0, 0) != id)
-      continue;
-    *kind = capnp_get_u16(&node, 12, 0xffff);
-    *name = node_text(&node, 0);
-    return 1;
-  }
-  return 0;
-}
 
-static int is_ph(uint64_t id) {
-  uint32_t i;
-  for (i = 0; i < load_nph; i++)
-    if (load_ph[i] == id)
-      return 1;
-  return 0;
-}
 
-static void add_ph(uint64_t id) {
-  uint64_t *p;
-  if (is_ph(id))
-    return;
-  if (load_nph == load_phcap) {
-    uint32_t ncap = load_phcap ? load_phcap * 2u : 4u;
-    p = (uint64_t *)realloc(load_ph, (size_t)ncap * sizeof(*p));
-    if (!p)
-      return;
-    load_ph = p;
-    load_phcap = ncap;
-  }
-  load_ph[load_nph++] = id;
-}
 
 /* SchemaLoader::get after a node failed to load. kj::hex prints the id
  * with no leading zeros. */
@@ -790,7 +832,7 @@ static int commit_struct(capnp_dyn_t *d, dyn_struct_t *st) {
     return 1;
   }
   require_struct_size(d, st->scope_id, st->dwords, st->pwords);
-  add_ph(st->scope_id);
+  add_ph(d, st->scope_id);
   return 0;
 }
 
@@ -954,7 +996,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       if (df->disc != 0xffffu && saw_disc)
         saw_disc[df->disc] = 1;
-      fwhich = capnp_get_u16(&f, 8, 0xffff);
+      fwhich = capnp_get_u16(&f, 8, 0);
       load_field_annotations(&f, df);
       if (fwhich == 1) {
         uint16_t kind = 0;
@@ -1129,58 +1171,894 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   return CAPNP_OK;
 }
 
-int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len) {
+/* Nodes SchemaLoader has accepted that are not structs or enums.
+ * Those live in the struct and enum tables. Placeholders and other
+ * kinds are only needed during the walk, then freed. */
+typedef struct {
+  uint64_t id;
+  uint32_t src;
+  uint16_t which;
+  uint8_t placeholder;
+} aux_id_t;
+
+typedef struct {
+  capnp_dyn_t *d;
+  aux_id_t *aux;
+  uint32_t naux;
+  uint32_t caux;
+  int heap_aux;
+  uint32_t node_i;
+  const capnp_ptr_t *node;
+  char *err;
+  size_t errn;
+} schema_walk_t;
+
+static const char k_bounds_tail[] =
+    "This usually indicates that the input data was corrupted, used a "
+    "different encoding than specified (e.g. packed vs. non-packed), or "
+    "was not a Cap'n Proto message to begin with. Note that this error "
+    "is NOT due to a schema mismatch; the input is invalid regardless of "
+    "schema.";
+
+static int node_named(const capnp_ptr_t *node, const char *want) {
+  char a[160], b[160];
+  const char *disp;
+  if (!want || !want[0] || !node)
+    return 0;
+  extract_names(node, a, sizeof(a), b, sizeof(b));
+  if (strcmp(want, a) == 0 || strcmp(want, b) == 0)
+    return 1;
+  disp = node_text(node, 0);
+  return disp && strcmp(want, disp) == 0;
+}
+
+static int kept_node(const capnp_dyn_t *d, const capnp_ptr_t *node,
+                     uint16_t which) {
+  char a[160], b[160];
+  uint64_t id = capnp_get_u64(node, 0, 0);
+  extract_names(node, a, sizeof(a), b, sizeof(b));
+  if (which == ND_STRUCT) {
+    dyn_struct_t *st = find_struct_id(d, id);
+    return st && strcmp(st->name, a) == 0;
+  }
+  if (which == ND_ENUM) {
+    dyn_enum_t *en = find_enum_id((capnp_dyn_t *)d, id);
+    return en && strcmp(en->name, a) == 0;
+  }
+  return 0;
+}
+
+static void drop_last_enum(capnp_dyn_t *d) {
+  dyn_enum_t *en;
+  if (!d->nenums)
+    return;
+  en = &d->enums[--d->nenums];
+  free(en->vals);
+  memset(en, 0, sizeof(*en));
+}
+
+static aux_id_t *aux_find(const schema_walk_t *w, uint64_t id) {
+  uint32_t i;
+  for (i = 0; i < w->naux; i++) {
+    if (w->aux[i].id == id)
+      return &w->aux[i];
+  }
+  return NULL;
+}
+
+/* 0 when the id is new. A matching placeholder is replaced by the real
+ * node. Structs and enums are not stored here. */
+static int aux_add(schema_walk_t *w, uint64_t id, uint16_t which,
+                   uint32_t src, int placeholder) {
+  aux_id_t *ex = aux_find(w, id);
+  aux_id_t *p;
+  uint32_t ncap;
+  if (ex) {
+    if (ex->which == which && ex->placeholder && !placeholder) {
+      ex->placeholder = 0;
+      ex->src = src;
+    }
+    return 0;
+  }
+  if (w->naux == w->caux) {
+    ncap = w->caux ? w->caux * 2u : 4u;
+    /* The first buffer is the walk's stack array. realloc cannot grow it. */
+    if (!w->heap_aux) {
+      p = (aux_id_t *)malloc((size_t)ncap * sizeof(*p));
+      if (!p)
+        return -1;
+      memcpy(p, w->aux, (size_t)w->naux * sizeof(*p));
+      w->heap_aux = 1;
+    } else {
+      p = (aux_id_t *)realloc(w->aux, (size_t)ncap * sizeof(*p));
+      if (!p)
+        return -1;
+    }
+    w->aux = p;
+    w->caux = ncap;
+  }
+  ex = &w->aux[w->naux++];
+  ex->id = id;
+  ex->which = which;
+  ex->src = src;
+  ex->placeholder = placeholder ? 1 : 0;
+  return 0;
+}
+
+/* Kind already recorded for this id, ignoring a struct or enum this
+ * call just appended. Aux wins: a placeholder is the loader's record
+ * until a same-kind node replaces it. */
+/* A node of the same kind is not a kind change, so a struct is not
+ * compared with the struct table and an enum is not compared with the
+ * enum table. That keeps a long run of structs linear. */
+static int prior_kind(const schema_walk_t *w, uint64_t id, uint16_t self,
+                      uint16_t *which) {
+  uint32_t i;
+  aux_id_t *ex = aux_find(w, id);
+  if (ex) {
+    *which = ex->which;
+    return 1;
+  }
+  if (self != ND_STRUCT) {
+    for (i = 0; i < w->d->nstructs; i++) {
+      if (w->d->structs[i].id == id) {
+        *which = ND_STRUCT;
+        return 1;
+      }
+    }
+  }
+  if (self != ND_ENUM) {
+    for (i = 0; i < w->d->nenums; i++) {
+      if (w->d->enums[i].id == id) {
+        *which = ND_ENUM;
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
+                    const char *name, char *buf, size_t n) {
+  capnp_ptr_t node;
+  const char *nm = "";
+  if (name && name[0] && !placeholder) {
+    snprintf(buf, n, "%s", name);
+    return;
+  }
+  if (src != 0xffffffffu &&
+      capnp_list_getp(&w->d->nodes_list, src, &node) == CAPNP_OK)
+    nm = node_text(&node, 0);
+  if (placeholder)
+    snprintf(buf, n, "(unknown type used by %s)", nm ? nm : "");
+  else
+    snprintf(buf, n, "%s", nm ? nm : "");
+}
+
+/* First request node with this id. Its display name is what
+ * validateTypeId prints for a loaded node. */
+static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
+  uint32_t i, n = capnp_list_len(&w->d->nodes_list);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t node;
+    if (capnp_list_getp(&w->d->nodes_list, i, &node) != CAPNP_OK)
+      continue;
+    if (capnp_get_u64(&node, 0, 0) == id)
+      return i;
+  }
+  return 0xffffffffu;
+}
+
+/* Struct table, then enum table, then the walk's aux list. */
+static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
+                   int *placeholder, uint32_t *src, const char **name) {
+  uint32_t i;
+  aux_id_t *ex;
+  for (i = 0; i < w->d->nstructs; i++) {
+    if (w->d->structs[i].id == id) {
+      *which = ND_STRUCT;
+      *placeholder = 0;
+      *src = node_src_for_id(w, id);
+      *name = NULL;
+      return 1;
+    }
+  }
+  for (i = 0; i < w->d->nenums; i++) {
+    if (w->d->enums[i].id == id) {
+      *which = ND_ENUM;
+      *placeholder = 0;
+      *src = node_src_for_id(w, id);
+      *name = NULL;
+      return 1;
+    }
+  }
+  ex = aux_find(w, id);
+  if (!ex)
+    return 0;
+  *which = ex->which;
+  *placeholder = ex->placeholder;
+  *src = ex->src;
+  *name = NULL;
+  return 1;
+}
+
+/* schema-loader.c++ validateTypeId. A missing id is accepted and recorded
+ * as an empty node of the expected kind. A loaded id of another kind is
+ * the expectedKind error. Returns 0, 1 (schema), or -1 (alloc). */
+__attribute__((hot)) static int validate_type_id(schema_walk_t *w, uint64_t id, uint16_t expect) {
+  uint16_t got = 0;
+  int placeholder = 0;
+  uint32_t src = 0xffffffffu;
+  const char *name = NULL;
+  char disp[200];
+  if (!id_info(w, id, &got, &placeholder, &src, &name))
+    return aux_add(w, id, expect, w->node_i, 1);
+  if (got == expect)
+    return 0;
+  id_disp(w, src, placeholder, name, disp, sizeof(disp));
+  snprintf(w->err, w->errn,
+           "no schema node loaded; expected node.which() == expectedKind "
+           "[%u == %u]; expected a different kind of node for this ID; "
+           "id = %llu; (uint)expectedKind = %u; (uint)node.which() = %u; "
+           "node.getDisplayName() = %s",
+           (unsigned)got, (unsigned)expect, (unsigned long long)id,
+           (unsigned)expect, (unsigned)got, disp);
+  return 1;
+}
+
+static int type_is_pointer(uint16_t w) {
+  switch (w) {
+  case TY_VOID:
+  case TY_BOOL:
+  case TY_I8:
+  case TY_I16:
+  case TY_I32:
+  case TY_I64:
+  case TY_U8:
+  case TY_U16:
+  case TY_U32:
+  case TY_U64:
+  case TY_F32:
+  case TY_F64:
+  case TY_ENUM:
+    return 0;
+  default:
+    return 1;
+  }
+}
+
+static int validate_brand(schema_walk_t *w, const capnp_ptr_t *brand, int depth);
+static void fault_text(schema_walk_t *w);
+
+/* A generated reader returns the schema default when the field is past
+ * the struct's data section. Brand, Scope, Binding, and Type defaults
+ * are zero, so a short scope's discriminant is bind. */
+static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
+  return capnp_get_u16(s, off, 0);
+}
+
+
+struct brand_sib {
+  capnp_ptr_t scopes;
+  capnp_ptr_t binds;
+  uint32_t si, bi, n, nb;
+  int depth;
+  int nc_mark;
+};
+
+static void free_sibs(struct brand_sib **p) { free(*p); }
+
+static int brand_flush(schema_walk_t *w, uint16_t *checks, int *nc, int mark) {
+  while (*nc > mark) {
+    uint16_t tw = checks[--(*nc)];
+    if (!type_is_pointer(tw)) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; generic type parameter must be a "
+               "pointer type");
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* One loop for a type and the brand it names. A single nested child
+ * replaces the current object; a later sibling is saved and resumed. */
+static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
+  capnp_ptr_t scopes, binds, scope, binding, inner;
+  uint32_t si = 0, bi = 0, n = 0, nb = 0;
+  int sp = 0, nc = 0, phase = 0, rc;
+  uint16_t checks[66];
+  /* Only a brand with a later sibling needs this. A chain does not. */
+  struct brand_sib *heap __attribute__((cleanup(free_sibs))) = NULL;
+
+  for (;;) {
+    if (phase == 9) {
+      if (sp == 0)
+        return brand_flush(w, checks, &nc, 0);
+      {
+        struct brand_sib s = heap[--sp];
+        if (brand_flush(w, checks, &nc, s.nc_mark))
+          return 1;
+        scopes = s.scopes;
+        binds = s.binds;
+        si = s.si;
+        bi = s.bi;
+        n = s.n;
+        nb = s.nb;
+        depth = s.depth;
+        as_brand = 1;
+        phase = 3;
+      }
+      continue;
+    }
+    if (phase == 0 && !as_brand) {
+      uint16_t tw;
+      if (cur.kind != CAPNP_PK_STRUCT) {
+        phase = 9;
+        continue;
+      }
+      if (depth > 64) {
+        capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+        fault_text(w);
+        return 1;
+      }
+      tw = schema_u16(&cur, 0);
+      if (tw == TY_STRUCT || tw == TY_ENUM || tw == TY_IFACE) {
+        uint16_t expect = ND_STRUCT;
+        if (tw == TY_ENUM)
+          expect = ND_ENUM;
+        else if (tw == TY_IFACE)
+          expect = ND_IFACE;
+        rc = validate_type_id(w, capnp_get_u64(&cur, 8, 0), expect);
+        if (rc)
+          return rc;
+        rc = capnp_getp(&cur, 0, &inner);
+        if (rc) {
+          fault_text(w);
+          return 1;
+        }
+        if (inner.kind == CAPNP_PK_NULL) {
+          phase = 9;
+          continue;
+        }
+        if (inner.kind != CAPNP_PK_STRUCT) {
+          capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0, inner.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP);
+          fault_text(w);
+          return 1;
+        }
+        cur = inner;
+        as_brand = 1;
+        depth++;
+        continue;
+      }
+      if (tw == TY_LIST) {
+        rc = capnp_getp(&cur, 0, &inner);
+        if (rc) {
+          fault_text(w);
+          return 1;
+        }
+        if (inner.kind == CAPNP_PK_STRUCT) {
+          cur = inner;
+          depth++;
+          continue;
+        }
+      }
+      phase = 9;
+      continue;
+    }
+    if (phase == 0) {
+      if (cur.kind != CAPNP_PK_STRUCT) {
+        phase = 9;
+        continue;
+      }
+      if (depth > 64) {
+        capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+        fault_text(w);
+        return 1;
+      }
+      rc = capnp_get_struct_list(&cur, 0, &scopes);
+      if (rc) {
+        fault_text(w);
+        return 1;
+      }
+      if (scopes.kind != CAPNP_PK_LIST) {
+        phase = 9;
+        continue;
+      }
+      n = capnp_list_len(&scopes);
+      si = 0;
+      phase = 2;
+      continue;
+    }
+    if (phase == 2) {
+      if (si >= n) {
+        phase = 9;
+        continue;
+      }
+      if (capnp_list_get_struct(&scopes, si, &scope) != CAPNP_OK ||
+          scope.kind != CAPNP_PK_STRUCT) {
+        fault_text(w);
+        return 1;
+      }
+      /* Copy walks the bind slot even when the scope is not a bind.
+       * which() only decides whether the bindings are checked. */
+      if (schema_u16(&scope, 8) != 0) {
+        capnp_ptr_t slot;
+        rc = capnp_getp(&scope, 0, &slot);
+        if (rc) {
+          fault_text(w);
+          return 1;
+        }
+        si++;
+        continue;
+      }
+      rc = capnp_get_struct_list(&scope, 0, &binds);
+      if (rc) {
+        fault_text(w);
+        return 1;
+      }
+      if (binds.kind != CAPNP_PK_LIST) {
+        si++;
+        continue;
+      }
+      nb = capnp_list_len(&binds);
+      bi = 0;
+      phase = 3;
+      continue;
+    }
+    {
+      int more;
+      uint32_t k;
+      capnp_ptr_t typ;
+      if (bi >= nb) {
+        si++;
+        phase = 2;
+        continue;
+      }
+      if (capnp_list_get_struct(&binds, bi, &binding) != CAPNP_OK ||
+          binding.kind != CAPNP_PK_STRUCT) {
+        fault_text(w);
+        return 1;
+      }
+      if (schema_u16(&binding, 0) != 1) {
+        bi++;
+        continue;
+      }
+      rc = capnp_getp(&binding, 0, &typ);
+      if (rc) {
+        fault_text(w);
+        return 1;
+      }
+      if (typ.kind == CAPNP_PK_NULL) {
+        bi++;
+        continue;
+      }
+      if (typ.kind != CAPNP_PK_STRUCT) {
+        capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0, typ.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP);
+        fault_text(w);
+        return 1;
+      }
+      more = 0;
+      for (k = bi + 1; k < nb; k++) {
+        capnp_ptr_t later;
+        if (capnp_list_get_struct(&binds, k, &later) != CAPNP_OK ||
+            later.kind != CAPNP_PK_STRUCT || schema_u16(&later, 0) == 1) {
+          more = 1;
+          break;
+        }
+      }
+      if (!more && si + 1 < n)
+        more = 1;
+      if (nc >= 66 || (more && sp >= 66)) {
+        capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+        fault_text(w);
+        return 1;
+      }
+      if (more) {
+        struct brand_sib *s;
+        if (!heap) {
+          heap = malloc(66 * sizeof *heap);
+          if (!heap) {
+            capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+            fault_text(w);
+            return 1;
+          }
+        }
+        s = &heap[sp++];
+        s->scopes = scopes;
+        s->binds = binds;
+        s->si = si;
+        s->bi = bi + 1;
+        s->n = n;
+        s->nb = nb;
+        s->depth = depth;
+        s->nc_mark = nc;
+      }
+      checks[nc++] = schema_u16(&typ, 0);
+      cur = typ;
+      as_brand = 0;
+      depth++;
+      phase = 0;
+    }
+  }
+}
+
+/* Brand.scopes and a bind list are struct lists. A failed read is the
+ * same failure load() throws; it is not an empty brand. */
+__attribute__((hot)) static int validate_brand(schema_walk_t *w, const capnp_ptr_t *brand, int depth) {
+  if (!brand || brand->kind != CAPNP_PK_STRUCT)
+    return 0;
+  return walk_tb(w, *brand, 1, depth);
+}
+
+/* Text of the fault the pointer reader recorded. totalSize's wording
+ * wins where it throws before getList. */
+__attribute__((hot)) static void fault_text(schema_walk_t *w) {
+  capnp_fault_t fault = capnp_load_fault(w->d ? &w->d->msg : NULL);
+  const capnp_fault_t *f = &fault;
+  const char *list_check = "totalWords";
+  switch (f->what) {
+  case CAPNP_FAULT_STRUCT_OOB:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected boundsCheck(segment, ptr, "
+             "ref->structRef.wordSize()); Message contained out-of-bounds "
+             "struct pointer. %s",
+             k_bounds_tail);
+    break;
+  case CAPNP_FAULT_LIST_OOB:
+    if (f->k == CAPNP_SZ_COMPOSITE)
+      list_check = "wordCount + POINTER_SIZE_IN_WORDS";
+    else if (f->k == CAPNP_SZ_PTR)
+      list_check = "count * WORDS_PER_POINTER";
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected boundsCheck(segment, ptr, %s); "
+             "Message contained out-of-bounds list pointer. %s",
+             list_check, k_bounds_tail);
+    break;
+  case CAPNP_FAULT_OVERRUN:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected actualSize <= wordCount "
+             "[%llu <= %u]; Struct list pointer's elements overran size. %s",
+             (unsigned long long)f->a, (unsigned)f->b, k_bounds_tail);
+    break;
+  case CAPNP_FAULT_BIT:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; Found bit list where struct list was "
+             "expected; upgrading boolean lists to structs is no longer "
+             "supported.");
+    break;
+  case CAPNP_FAULT_NEED_STRUCT:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected ref->kind() == "
+             "WirePointer::STRUCT [%d == 0]; Schema mismatch: Message "
+             "contains non-struct pointer where struct pointerwas expected.",
+             f->k);
+    break;
+  case CAPNP_FAULT_NEED_LIST:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected ref->kind() == "
+             "WirePointer::LIST [%d == 1]; Schema mismatch: Message contains "
+             "non-list pointer where list pointer was expected.",
+             f->k);
+    break;
+  case CAPNP_FAULT_TAG:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected elementTag->kind() == "
+             "WirePointer::STRUCT [%d == 0]; Don't know how to handle "
+             "non-STRUCT inline composite.",
+             f->k);
+    break;
+  case CAPNP_FAULT_TRAVERSAL:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; Exceeded message traversal limit.  "
+             "See capnp::ReaderOptions.");
+    break;
+  case CAPNP_FAULT_DEPTH:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected nestingLimit > 0 [0 > 0]; "
+             "Message is too deeply-nested.");
+    break;
+  case CAPNP_FAULT_SEGMENT:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected segment != nullptr "
+             "[0 != nullptr]; Message contains far pointer to unknown "
+             "segment.");
+    break;
+  case CAPNP_FAULT_SEGMENT2:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected newSegment != nullptr "
+             "[0 != nullptr]; Message contains double-far pointer to "
+             "unknown segment.");
+    break;
+  default:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; Message contained out-of-bounds "
+             "struct pointer. %s",
+             k_bounds_tail);
+    break;
+  }
+}
+
+static int validate_iface(schema_walk_t *w) {
+  capnp_ptr_t prefix, supers, methods, params, sc, brand;
+  uint32_t i, n;
+  int rc;
+  /* Pointers are charged in slot order, the order a copy walks them.
+   * Superclass checks still run before method checks. */
+  if (capnp_getp(w->node, 0, &prefix) || capnp_getp(w->node, 1, &prefix) ||
+      capnp_getp(w->node, 2, &prefix)) {
+    fault_text(w);
+    return 1;
+  }
+  rc = capnp_getp(w->node, 3, &methods);
+  if (rc) {
+    fault_text(w);
+    return 1;
+  }
+  rc = capnp_get_struct_list(w->node, 4, &supers);
+  if (rc) {
+    fault_text(w);
+    return 1;
+  }
+  /* Parameters are copied after the superclass list, then checked before
+   * any superclass id is recorded. A failing check must not leave a
+   * placeholder that a later node would see as a kind change. */
+  rc = capnp_getp(w->node, 5, &params);
+  if (rc) {
+    fault_text(w);
+    return 1;
+  }
+  if (params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
+      !capnp_get_bool(w->node, 288, 0)) {
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected node.getIsGeneric(); "
+             "if parameter list is non-empty, isGeneric must be true");
+    return 1;
+  }
+  if (supers.kind == CAPNP_PK_LIST) {
+    n = capnp_list_len(&supers);
+    for (i = 0; i < n; i++) {
+      uint64_t sid;
+      int wk;
+      if (capnp_list_get_struct(&supers, i, &sc) != CAPNP_OK ||
+          sc.kind != CAPNP_PK_STRUCT) {
+        fault_text(w);
+        return 1;
+      }
+      /* getId on a data-less view is 0 and does not throw. The brand
+       * pointer is read after that id is recorded. */
+      sid = capnp_get_u64(&sc, 0, 0);
+      rc = validate_type_id(w, sid, ND_IFACE);
+      if (rc)
+        return rc;
+      rc = capnp_getp(&sc, 0, &brand);
+      if (rc) {
+        fault_text(w);
+        return 1;
+      }
+      if (brand.kind == CAPNP_PK_NULL)
+        continue;
+      if (brand.kind != CAPNP_PK_STRUCT) {
+        wk = brand.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP;
+        capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0, wk);
+        fault_text(w);
+        return 1;
+      }
+      rc = validate_brand(w, &brand, 0);
+      if (rc)
+        return rc;
+    }
+  }
+  if (methods.kind != CAPNP_PK_LIST)
+    return 0;
+  n = capnp_list_len(&methods);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t m;
+    uint16_t co;
+    uint32_t j;
+    if (capnp_list_getp(&methods, i, &m) != CAPNP_OK ||
+        m.kind != CAPNP_PK_STRUCT)
+      continue;
+    co = capnp_get_u16(&m, 0, 0);
+    if ((uint32_t)co >= n) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; expected method.getCodeOrder() < "
+               "methods.size() && !sawCodeOrder[method.getCodeOrder()]; "
+               "invalid codeOrder");
+      return 1;
+    }
+    for (j = 0; j < i; j++) {
+      capnp_ptr_t prev;
+      if (capnp_list_getp(&methods, j, &prev) == CAPNP_OK &&
+          capnp_get_u16(&prev, 0, 0) == co) {
+        snprintf(w->err, w->errn,
+                 "no schema node loaded; expected method.getCodeOrder() < "
+                 "methods.size() && !sawCodeOrder[method.getCodeOrder()]; "
+                 "invalid codeOrder");
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* 0 = the node is in the schema map, 1 = rejected, -1 = alloc. */
+static int consider_other(schema_walk_t *w, uint16_t which) {
+  capnp_ptr_t params;
+  if (which == ND_IFACE)
+    return validate_iface(w);
+  if (capnp_getp(w->node, 5, &params) == CAPNP_OK &&
+      params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
+      !capnp_get_bool(w->node, 288, 0)) {
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected node.getIsGeneric(); "
+             "if parameter list is non-empty, isGeneric must be true");
+    return 1;
+  }
+  return 0;
+}
+
+static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
+  snprintf(err, n,
+           "no schema node loaded; expected node.which() == "
+           "replacement.which() [%u == %u]; kind of declaration changed",
+           (unsigned)have, (unsigned)want);
+}
+
+__attribute__((hot)) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
+                        size_t outn) {
+  schema_walk_t w;
+  /* Per call. A static buffer is shared by concurrent inits, and 384
+   * bytes clips the longer bounds errors. */
+  char err[512];
+  aux_id_t scratch[16];
+  uint32_t i, n;
+  int rc = 0;
+  if (out && outn)
+    out[0] = 0;
+  /* One charge for the message. The load walk records the counter it
+   * started with; a later walk of the same bytes starts there again
+   * instead of spending what the load left. */
+  if (live)
+    d->walk_budget = d->msg.traversal_left;
+  else if (d->walk_budget)
+    d->msg.traversal_left = d->walk_budget;
+  memset(&w, 0, sizeof(w));
+  w.d = d;
+  w.aux = scratch;
+  w.caux = 16;
+  w.err = err;
+  w.errn = sizeof(err);
+  n = capnp_list_len(&d->nodes_list);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t node;
+    uint16_t which, prev = 0;
+    uint64_t id;
+    int bad = 0;
+    err[0] = 0;
+    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
+      continue;
+    which = schema_u16(&node, 12);
+    id = capnp_get_u64(&node, 0, 0);
+    /* A placeholder that is not a struct is the schema-group kind change.
+     * Record it and leave the node out before the size walk. */
+    {
+      struct capnp_load_st *ld = load_ids(d);
+      if (ld)
+        ld->load_i = i;
+    }
+    if (is_ph(d, id) && which != ND_STRUCT) {
+      const char *dname = node_text(&node, 0);
+      const char *colon = strrchr(dname, ':');
+      char msg[384];
+      snprintf(msg, sizeof(msg),
+               "expected node.which() == replacement.which() [%u == %u]; "
+               "kind of declaration changed",
+               (unsigned)ND_STRUCT, (unsigned)which);
+      note_reject(d, colon ? colon + 1 : dname, id, msg);
+      continue;
+    }
+    if (node.kind == CAPNP_PK_STRUCT)
+      capnp_struct_pads(&node);
+    w.node = &node;
+    w.node_i = i;
+    if (which == ND_STRUCT || which == ND_ENUM) {
+      int kept = 0;
+      if (live) {
+        if (which == ND_STRUCT) {
+          uint32_t before = d->nstructs;
+          if (load_struct_node(d, &node)) {
+            rc = -1;
+            goto done;
+          }
+          kept = d->nstructs > before;
+          if (kept && prior_kind(&w, id, which, &prev) && prev != which) {
+            drop_last_struct(d);
+            kept = 0;
+            kind_change(err, sizeof(err), prev, which);
+          }
+        } else {
+          uint32_t before = d->nenums;
+          if (load_enum_node(d, &node)) {
+            rc = -1;
+            goto done;
+          }
+          kept = d->nenums > before;
+          if (kept && prior_kind(&w, id, which, &prev) && prev != which) {
+            drop_last_enum(d);
+            kept = 0;
+            kind_change(err, sizeof(err), prev, which);
+          }
+        }
+      } else if (prior_kind(&w, id, which, &prev) && prev != which) {
+        kind_change(err, sizeof(err), prev, which);
+      } else {
+        kept = kept_node(d, &node, which);
+      }
+      if (kept && (which == ND_STRUCT || which == ND_ENUM)) {
+        aux_id_t *ex = aux_find(&w, id);
+        if (ex && ex->which == which && ex->placeholder) {
+          ex->placeholder = 0;
+          ex->src = i;
+        }
+      }
+      if (!kept && want && err[0] && node_named(&node, want)) {
+        snprintf(out, outn, "%s", err);
+        goto done;
+      }
+      continue;
+    }
+    bad = consider_other(&w, which);
+    if (bad < 0) {
+      rc = -1;
+      goto done;
+    }
+    if (!bad && prior_kind(&w, id, which, &prev) && prev != which) {
+      kind_change(err, sizeof(err), prev, which);
+      bad = 1;
+    }
+    if (!bad) {
+      if (aux_add(&w, id, which, i, 0)) {
+        rc = -1;
+        goto done;
+      }
+    } else if (want && err[0] && node_named(&node, want)) {
+      snprintf(out, outn, "%s", err);
+      goto done;
+    }
+  }
+done:
+  if (w.heap_aux)
+    free(w.aux);
+  return rc;
+}
+
+__attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
-  uint32_t i, n;
+  uint32_t i;
   if (!out || !request)
     return CAPNP_ERR_ARG;
   *out = NULL;
   d = (capnp_dyn_t *)calloc(1, sizeof(*d));
   if (!d)
     return CAPNP_ERR_ALLOC;
-  if (capnp_message_from_flat(&d->msg, request, len) != CAPNP_OK ||
-      capnp_root(&d->msg, &root) != CAPNP_OK ||
+  if (capnp_message_from_flat(&d->msg, request, len) != CAPNP_OK) {
+    capnp_dyn_free(d);
+    return CAPNP_ERR_FRAMING;
+  }
+  d->load.copy_on = 1;
+  capnp_load_bind(&d->msg, &d->load);
+  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
       capnp_getp(&root, 0, &nodes) != CAPNP_OK ||
       nodes.kind != CAPNP_PK_LIST) {
     capnp_dyn_free(d);
     return CAPNP_ERR_FRAMING;
   }
   d->nodes_list = nodes;
-  n = capnp_list_len(&nodes);
-  for (i = 0; i < n; i++) {
-    capnp_ptr_t node;
-    uint16_t which;
-    if (capnp_list_getp(&nodes, i, &node) != CAPNP_OK)
-      continue;
-    which = capnp_get_u16(&node, 12, 0xffff);
-    dyn_load_i = i;
-    {
-      uint64_t id = capnp_get_u64(&node, 0, 0);
-      if (is_ph(id) && which != ND_STRUCT) {
-        const char *dname = node_text(&node, 0);
-        const char *colon = strrchr(dname, ':');
-        char msg[384];
-        snprintf(msg, sizeof(msg),
-                 "expected node.which() == replacement.which() [%u == %u]; "
-                 "kind of declaration changed",
-                 (unsigned)ND_STRUCT, (unsigned)which);
-        note_reject(d, colon ? colon + 1 : dname, id, msg);
-        continue;
-      }
-      if (which == ND_STRUCT) {
-        int rc = load_struct_node(d, &node);
-        if (rc) {
-          capnp_dyn_free(d);
-          return rc;
-        }
-      } else if (which == ND_ENUM) {
-        if (load_enum_node(d, &node)) {
-          capnp_dyn_free(d);
-          return CAPNP_ERR_ALLOC;
-        }
-      }
-    }
+  if (walk_schemas(d, 1, NULL, NULL, 0)) {
+    capnp_dyn_free(d);
+    return CAPNP_ERR_ALLOC;
   }
   for (i = 0; i < d->nstructs; i++) {
     uint32_t j;
@@ -1199,15 +2077,26 @@ int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len) {
       }
     }
   }
-  clear_load_ids();
+  clear_load_ids(d);
   *out = d;
   return CAPNP_OK;
 }
 
 static void dyn_set_err(capnp_dyn_t *d, const char *msg) {
+  size_t n;
   if (!d)
     return;
-  snprintf(d->err, sizeof(d->err), "%s", msg ? msg : "");
+  free(d->err_ext);
+  d->err_ext = NULL;
+  if (!msg)
+    msg = "";
+  n = strlen(msg);
+  if (n >= sizeof(d->err)) {
+    d->err_ext = (char *)malloc(n + 1);
+    if (d->err_ext)
+      memcpy(d->err_ext, msg, n + 1);
+  }
+  snprintf(d->err, sizeof(d->err), "%s", msg);
 }
 
 static void dyn_err_text(capnp_dyn_t *d, const char *what, const char *text,
@@ -1230,7 +2119,11 @@ static void dyn_err_text(capnp_dyn_t *d, const char *what, const char *text,
 }
 
 const char *capnp_dyn_error(const capnp_dyn_t *d) {
-  if (!d || !d->err[0])
+  if (!d)
+    return "";
+  if (d->err_ext && d->err_ext[0])
+    return d->err_ext;
+  if (!d->err[0])
     return "";
   return d->err;
 }
@@ -1252,7 +2145,8 @@ void capnp_dyn_free(capnp_dyn_t *d) {
   free(d->structs);
   free(d->enums);
   free(d->rejects);
-  clear_load_ids();
+  clear_load_ids(d);
+  free(d->err_ext);
   capnp_message_free(&d->msg);
   free(d);
 }
@@ -1282,7 +2176,7 @@ static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
     if (capnp_list_getp(&scopes, i, &sc) != CAPNP_OK)
       continue;
     sid = capnp_get_u64(&sc, 0, 0);
-    swhich = capnp_get_u16(&sc, 8, 0xffff);
+    swhich = schema_u16(&sc, 8);
     if (swhich == 1) /* inherit */
       continue;
     if (capnp_getp(&sc, 0, &binds) != CAPNP_OK || binds.kind != CAPNP_PK_LIST)
@@ -1324,7 +2218,7 @@ static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
         target->binds[j].which = TY_ANY;
         if (capnp_list_getp(&binds, j, &bnd) != CAPNP_OK)
           continue;
-        if (capnp_get_u16(&bnd, 0, 0xffff) == 1 &&
+        if (schema_u16(&bnd, 0) == 1 &&
             capnp_getp(&bnd, 0, &btype) == CAPNP_OK &&
             btype.kind == CAPNP_PK_STRUCT) {
           if (resolve_type_proto(d, &btype, parent_env, &target->binds[j],
@@ -1345,7 +2239,7 @@ static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
   memset(out, 0, sizeof(*out));
   if (depth > TYPE_MAX_DEPTH || !typ || typ->kind != CAPNP_PK_STRUCT)
     return -1;
-  w = capnp_get_u16(typ, 0, 0xffff);
+  w = schema_u16(typ, 0);
   if (w == TY_LIST) {
     capnp_ptr_t el;
     if (capnp_getp(typ, 0, &el) != CAPNP_OK || el.kind != CAPNP_PK_STRUCT)
@@ -1356,7 +2250,7 @@ static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
     return 0;
   }
   if (w == TY_ANY) {
-    uint16_t aw = capnp_get_u16(typ, 8, 0xffff);
+    uint16_t aw = schema_u16(typ, 8);
     if (aw == 1) { /* parameter */
       uint64_t sid = capnp_get_u64(typ, 16, 0);
       uint16_t pidx = capnp_get_u16(typ, 10, 0);
@@ -7477,7 +8371,12 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
   value_depth = dyn_max_depth;
   if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
     if (!d->err[0]) {
+      char extra[512];
       const char *why = reject_named(d, type_name);
+      extra[0] = 0;
+      if (!why && walk_schemas(d, 0, type_name, extra, sizeof(extra)) == 0 &&
+          extra[0])
+        why = extra;
       dyn_set_err(d, why ? why : "unknown type");
     }
     return CAPNP_ERR_KIND;
@@ -7608,7 +8507,7 @@ static int find_schema_node_by_name(capnp_dyn_t *d, const char *name,
     char full[160], shortn[160];
     if (capnp_list_getp(&d->nodes_list, i, node) != CAPNP_OK)
       continue;
-    if (capnp_get_u16(node, 12, 0xffff) != which)
+    if (schema_u16(node, 12) != which)
       continue;
     extract_names(node, full, sizeof(full), shortn, sizeof(shortn));
     if (strcmp(full, name) == 0 || strcmp(shortn, name) == 0)

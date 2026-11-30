@@ -284,7 +284,7 @@ test_schema_parity = executable(
   'test_schema_parity',
   'test/test_schema_parity.c',
   include_directories: test_inc,
-  dependencies: capnp_janet_dep,
+  dependencies: [capnp_janet_dep, dependency('threads')],
 )
 test(
   'schema_parity',

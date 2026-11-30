@@ -1,5 +1,6 @@
 #include <capnp-janet/capnp_dyn.h>
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -430,6 +431,320 @@ static void check_validate_keep(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* Outcomes from scripts/probe-schemaloader-superclass.cc on Cap'n Proto
+ * 1.4.0. A kept interface is not a struct, so decode reports unknown
+ * type. kind 0 decodes, 1 is that unknown type, 2 must carry both
+ * substrings plus the loader's "no schema node loaded" prefix. */
+static int has_both(const char *err, const char *a, const char *b) {
+  return err && strstr(err, a) && strstr(err, b);
+}
+
+static void check_super(const char *dir) {
+  static const struct {
+    const char *bin;
+    const char *name;
+    const char *text;
+    int kind;
+    const char *a;
+    const char *b;
+  } rows[] = {
+      {"super-a.bin", "Broken", "(x = 1)", 2, "[0 == 8]",
+       "Value did not match type"},
+      {"super-a.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-b.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-b.bin", "NotIface", "()", 2, "[3 == 1]",
+       "kind of declaration changed"},
+      {"super-c.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-c.bin", "BadIface", "()", 2, "[1 == 3]",
+       "node.getDisplayName() = probe.capnp:NotIface"},
+      {"super-d.bin", "Base", "()", 1, NULL, NULL},
+      {"super-d.bin", "Child", "()", 1, NULL, NULL},
+      {"super-e.bin", "BadIface", "()", 2, "invalid codeOrder",
+       "method.getCodeOrder()"},
+      {"super-e.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-n.bin", "BadIface", "()", 2, "node.getIsGeneric()",
+       "isGeneric must be true"},
+      {"super-n.bin", "Later", "()", 0, NULL, NULL},
+      {"super-f.bin", "BadIface", "()", 2, "[0 == 3]",
+       "node.getDisplayName() = probe.capnp:FileN"},
+      {"super-k.bin", "BadIface", "()", 2, "[4 == 3]",
+       "node.getDisplayName() = probe.capnp:ConstN"},
+      {"super-ann.bin", "BadIface", "()", 2, "[5 == 3]",
+       "node.getDisplayName() = probe.capnp:AnnN"},
+      {"super-u.bin", "BadIface", "()", 2, "[7 == 3]",
+       "node.getDisplayName() = probe.capnp:UnkN"},
+      {"super-p.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-p.bin", "BadIface", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-t.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-t.bin", "BadIface", "()", 2, "[4 <= 2]",
+       "elements overran size"},
+      {"super-ib.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-ib.bin", "Broken", "(x = 1)", 2, "[0 == 8]",
+       "Value did not match type"},
+      {"super-br.bin", "BadIface", "()", 2, "[2 == 1]",
+       "node.getDisplayName() = probe.capnp:OkEnum"},
+      {"super-en.bin", "BadEnum", "(e = b)", 2, "invalid codeOrder",
+       "enumerant.getName() = b"},
+      {"super-en.bin", "Later", "()", 0, NULL, NULL},
+      {"super-es.bin", "BadIface", "()", 2, "[2 == 3]",
+       "node.getDisplayName() = probe.capnp:OkEnum"},
+      {"super-cb.bin", "Child", "()", 1, NULL, NULL},
+      {"super-cb.bin", "Base", "()", 1, NULL, NULL},
+      {"super-ms.bin", "Real", "()", 0, NULL, NULL},
+      {"super-ms.bin", "BadIface", "()", 2, "[1 == 3]",
+       "node.getDisplayName() = probe.capnp:Real"},
+      {"super-ms.bin", "Later", "()", 2, "[3 == 1]",
+       "kind of declaration changed"},
+      {"super-pad1.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-pad1.bin", "BadIface", "()", 2, "[1 == 0]",
+       "struct pointerwas expected"},
+      {"super-pad8.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-pad8.bin", "BadIface", "()", 2, "[1 == 0]",
+       "struct pointerwas expected"},
+      {"super-bit.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-bit.bin", "BadIface", "()", 2, "Found bit list",
+       "no longer supported"},
+      {"super-blat.bin", "Later", "()", 0, NULL, NULL},
+      {"super-blat.bin", "BadIface", "()", 2, "Found bit list",
+       "no longer supported"},
+      {"super-w8.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-w8.bin", "BadIface", "()", 2, "[1 == 3]",
+       "node.getDisplayName() = probe.capnp:NotIface"},
+      {"super-loob.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-loob.bin", "BadIface", "()", 2, "out-of-bounds list pointer",
+       "wordCount + POINTER_SIZE_IN_WORDS"},
+      {"super-c1.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-c1.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-v2.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-v2.bin", "BadIface", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-fmiss.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-fmiss.bin", "BadIface", "()", 2, "[0 != nullptr]",
+       "far pointer to unknown segment"},
+      {"super-fzero.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-fzero.bin", "BadIface", "()", 2, "[0 != nullptr]",
+       "far pointer to unknown segment"},
+      {"super-far.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-far.bin", "BadIface", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-dfar.bin", "NotIface", "()", 0, NULL, NULL},
+      {"super-dfar.bin", "BadIface", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-n1025.bin", "S0", "()", 0, NULL, NULL},
+      {"super-n1025.bin", "S1024", "()", 0, NULL, NULL},
+      {"brand-oob.bin", "Later", "(x = 1)", 0, NULL, NULL},
+      {"brand-oob.bin", "BadIface", "()", 2, "out-of-bounds list pointer",
+       "wordCount + POINTER_SIZE_IN_WORDS"},
+      {"brand-bit.bin", "Later", "(x = 1)", 0, NULL, NULL},
+      {"brand-bit.bin", "BadIface", "()", 2, "Found bit list",
+       "no longer supported"},
+      {"brand-fzero.bin", "Later", "(x = 1)", 0, NULL, NULL},
+      {"brand-fzero.bin", "BadIface", "()", 2, "[0 != nullptr]",
+       "far pointer to unknown segment"},
+      {"brand-depth-32.bin", "Later", "(x = 1)", 0, NULL, NULL},
+      {"brand-depth-32.bin", "BadIface", "()", 2, "nestingLimit > 0",
+       "too deeply-nested"},
+      {"super-void4200000.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-void8388575.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-void8388576.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-void8388594.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-void8388597.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-void8388598.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-farvoid8388594.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-farvoid8388595.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-farvoid8388596.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-farvoid8388597.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-farvoid8388598.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-dfarvoid8388593.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-dfarvoid8388594.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-dfarvoid8388595.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-dfarvoid8388596.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-dfarvoid8388597.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-dfarvoid8388598.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+  };
+  size_t i;
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    char path[512];
+    char label[128];
+    capnp_dyn_t *d = NULL;
+    int rc;
+    const char *err = "";
+    snprintf(label, sizeof(label), "%s %s", rows[i].bin, rows[i].name);
+    join_path(path, sizeof(path), dir, rows[i].bin);
+    rc = load_dyn(path, &d);
+    if (rc != 0) {
+      fail(label, "init failed");
+      capnp_dyn_free(d);
+      continue;
+    }
+    decode(d, rows[i].name, rows[i].text, &rc, &err);
+    if (rows[i].kind == 0)
+      expect_ok(label, rc, err);
+    else if (rows[i].kind == 1) {
+      if (rc == 0 || !err || strcmp(err, "unknown type") != 0)
+        fail(label, err && err[0] ? err : "interface omitted");
+    } else if (rc == 0 || !has_both(err, rows[i].a, rows[i].b) ||
+               !strstr(err, "no schema node loaded")) {
+      fail(label, err && err[0] ? err : "missing error");
+    }
+    if (rows[i].kind == 2 && rows[i].bin[6] == 'i' &&
+        strstr(err, "kind of declaration changed"))
+      fail(label, err);
+    if (rows[i].kind == 2 && rows[i].a && strstr(rows[i].a, "out-of-bounds") &&
+        (!err || !strstr(err, "regardless of schema")))
+      fail(label, "bounds text clipped");
+    capnp_dyn_free(d);
+  }
+}
+
+/* One load charges a message once. Concurrent loads must not share the
+ * error text or the id scratch, so each decode matches the single-thread
+ * result. */
+struct race_job {
+  uint8_t *buf;
+  size_t n;
+  const char *name;
+  const char *text;
+  int loops;
+  int mismatch;
+  char expect[640];
+};
+
+static void *race_worker(void *arg) {
+  struct race_job *j = (struct race_job *)arg;
+  int i;
+  for (i = 0; i < j->loops; i++) {
+    capnp_dyn_t *d = NULL;
+    int rc;
+    const char *err = "";
+    if (capnp_dyn_init(&d, j->buf, j->n) != 0) {
+      j->mismatch++;
+      capnp_dyn_free(d);
+      continue;
+    }
+    decode(d, j->name, j->text, &rc, &err);
+    if (!err || strcmp(err, j->expect) != 0)
+      j->mismatch++;
+    capnp_dyn_free(d);
+  }
+  return NULL;
+}
+
+static int fill_job(struct race_job *j, const char *dir, const char *bin,
+                    const char *name, const char *text, int loops) {
+  char path[512];
+  capnp_dyn_t *d = NULL;
+  int rc;
+  const char *err = "";
+  memset(j, 0, sizeof(*j));
+  join_path(path, sizeof(path), dir, bin);
+  if (read_file(path, &j->buf, &j->n))
+    return -1;
+  j->name = name;
+  j->text = text;
+  j->loops = loops;
+  if (capnp_dyn_init(&d, j->buf, j->n) != 0) {
+    capnp_dyn_free(d);
+    return -1;
+  }
+  decode(d, name, text, &rc, &err);
+  snprintf(j->expect, sizeof(j->expect), "%s", err ? err : "");
+  capnp_dyn_free(d);
+  return 0;
+}
+
+/* A short Brand.Scope is bind. The struct loaded beside it stays.
+ * sameid gives both nodes one id; the struct is the node that remains. */
+static void check_scope(const char *dir) {
+  static const struct {
+    const char *bin;
+    const char *a;
+    const char *b;
+  } rows[] = {
+      {"scope-d0-bit.bin", "Found bit list", "no longer supported"},
+      {"scope-d1-bit.bin", "Found bit list", "no longer supported"},
+      {"scope-d1-oob.bin", "out-of-bounds list pointer", "totalWords"},
+      {"scope-d1-far0.bin", "[0 != nullptr]", "far pointer to unknown segment"},
+      {"scope-d1-farbit.bin", "Found bit list", "no longer supported"},
+      {"scope-far-bit.bin", "Found bit list", "no longer supported"},
+      {"scope-dfar-bit.bin", "Found bit list", "no longer supported"},
+      {"scope-sameid-bit.bin", "Found bit list", "no longer supported"},
+      {"scope-inherit-oob.bin", "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+  };
+  size_t i;
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    char path[512];
+    char label[128];
+    capnp_dyn_t *d = NULL;
+    int rc;
+    const char *err = "";
+    snprintf(label, sizeof(label), "%s BadIface", rows[i].bin);
+    join_path(path, sizeof(path), dir, rows[i].bin);
+    if (load_dyn(path, &d) != 0) {
+      fail(label, "init failed");
+      capnp_dyn_free(d);
+      continue;
+    }
+    decode(d, "BadIface", "()", &rc, &err);
+    if (rc == 0 || !has_both(err, rows[i].a, rows[i].b) ||
+        !strstr(err, "no schema node loaded"))
+      fail(label, err && err[0] ? err : "missing error");
+    if (rows[i].a && strstr(rows[i].a, "out-of-bounds") &&
+        (!err || !strstr(err, "regardless of schema")))
+      fail(label, "bounds text clipped");
+    snprintf(label, sizeof(label), "%s Later", rows[i].bin);
+    decode(d, "Later", "(x = 1)", &rc, &err);
+    expect_ok(label, rc, err);
+    capnp_dyn_free(d);
+  }
+}
+
+static void check_race(const char *dir) {
+  struct race_job jobs[4];
+  pthread_t th[4];
+  int i, n = 0, started = 0;
+  if (fill_job(&jobs[n], dir, "super-c.bin", "BadIface", "()", 200))
+    fail("race super-c", "setup");
+  else
+    n++;
+  if (fill_job(&jobs[n], dir, "super-b.bin", "NotIface", "()", 200))
+    fail("race super-b", "setup");
+  else
+    n++;
+  if (fill_job(&jobs[n], dir, "super-ms.bin", "Later", "()", 200))
+    fail("race super-ms", "setup");
+  else
+    n++;
+  if (fill_job(&jobs[n], dir, "super-n1025.bin", "S0", "()", 40))
+    fail("race n1025", "setup");
+  else
+    n++;
+  for (i = 0; i < n; i++) {
+    if (pthread_create(&th[i], NULL, race_worker, &jobs[i]) != 0)
+      fail("race", "thread");
+    else
+      started++;
+  }
+  for (i = 0; i < started; i++)
+    pthread_join(th[i], NULL);
+  for (i = 0; i < n; i++) {
+    if (jobs[i].mismatch)
+      fail(jobs[i].name ? jobs[i].name : "race", "concurrent decode mismatch");
+    free(jobs[i].buf);
+  }
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -442,6 +757,9 @@ int main(int argc, char **argv) {
   check_validate(dir);
   check_validate_keep(dir);
   check_schema_loader(dir);
+  check_super(dir);
+  check_scope(dir);
+  check_race(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;
