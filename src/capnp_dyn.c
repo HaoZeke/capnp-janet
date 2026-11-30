@@ -393,7 +393,7 @@ static void parse_disc_options(const capnp_ptr_t *val, disc_opts_t *out) {
   capnp_ptr_t st, p0, p1;
   if (!val || val->kind != CAPNP_PK_STRUCT)
     return;
-  if (capnp_get_u16(val, 0, 0) != TY_STRUCT)
+  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
     return;
   if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
     return;
@@ -414,7 +414,7 @@ static void parse_flatten_options(const capnp_ptr_t *val, char *prefix,
   prefix[0] = 0;
   if (!val || val->kind != CAPNP_PK_STRUCT)
     return;
-  if (capnp_get_u16(val, 0, 0) != TY_STRUCT)
+  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
     return;
   if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
     return;
@@ -479,7 +479,7 @@ static void load_default(const capnp_ptr_t *field, dyn_field_t *f) {
     return;
   f->def_val = value;
   f->has_def_val = 1;
-  which = capnp_get_u16(&value, 0, 0);
+  which = capnp_get_u16(&value, 0, 0xffff);
   switch (which) {
   case TY_BOOL:
     f->def_bits = (uint64_t)capnp_get_bool(&value, 16, 0);
@@ -614,7 +614,7 @@ static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
   *is_ptr = 0;
   if (capnp_getp(field, 2, &typ) != CAPNP_OK || typ.kind != CAPNP_PK_STRUCT)
     return;
-  w = capnp_get_u16(&typ, 0, 0);
+  w = capnp_get_u16(&typ, 0, 0xffff);
   switch (w) {
   case TY_BOOL:
     *bits = 1;
@@ -1351,7 +1351,7 @@ static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
 
 /* Struct table, then enum table, then the walk's aux list. */
 static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
-                   int *placeholder, uint32_t *src, const char **name) {
+                   int *placeholder, uint32_t *src) {
   uint32_t i;
   aux_id_t *ex;
   for (i = 0; i < w->d->nstructs; i++) {
@@ -1359,7 +1359,6 @@ static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
       *which = ND_STRUCT;
       *placeholder = 0;
       *src = node_src_for_id(w, id);
-      *name = NULL;
       return 1;
     }
   }
@@ -1368,7 +1367,6 @@ static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
       *which = ND_ENUM;
       *placeholder = 0;
       *src = node_src_for_id(w, id);
-      *name = NULL;
       return 1;
     }
   }
@@ -1378,7 +1376,6 @@ static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
   *which = ex->which;
   *placeholder = ex->placeholder;
   *src = ex->src;
-  *name = NULL;
   return 1;
 }
 
@@ -1389,13 +1386,12 @@ __attribute__((hot)) static int validate_type_id(schema_walk_t *w, uint64_t id, 
   uint16_t got = 0;
   int placeholder = 0;
   uint32_t src = 0xffffffffu;
-  const char *name = NULL;
   char disp[200];
-  if (!id_info(w, id, &got, &placeholder, &src, &name))
+  if (!id_info(w, id, &got, &placeholder, &src))
     return aux_add(w, id, expect, w->node_i, 1);
   if (got == expect)
     return 0;
-  id_disp(w, src, placeholder, name, disp, sizeof(disp));
+  id_disp(w, src, placeholder, NULL, disp, sizeof(disp));
   snprintf(w->err, w->errn,
            "no schema node loaded; expected node.which() == expectedKind "
            "[%u == %u]; expected a different kind of node for this ID; "
@@ -1905,20 +1901,24 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
-__attribute__((hot)) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
+/* The name check is not part of the size walk, so that read is given back. */
+__attribute__((noinline)) static int schema_named(capnp_dyn_t *d, const capnp_ptr_t *node, const char *want) {
+  uint64_t held = d->msg.traversal_left;
+  int named = node_named(node, want);
+  return (d->msg.traversal_left = held), named;
+}
+
+__attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
                         size_t outn) {
   schema_walk_t w;
-  /* Per call. A static buffer is shared by concurrent inits, and 384
-   * bytes clips the longer bounds errors. */
+  /* Per call. A static buffer is shared, and 384 bytes clips a bounds error. */
   char err[512];
   aux_id_t scratch[16];
   uint32_t i, n;
   int rc = 0;
   if (out && outn)
     out[0] = 0;
-  /* One charge for the message. The load walk records the counter it
-   * started with; a later walk of the same bytes starts there again
-   * instead of spending what the load left. */
+  /* One charge for the message. A later walk starts from the counter the load recorded. */
   if (live)
     d->walk_budget = d->msg.traversal_left;
   else if (d->walk_budget)
@@ -1934,7 +1934,7 @@ __attribute__((hot)) static int walk_schemas(capnp_dyn_t *d, int live, const cha
     capnp_ptr_t node;
     uint16_t which, prev = 0;
     uint64_t id;
-    int bad = 0;
+    int bad = 0, rejected = 0;
     err[0] = 0;
     if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
       continue;
@@ -1958,12 +1958,19 @@ __attribute__((hot)) static int walk_schemas(capnp_dyn_t *d, int live, const cha
       note_reject(d, colon ? colon + 1 : dname, id, msg);
       continue;
     }
-    if (node.kind == CAPNP_PK_STRUCT)
-      capnp_struct_pads(&node);
     w.node = &node;
+    if (node.kind == CAPNP_PK_STRUCT && capnp_struct_pads(&node)) {
+      fault_text(&w);
+      rejected = 1;
+    }
     w.node_i = i;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
+      if (rejected) {
+        if (want && err[0] && schema_named(d, &node, want))
+          goto copy_err;
+        continue;
+      }
       if (live) {
         if (which == ND_STRUCT) {
           uint32_t before = d->nstructs;
@@ -2002,13 +2009,11 @@ __attribute__((hot)) static int walk_schemas(capnp_dyn_t *d, int live, const cha
           ex->src = i;
         }
       }
-      if (!kept && want && err[0] && node_named(&node, want)) {
-        snprintf(out, outn, "%s", err);
-        goto done;
-      }
+      if (!kept && want && err[0] && schema_named(d, &node, want))
+        goto copy_err;
       continue;
     }
-    bad = consider_other(&w, which);
+    bad = rejected ? 1 : consider_other(&w, which);
     if (bad < 0) {
       rc = -1;
       goto done;
@@ -2022,11 +2027,12 @@ __attribute__((hot)) static int walk_schemas(capnp_dyn_t *d, int live, const cha
         rc = -1;
         goto done;
       }
-    } else if (want && err[0] && node_named(&node, want)) {
-      snprintf(out, outn, "%s", err);
-      goto done;
-    }
+    } else if (want && err[0] && schema_named(d, &node, want))
+      goto copy_err;
   }
+  goto done;
+copy_err:
+  snprintf(out, outn, "%s", err);
 done:
   if (w.heap_aux)
     free(w.aux);

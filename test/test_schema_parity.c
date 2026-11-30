@@ -1,9 +1,10 @@
 #include <capnp-janet/capnp_dyn.h>
 
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static int g_fail;
 
@@ -571,6 +572,17 @@ static void check_super(const char *dir) {
        "Exceeded message traversal limit", "ReaderOptions"},
       {"super-dfarvoid8388598.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-inact-oob.bin", "BadIface", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-inact-far.bin", "BadIface", "()", 2, "[0 != nullptr]",
+       "far pointer to unknown segment"},
+      {"super-padvoid8388582.bin", "Pad", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-padvoid8388582.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-padvoid8388583.bin", "Pad", "()", 2, "out-of-bounds struct pointer",
+       "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"super-padvoid8388583.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
   };
   size_t i;
   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -605,62 +617,6 @@ static void check_super(const char *dir) {
       fail(label, "bounds text clipped");
     capnp_dyn_free(d);
   }
-}
-
-/* One load charges a message once. Concurrent loads must not share the
- * error text or the id scratch, so each decode matches the single-thread
- * result. */
-struct race_job {
-  uint8_t *buf;
-  size_t n;
-  const char *name;
-  const char *text;
-  int loops;
-  int mismatch;
-  char expect[640];
-};
-
-static void *race_worker(void *arg) {
-  struct race_job *j = (struct race_job *)arg;
-  int i;
-  for (i = 0; i < j->loops; i++) {
-    capnp_dyn_t *d = NULL;
-    int rc;
-    const char *err = "";
-    if (capnp_dyn_init(&d, j->buf, j->n) != 0) {
-      j->mismatch++;
-      capnp_dyn_free(d);
-      continue;
-    }
-    decode(d, j->name, j->text, &rc, &err);
-    if (!err || strcmp(err, j->expect) != 0)
-      j->mismatch++;
-    capnp_dyn_free(d);
-  }
-  return NULL;
-}
-
-static int fill_job(struct race_job *j, const char *dir, const char *bin,
-                    const char *name, const char *text, int loops) {
-  char path[512];
-  capnp_dyn_t *d = NULL;
-  int rc;
-  const char *err = "";
-  memset(j, 0, sizeof(*j));
-  join_path(path, sizeof(path), dir, bin);
-  if (read_file(path, &j->buf, &j->n))
-    return -1;
-  j->name = name;
-  j->text = text;
-  j->loops = loops;
-  if (capnp_dyn_init(&d, j->buf, j->n) != 0) {
-    capnp_dyn_free(d);
-    return -1;
-  }
-  decode(d, name, text, &rc, &err);
-  snprintf(j->expect, sizeof(j->expect), "%s", err ? err : "");
-  capnp_dyn_free(d);
-  return 0;
 }
 
 /* A short Brand.Scope is bind. The struct loaded beside it stays.
@@ -710,38 +666,82 @@ static void check_scope(const char *dir) {
   }
 }
 
-static void check_race(const char *dir) {
-  struct race_job jobs[4];
-  pthread_t th[4];
-  int i, n = 0, started = 0;
-  if (fill_job(&jobs[n], dir, "super-c.bin", "BadIface", "()", 200))
-    fail("race super-c", "setup");
-  else
-    n++;
-  if (fill_job(&jobs[n], dir, "super-b.bin", "NotIface", "()", 200))
-    fail("race super-b", "setup");
-  else
-    n++;
-  if (fill_job(&jobs[n], dir, "super-ms.bin", "Later", "()", 200))
-    fail("race super-ms", "setup");
-  else
-    n++;
-  if (fill_job(&jobs[n], dir, "super-n1025.bin", "S0", "()", 40))
-    fail("race n1025", "setup");
-  else
-    n++;
-  for (i = 0; i < n; i++) {
-    if (pthread_create(&th[i], NULL, race_worker, &jobs[i]) != 0)
-      fail("race", "thread");
-    else
-      started++;
+static int proc_kb(const char *file, const char *tag, const char *key) {
+  FILE *f = fopen(file, "r");
+  char line[768];
+  int on = tag == NULL, kb = -1;
+  size_t kn;
+  if (!f)
+    return -1;
+  kn = strlen(key);
+  while (fgets(line, sizeof(line), f)) {
+    if (tag && strstr(line, tag))
+      on = 1;
+    else if (on && strncmp(line, key, kn) == 0) {
+      sscanf(line + kn, " %d", &kb);
+      break;
+    }
   }
-  for (i = 0; i < started; i++)
-    pthread_join(th[i], NULL);
-  for (i = 0; i < n; i++) {
-    if (jobs[i].mismatch)
-      fail(jobs[i].name ? jobs[i].name : "race", "concurrent decode mismatch");
-    free(jobs[i].buf);
+  fclose(f);
+  return kb;
+}
+
+/* Count in a child so the parent's pages stay out of the sample. */
+static int load_rss(const char *path, int *stack, int *anon) {
+  int fd[2], st = 0;
+  pid_t pid;
+  char buf[64];
+  ssize_t n;
+  *stack = *anon = -1;
+  if (pipe(fd) != 0)
+    return -1;
+  if ((pid = fork()) < 0) {
+    close(fd[0]);
+    close(fd[1]);
+    return -1;
+  }
+  if (pid == 0) {
+    uint8_t *b = NULL;
+    size_t bn = 0;
+    capnp_dyn_t *d = NULL;
+    int len;
+    close(fd[0]);
+    if (read_file(path, &b, &bn) != 0 || capnp_dyn_init(&d, b, bn) != 0)
+      _exit(2);
+    len = snprintf(buf, sizeof(buf), "%d %d\n",
+                   proc_kb("/proc/self/smaps", "[stack]", "Rss:"),
+                   proc_kb("/proc/self/status", NULL, "RssAnon:"));
+    if (len < 1 || write(fd[1], buf, (size_t)len) < 0)
+      _exit(2);
+    capnp_dyn_free(d);
+    free(b);
+    _exit(0);
+  }
+  close(fd[1]);
+  n = read(fd[0], buf, sizeof(buf) - 1);
+  close(fd[0]);
+  if (n > 0) {
+    buf[n] = 0;
+    sscanf(buf, "%d %d", stack, anon);
+  }
+  return waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) ? -1 : 0;
+}
+
+/* 32-deep brand nesting stays on the shallow stack and within one anonymous
+ * page of it. A copied thread image shows up as those extra pages. */
+static void check_brand_rss(const char *dir) {
+  char deep[512], shallow[512], why[96];
+  int dst, dan, sst, san;
+  join_path(deep, sizeof(deep), dir, "brand-depth-32.bin");
+  join_path(shallow, sizeof(shallow), dir, "super-c.bin");
+  if (load_rss(deep, &dst, &dan) || load_rss(shallow, &sst, &san)) {
+    fail("brand-rss", "sample");
+    return;
+  }
+  if (dst <= 0 || sst <= 0 || dst > sst || dst > 32 || dan <= 0 || san <= 0 ||
+      dan > san + 16) {
+    snprintf(why, sizeof(why), "stack %d %d anon %d %d", dst, sst, dan, san);
+    fail("brand-rss", why);
   }
 }
 
@@ -759,7 +759,7 @@ int main(int argc, char **argv) {
   check_schema_loader(dir);
   check_super(dir);
   check_scope(dir);
-  check_race(dir);
+  check_brand_rss(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;

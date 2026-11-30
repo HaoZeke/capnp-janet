@@ -234,10 +234,8 @@ CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
 CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
                                              uint16_t idx, capnp_ptr_t *out);
 
-/* Give back a struct body, then follow every pointer under it. A far
- * landing pad stays charged, the same way a size walk leaves pad words
- * after it gives the object bodies back. An unreadable target is not
- * an error here; the later read reports it. */
-CAPNP_JANET_HIDDEN void capnp_struct_pads(const capnp_ptr_t *node);
+/* Size walk. Bodies come back only when it finishes. A far landing pad
+ * stays charged, and an unreadable pointer leaves those words spent. */
+CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
 
 #endif

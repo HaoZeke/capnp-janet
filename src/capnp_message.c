@@ -378,8 +378,7 @@ static int land_struct(capnp_message_t *m, uint32_t seg, size_t body,
   return charge(m, nwords);
 }
 
-__attribute__((optimize("no-jump-tables"))) static int
-land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
+static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
                      uint32_t count, int depth, capnp_ptr_t *out) {
   if (depth < 0) {
     fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
@@ -686,14 +685,23 @@ static void pads_push(struct pad_fr *fr, int *sp, uint32_t seg, size_t word, uin
   (*sp)++;
 }
 
-void capnp_struct_pads(const capnp_ptr_t *node) {
+static void pads_advance(struct pad_fr *f) {
+  f->word++;
+  if (f->mode == 1 && ++f->pi >= f->pw)
+    f->pi = 0, f->left--;
+  else if (f->mode != 1)
+    f->left--;
+}
+
+int capnp_struct_pads(const capnp_ptr_t *node) {
   capnp_message_t *m;
   int sp = 0;
   struct pad_fr fr[64];
+  uint64_t give;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
-    return;
+    return 0;
   m = node->msg;
-  pads_add(m, (uint64_t)node->dwords + (uint64_t)node->pwords);
+  give = (uint64_t)node->dwords + (uint64_t)node->pwords;
   pads_push(fr, &sp, node->seg, node->word + node->dwords, node->pwords, 0, 0,
             node->depth_left, 0);
   while (sp) {
@@ -714,40 +722,34 @@ void capnp_struct_pads(const capnp_ptr_t *node) {
     }
     if (bounds_word(m, f->seg, f->word) || read_word(m, f->seg, f->word) == 0 ||
         f->depth <= 0) {
-      if (!bounds_word(m, f->seg, f->word) && read_word(m, f->seg, f->word) == 0) {
-        f->word++;
-        if (f->mode == 1) {
-          f->pi++;
-          if (f->pi >= f->pw) {
-            f->pi = 0;
-            f->left--;
-          }
-        } else
-          f->left--;
-      } else
+      if (!bounds_word(m, f->seg, f->word) && read_word(m, f->seg, f->word) == 0)
+        pads_advance(f);
+      else
         f->left = 0;
       continue;
     }
+    memset(&landed, 0, sizeof(landed));
     before = m->traversal_left;
     rc = resolve_ptr(m, f->seg, f->word, f->depth, &landed);
-    f->word++;
-    if (f->mode == 1) {
-      f->pi++;
-      if (f->pi >= f->pw) {
-        f->pi = 0;
-        f->left--;
-      }
-    } else
-      f->left--;
+    pads_advance(f);
     if (rc) {
-      m->traversal_left = before;
-      continue;
+      /* A void count is not part of totalSize. Its landing pad stays charged. */
+      if (rc == CAPNP_ERR_TRAVERSAL && landed.kind == CAPNP_PK_LIST &&
+          landed.esize == CAPNP_SZ_VOID) {
+        fault_set(m, CAPNP_FAULT_NONE, 0, 0, 0);
+        continue;
+      }
+      return 1;
     }
     spent = before - m->traversal_left;
     back = landed_body(&landed);
     if (back > spent)
       back = spent;
-    pads_add(m, back);
+    if (landed.kind == CAPNP_PK_LIST && landed.esize == CAPNP_SZ_VOID) {
+      pads_add(m, back);
+      continue;
+    }
+    give += back;
     if (landed.kind == CAPNP_PK_STRUCT)
       pads_push(fr, &sp, landed.seg, landed.word + landed.dwords, landed.pwords, 0,
                 0, landed.depth_left, 0);
@@ -759,6 +761,8 @@ void capnp_struct_pads(const capnp_ptr_t *node) {
       pads_push(fr, &sp, landed.seg, landed.word, landed.count, landed.dwords,
                 landed.pwords, landed.depth_left, 1);
   }
+  pads_add(m, give);
+  return 0;
 }
 
 /* True when the root pointer is a byte list, the wire form of Text and
@@ -1195,8 +1199,7 @@ int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t index, int dflt) {
   return (base[index / 8u] & bit) != 0;
 }
 
-__attribute__((optimize("no-jump-tables"))) int
-capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
+int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                       capnp_ptr_t *out) {
   size_t elem_bytes, abs_byte;
 
