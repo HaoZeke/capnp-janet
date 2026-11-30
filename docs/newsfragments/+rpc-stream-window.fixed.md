@@ -1,0 +1,1 @@
+Streaming calls share a byte window of unacknowledged message bodies, 65536 by default, counted the way Cap'n Proto C++ counts them. A full window refuses the next send and does not Finish a call that has not been answered. `capnp/rpc-stream` takes that budget in bytes.

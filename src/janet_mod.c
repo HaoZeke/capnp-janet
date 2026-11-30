@@ -2170,7 +2170,9 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/rpc-recv conn)\n\nRead one frame from the socket and handle it."},
     {"rpc-answer-cap", cfun_rpc_answer_cap,
      "(capnp/rpc-answer-cap conn question-id)"},
-    {"rpc-stream", cfun_rpc_stream, "(capnp/rpc-stream window)"},
+    {"rpc-stream", cfun_rpc_stream,
+     "(capnp/rpc-stream window-bytes)\n\n"
+     "Byte budget for unacknowledged stream calls. Below 1 uses 65536."},
     {"rpc-stream-send", cfun_rpc_stream_send,
      "(capnp/rpc-stream-send conn stream cap-id interface-id method-id "
      "data-words pointer-words &opt fill)"},

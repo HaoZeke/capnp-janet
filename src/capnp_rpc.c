@@ -252,6 +252,9 @@ typedef struct rpc_side {
    * action that waits for the idle report takes the next number. */
   uint64_t idle_seq;
   uint64_t loopback_seq;
+  /* Body bytes of stream calls, indexed by question slot. Allocated on
+   * the first stream send so other connections stay the same size. */
+  uint32_t *qbytes;
 } rpc_side_t;
 
 static pthread_mutex_t side_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -292,6 +295,7 @@ static void side_drop(const capnp_rpc_conn_t *c)
     free(s->holds);
     free(s->in.data);
     free(s->loopback);
+    free(s->qbytes);
   }
   free(s);
 }
@@ -3191,35 +3195,212 @@ static int handle_return(capnp_rpc_conn_t *c, const capnp_ptr_t *ret,
 
 /* --- stream flow control ------------------------------------------- */
 
+/* Cap'n Proto C++ WindowFlowController::DEFAULT_WINDOW_SIZE. */
+#define STREAM_WINDOW_DEFAULT 65536
+
+/* Historical max message size per stream object. The public stream
+ * struct has no room for it. A quiet stream can be evicted once more
+ * than this many streams have been initialized; its max then starts
+ * again at the next message, which only makes the window stricter. */
+#define STREAM_MAX_SLOTS 64
+
+typedef struct {
+  const capnp_rpc_stream_t *stream;
+  uint64_t max_message;
+  uint64_t stamp;
+} stream_max_slot_t;
+
+static stream_max_slot_t stream_max_slots[STREAM_MAX_SLOTS];
+static uint64_t stream_max_clock;
+
+/* Caller holds side_lock. */
+static stream_max_slot_t *stream_max_slot(const capnp_rpc_stream_t *s, int reset)
+{
+  int i, free_i = -1, lru = 0;
+  for (i = 0; i < STREAM_MAX_SLOTS; i++) {
+    if (stream_max_slots[i].stream == s)
+      break;
+    if (stream_max_slots[i].stream == NULL && free_i < 0)
+      free_i = i;
+    if (stream_max_slots[i].stamp < stream_max_slots[lru].stamp)
+      lru = i;
+  }
+  if (i == STREAM_MAX_SLOTS)
+    i = free_i >= 0 ? free_i : lru;
+  if (reset || stream_max_slots[i].stream != s) {
+    stream_max_slots[i].stream = s;
+    stream_max_slots[i].max_message = 0;
+  }
+  stream_max_slots[i].stamp = ++stream_max_clock;
+  return &stream_max_slots[i];
+}
+
+static uint64_t stream_max_get(const capnp_rpc_stream_t *s)
+{
+  uint64_t max_message = 0;
+  int i;
+  pthread_mutex_lock(&side_lock);
+  for (i = 0; i < STREAM_MAX_SLOTS; i++) {
+    if (stream_max_slots[i].stream == s) {
+      max_message = stream_max_slots[i].max_message;
+      stream_max_slots[i].stamp = ++stream_max_clock;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&side_lock);
+  return max_message;
+}
+
+static void stream_max_note(const capnp_rpc_stream_t *s, uint64_t size)
+{
+  stream_max_slot_t *slot;
+  pthread_mutex_lock(&side_lock);
+  slot = stream_max_slot(s, 0);
+  if (size > slot->max_message)
+    slot->max_message = size;
+  pthread_mutex_unlock(&side_lock);
+}
+
+/* Segment payload bytes, which is sizeInWords() * 8. The framing table
+ * is not part of that size. */
+static uint64_t framed_body_bytes(const uint8_t *data, size_t len)
+{
+  uint32_t nsegs, i;
+  uint64_t words = 0;
+  size_t table;
+  if (data == NULL || len < 8)
+    return 0;
+  nsegs = capnp_load_le32(data) + 1;
+  if (nsegs == 0 || nsegs > 512)
+    return 0;
+  table = 4u + 4u * (size_t)nsegs;
+  if (table % 8u != 0)
+    table += 4u;
+  if (table > len)
+    return 0;
+  for (i = 0; i < nsegs; i++)
+    words += capnp_load_le32(data + 4 + 4u * i);
+  if (words > UINT64_MAX / 8)
+    return UINT64_MAX;
+  return words * 8;
+}
+
+typedef struct {
+  capnp_rpc_send_fn send;
+  void *ctx;
+  uint64_t body;
+} stream_meter_t;
+
+static int stream_on_send(void *ctx, const uint8_t *data, size_t len)
+{
+  stream_meter_t *m = (stream_meter_t *)ctx;
+  m->body = framed_body_bytes(data, len);
+  return m->send(m->ctx, data, len);
+}
+
+static int question_slot(const capnp_rpc_conn_t *c, uint32_t qid)
+{
+  int i;
+  for (i = 0; i < CAPNP_RPC_MAX_QUESTIONS; i++)
+    if (c->questions[i].used && c->questions[i].question_id == qid)
+      return i;
+  return -1;
+}
+
+static uint32_t *stream_qbytes(capnp_rpc_conn_t *c)
+{
+  rpc_side_t *side = side_get(c, 1);
+  if (side == NULL)
+    return NULL;
+  if (side->qbytes == NULL)
+    side->qbytes =
+        (uint32_t *)calloc(CAPNP_RPC_MAX_QUESTIONS, sizeof(uint32_t));
+  return side->qbytes;
+}
+
+static uint64_t stream_inflight(capnp_rpc_conn_t *c, const capnp_rpc_stream_t *s)
+{
+  rpc_side_t *side = side_get(c, 0);
+  uint64_t n = 0;
+  int i;
+  if (side == NULL || side->qbytes == NULL)
+    return 0;
+  for (i = 0; i < s->nout; i++) {
+    int slot = question_slot(c, s->qids[i]);
+    if (slot >= 0)
+      n += side->qbytes[slot];
+  }
+  return n;
+}
+
+/* WindowFlowController::isReady. maxMessageSize already includes every
+ * message this stream has sent, and inFlight is only what is still
+ * unanswered. */
+static int stream_is_ready(uint64_t inflight, uint64_t max_message,
+                           uint64_t window)
+{
+  return inflight <= max_message || inflight < window + max_message;
+}
+
+static void stream_note_failure(capnp_rpc_stream_t *s, uint32_t qid)
+{
+  s->failed = 1;
+  if (!s->have_failure) {
+    s->have_failure = 1;
+    s->first_failure = qid;
+  }
+}
+
+static void stream_drop_at(capnp_rpc_stream_t *s, int idx)
+{
+  int i;
+  for (i = idx + 1; i < s->nout; i++)
+    s->qids[i - 1] = s->qids[i];
+  s->nout--;
+}
+
 void capnp_rpc_stream_init(capnp_rpc_stream_t *s, int window)
 {
   memset(s, 0, sizeof *s);
   if (window < 1)
-    window = 1;
-  if (window > CAPNP_RPC_STREAM_MAX_WINDOW)
-    window = CAPNP_RPC_STREAM_MAX_WINDOW;
+    window = STREAM_WINDOW_DEFAULT;
   s->window = window;
+  pthread_mutex_lock(&side_lock);
+  (void)stream_max_slot(s, 1);
+  pthread_mutex_unlock(&side_lock);
+}
+
+/* Finish calls whose Return has arrived. An exception marks the stream
+ * failed. Calls still waiting stay outstanding: the window must not
+ * Finish them just to free a slot. */
+static void stream_retire_answered(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)
+{
+  int i = 0;
+  while (i < s->nout) {
+    uint32_t qid = s->qids[i];
+    if (!capnp_rpc_is_answered(c, qid)) {
+      i++;
+      continue;
+    }
+    if (capnp_rpc_is_failed(c, qid))
+      stream_note_failure(s, qid);
+    stream_drop_at(s, i);
+    capnp_rpc_send_finish(c, qid);
+  }
 }
 
 /* Retire the oldest outstanding call. A call that never answered, or
- * answered with an exception, marks the stream failed. */
+ * answered with an exception, marks the stream failed. Used when the
+ * caller finishes the stream, which is allowed to cancel. */
 static void stream_retire_oldest(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)
 {
   uint32_t qid;
-  int i;
   if (s->nout == 0)
     return;
   qid = s->qids[0];
-  for (i = 1; i < s->nout; i++)
-    s->qids[i - 1] = s->qids[i];
-  s->nout--;
-  if (!capnp_rpc_is_answered(c, qid) || capnp_rpc_is_failed(c, qid)) {
-    s->failed = 1;
-    if (!s->have_failure) {
-      s->have_failure = 1;
-      s->first_failure = qid;
-    }
-  }
+  stream_drop_at(s, 0);
+  if (!capnp_rpc_is_answered(c, qid) || capnp_rpc_is_failed(c, qid))
+    stream_note_failure(s, qid);
   capnp_rpc_send_finish(c, qid);
 }
 
@@ -3229,18 +3410,39 @@ int capnp_rpc_stream_send(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s,
                           uint16_t params_pwords, capnp_rpc_fill_fn fill,
                           void *fill_ctx)
 {
-  uint32_t qid;
+  stream_meter_t meter;
+  uint32_t *qbytes, qid;
+  uint64_t inflight, max_message;
+  int slot;
   if (s->failed)
     return CAPNP_ERR_ARG;
-  if (s->nout >= s->window) {
-    stream_retire_oldest(c, s);
-    if (s->failed)
-      return CAPNP_ERR_ARG;
-  }
+  stream_retire_answered(c, s);
+  if (s->failed)
+    return CAPNP_ERR_ARG;
+  if (s->nout >= CAPNP_RPC_STREAM_MAX_WINDOW)
+    return CAPNP_ERR_ARG;
+  inflight = stream_inflight(c, s);
+  max_message = stream_max_get(s);
+  if (!stream_is_ready(inflight, max_message, (uint64_t)s->window))
+    return CAPNP_ERR_ARG;
+  qbytes = stream_qbytes(c);
+  if (qbytes == NULL)
+    return CAPNP_ERR_ALLOC;
+  meter.send = c->send;
+  meter.ctx = c->send_ctx;
+  meter.body = 0;
+  c->send = stream_on_send;
+  c->send_ctx = &meter;
   qid = capnp_rpc_send_call(c, imported_cap, interface_id, method_id,
                             params_dwords, params_pwords, fill, fill_ctx);
+  c->send = meter.send;
+  c->send_ctx = meter.ctx;
   if (qid == (uint32_t)-1)
     return CAPNP_ERR_ALLOC;
+  slot = question_slot(c, qid);
+  if (slot >= 0)
+    qbytes[slot] = meter.body > 0xffffffffu ? 0xffffffffu : (uint32_t)meter.body;
+  stream_max_note(s, meter.body);
   s->qids[s->nout++] = qid;
   return CAPNP_OK;
 }

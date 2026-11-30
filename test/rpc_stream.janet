@@ -9,7 +9,7 @@
 (def boot (capnp/rpc-bootstrap conn))
 (capnp/rpc-recv conn)
 (def cap-id (capnp/rpc-answer-cap conn boot))
-(def stream (capnp/rpc-stream 4))
+(def stream (capnp/rpc-stream 65536))
 
 (defn fill [params]
   (capnp/set-u64 params 0 20)

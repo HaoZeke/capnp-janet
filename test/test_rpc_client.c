@@ -1332,7 +1332,9 @@ int main(void)
     q_drop(&g_to_client);
   }
 
-  /* The stream window bounds how many calls are outstanding at once. */
+  /* A 2-byte window still accepts two equal calls: the first sets the
+   * max message size, and one in-flight message of that size is ready.
+   * Once those calls are answered the next send fits again. */
   {
     capnp_rpc_stream_t s;
     uint32_t v = 1;
@@ -1355,7 +1357,7 @@ int main(void)
     capnp_rpc_stream_t s;
     uint32_t v = 1;
     doubler_fail_from = doubler_calls + 2;
-    capnp_rpc_stream_init(&s, 4);
+    capnp_rpc_stream_init(&s, 65536);
     capnp_rpc_stream_send(&client, &s, 0, 0, 0, 1, 1, fill_u32, &v);
     capnp_rpc_stream_send(&client, &s, 0, 0, 0, 1, 1, fill_u32, &v);
     capnp_rpc_stream_send(&client, &s, 0, 0, 0, 1, 1, fill_u32, &v);

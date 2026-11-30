@@ -31,7 +31,7 @@
 (assert (number? qfun) "function fill")
 (assert (pos? (length (capnp/rpc-flush c))) "function fill sent a frame")
 
-(def s (capnp/rpc-stream 4))
+(def s (capnp/rpc-stream 65536))
 (must-error "stream :foo"
             (fn [] (capnp/rpc-stream-send c s 0 1 0 1 0 :foo)))
 (must-error "stream {}"

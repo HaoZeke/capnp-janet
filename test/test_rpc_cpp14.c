@@ -106,6 +106,11 @@ static int same_call(const uint8_t *got, size_t glen, const uint8_t *want,
   return 1;
 }
 
+static int fill_n(void *ctx, const capnp_bptr_t *params)
+{
+  return capnp_builder_set_u32(params, 0, *(const uint32_t *)ctx);
+}
+
 static void feed_hosted(capnp_rpc_conn_t *c, uint32_t q, uint16_t tag, uint32_t id)
 {
   capnp_builder_t b;
@@ -197,11 +202,151 @@ static void check_vine(void)
   box_reset(&box);
 }
 
+static void answer_ok(capnp_rpc_conn_t *c, uint32_t q)
+{
+  capnp_builder_t b;
+  capnp_bptr_t root, msg, slot, ret;
+  uint8_t *flat = NULL;
+  size_t len = 0;
+  capnp_builder_init(&b);
+  CHECK(capnp_builder_root(&b, &root) == CAPNP_OK &&
+            capnp_builder_struct(&root, 1, 1, &msg) == CAPNP_OK &&
+            capnp_builder_set_u16(&msg, 0, CAPNP_RPC_MSG_RETURN) == CAPNP_OK &&
+            capnp_builder_slot(&msg, 1, 0, &slot) == CAPNP_OK &&
+            capnp_builder_struct(&slot, 2, 1, &ret) == CAPNP_OK &&
+            capnp_builder_set_u32(&ret, 0, q) == CAPNP_OK &&
+            capnp_builder_set_u16(&ret, 6, 0) == CAPNP_OK &&
+            capnp_builder_serialize(&b, &flat, &len) == CAPNP_OK &&
+            capnp_rpc_handle(c, flat, len) == CAPNP_OK &&
+            capnp_rpc_is_answered(c, q),
+        "stream return");
+  free(flat);
+  capnp_builder_free(&b);
+}
+
+static int push_one(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s, uint32_t n,
+                    uint32_t *qid)
+{
+  int rc = capnp_rpc_stream_send(c, s, 4, BOX_IFACE, 1, 1, 0, fill_n, &n);
+  if (rc == CAPNP_OK && s->nout > 0)
+    *qid = s->qids[s->nout - 1];
+  return rc;
+}
+
+static void check_stream(void)
+{
+  capnp_rpc_conn_t conn;
+  capnp_rpc_stream_t stream;
+  box_t box;
+  uint8_t *frames[3] = {NULL, NULL, NULL};
+  size_t flen[3] = {0, 0, 0};
+  uint32_t qid[3], n;
+  int i;
+  const char *names[3] = {
+      "rpc-cpp14-push-0.bin", "rpc-cpp14-push-1.bin", "rpc-cpp14-push-2.bin"};
+  memset(&conn, 0, sizeof conn);
+  memset(&box, 0, sizeof box);
+  capnp_rpc_init(&conn, on_send, &box);
+
+  capnp_rpc_stream_init(&stream, 65536);
+  CHECK(stream.window == 65536, "default-sized window is bytes");
+  for (i = 0; i < 3; i++) {
+    n = (uint32_t)(i + 1);
+    CHECK(push_one(&conn, &stream, n, &qid[i]) == CAPNP_OK, "push inside the window");
+    frames[i] = load_frame(names[i], &flen[i]);
+  }
+  CHECK(stream.nout == 3 && stream.failed == 0, "three pushes stay outstanding");
+  CHECK(box.n == 3, "no finish before a return");
+  for (i = 0; i < 3 && box.n == 3; i++)
+    if (frames[i])
+      CHECK(same_call(box.data[i], box.len[i], frames[i], flen[i], qid[i]),
+            "push bytes");
+  for (i = 0; i < 3; i++)
+    free(frames[i]);
+  capnp_rpc_free(&conn);
+  box_reset(&box);
+
+  memset(&conn, 0, sizeof conn);
+  memset(&box, 0, sizeof box);
+  capnp_rpc_init(&conn, on_send, &box);
+  capnp_rpc_stream_init(&stream, 1);
+  n = 1;
+  CHECK(push_one(&conn, &stream, n, &qid[0]) == CAPNP_OK, "first push");
+  n = 2;
+  CHECK(push_one(&conn, &stream, n, &qid[1]) == CAPNP_OK, "second push still fits");
+  CHECK(stream.failed == 0 && stream.nout == 2, "one-byte window holds two");
+  CHECK(box.n == 2, "unanswered calls are not finished");
+  n = 3;
+  CHECK(capnp_rpc_stream_send(&conn, &stream, 4, BOX_IFACE, 1, 1, 0, fill_n, &n) ==
+            CAPNP_ERR_ARG,
+        "third push waits");
+  CHECK(stream.failed == 0 && stream.nout == 2 && box.n == 2,
+        "a full window does not finish or fail the stream");
+  capnp_rpc_free(&conn);
+  box_reset(&box);
+
+  /* 112 is one push body. 120 is that body plus framing, and must still
+   * accept a third push: the window counts segment bytes, and the first
+   * message extends the ready range by the largest body seen. */
+  memset(&conn, 0, sizeof conn);
+  memset(&box, 0, sizeof box);
+  capnp_rpc_init(&conn, on_send, &box);
+  capnp_rpc_stream_init(&stream, 120);
+  for (i = 0; i < 3; i++) {
+    n = (uint32_t)(i + 1);
+    CHECK(push_one(&conn, &stream, n, &qid[i]) == CAPNP_OK,
+          "120-byte window accepts three");
+  }
+  capnp_rpc_free(&conn);
+  box_reset(&box);
+  memset(&conn, 0, sizeof conn);
+  memset(&box, 0, sizeof box);
+  capnp_rpc_init(&conn, on_send, &box);
+  capnp_rpc_stream_init(&stream, 112);
+  n = 1;
+  CHECK(push_one(&conn, &stream, n, &qid[0]) == CAPNP_OK, "112 first");
+  n = 2;
+  CHECK(push_one(&conn, &stream, n, &qid[1]) == CAPNP_OK, "112 second");
+  n = 3;
+  CHECK(capnp_rpc_stream_send(&conn, &stream, 4, BOX_IFACE, 1, 1, 0, fill_n, &n) ==
+            CAPNP_ERR_ARG,
+        "112-byte window blocks the third");
+  CHECK(stream.failed == 0 && box.n == 2, "112-byte window sends no finish");
+  capnp_rpc_free(&conn);
+  box_reset(&box);
+
+  /* A larger body stays the max after it is answered, so later small
+   * calls still fit under inFlight <= maxMessageSize. */
+  memset(&conn, 0, sizeof conn);
+  memset(&box, 0, sizeof box);
+  capnp_rpc_init(&conn, on_send, &box);
+  capnp_rpc_stream_init(&stream, 1);
+  n = 1;
+  CHECK(capnp_rpc_stream_send(&conn, &stream, 4, BOX_IFACE, 1, 25, 0, fill_n, &n) ==
+                CAPNP_OK &&
+            stream.nout == 1,
+        "large push");
+  answer_ok(&conn, stream.qids[0]);
+  for (i = 0; i < 3; i++) {
+    n = (uint32_t)(i + 1);
+    CHECK(push_one(&conn, &stream, n, &qid[0]) == CAPNP_OK,
+          "max message size survives the answer");
+  }
+  n = 4;
+  CHECK(capnp_rpc_stream_send(&conn, &stream, 4, BOX_IFACE, 1, 1, 0, fill_n, &n) ==
+            CAPNP_ERR_ARG,
+        "small pushes still stop at the surviving max");
+  CHECK(stream.failed == 0, "blocking on the window is not a failure");
+  capnp_rpc_free(&conn);
+  box_reset(&box);
+}
+
 int main(void)
 {
   check_hosted(1, 9, CAPNP_RPC_CAP_IMPORT, "senderHosted");
   check_hosted(2, 11, CAPNP_RPC_CAP_IMPORT, "senderPromise");
   check_hosted(3, 6, CAPNP_RPC_CAP_EXPORT, "receiverHosted");
   check_vine();
+  check_stream();
   return harness_finish();
 }

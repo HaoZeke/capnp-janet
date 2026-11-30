@@ -42,7 +42,8 @@ extern "C" {
 #define CAPNP_RPC_MAX_JOINS 8
 /* Capabilities one method may put in its results. */
 #define CAPNP_RPC_MAX_RESULT_CAPS 16
-/* Outstanding unacknowledged calls a stream may hold. */
+/* Question ids one stream object can remember. The byte budget is
+ * separate and defaults to 65536. */
 #define CAPNP_RPC_STREAM_MAX_WINDOW 64
 #define CAPNP_RPC_MAX_JOIN_PARTS 16
 
@@ -149,11 +150,11 @@ typedef struct capnp_rpc_introduction {
   char host[CAPNP_RPC_MAX_HOST];
 } capnp_rpc_introduction_t;
 
-/* Client-side flow control for `-> stream` methods: a bounded window of
- * unacknowledged stream calls. The wire carries ordinary Call/Return
- * pairs; the window is policy, as in capnp-C++. After any stream call
- * fails, later sends fail immediately and the failure surfaces at finish,
- * which is the streaming error-propagation rule. */
+/* Client-side flow control for `-> stream` methods. `window` is the
+ * byte budget for unacknowledged calls, counted like capnp-C++
+ * WindowFlowController (default 65536). The wire is ordinary Call and
+ * Return. After any stream call fails, later sends fail immediately
+ * and the failure surfaces at finish. */
 typedef struct capnp_rpc_stream {
   int window;
   int nout;
@@ -387,9 +388,11 @@ CAPNP_JANET_EXPORT int capnp_rpc_write_third_party_cap(capnp_rpc_conn_t *c, capn
 
 /* --- stream flow control ------------------------------------------- */
 
+/* `window` is a byte budget. A value below 1 selects 65536. */
 CAPNP_JANET_EXPORT void capnp_rpc_stream_init(capnp_rpc_stream_t *s, int window);
 
-/* Send one stream call, blocking only when the window is full. */
+/* Send one stream call. CAPNP_ERR_ARG when the byte window is full or
+ * the stream has failed. Outstanding calls are left unfinished. */
 CAPNP_JANET_EXPORT int capnp_rpc_stream_send(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s,
                           uint32_t imported_cap, uint64_t interface_id,
                           uint16_t method_id, uint16_t params_dwords,
