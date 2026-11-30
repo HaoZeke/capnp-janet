@@ -583,6 +583,18 @@ static void check_super(const char *dir) {
        "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
       {"super-padvoid8388583.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-zcomp8388584.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-zcomp8388585.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-zcomp8388597.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-farzcomp8388584.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-dfarzcomp8388583.bin", "BadIface", "()", 1, NULL, NULL},
+      {"ann-nest20.bin", "BadIface", "()", 1, NULL, NULL},
+      {"ann-nest21.bin", "BadIface", "()", 2, "nestingLimit > 0",
+       "too deeply-nested"},
+      {"super-self.bin", "BadIface", "()", 2, "nestingLimit > 0",
+       "too deeply-nested"},
+      {"super-self.bin", "Later", "(x = 1)", 0, NULL, NULL},
   };
   size_t i;
   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -637,6 +649,7 @@ static void check_scope(const char *dir) {
       {"scope-sameid-bit.bin", "Found bit list", "no longer supported"},
       {"scope-inherit-oob.bin", "out-of-bounds struct pointer",
        "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
+      {"scope-inherit-far.bin", "out-of-bounds far pointer", "padWords"},
   };
   size_t i;
   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {

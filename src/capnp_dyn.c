@@ -1319,13 +1319,9 @@ static int prior_kind(const schema_walk_t *w, uint64_t id, uint16_t self,
 }
 
 static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
-                    const char *name, char *buf, size_t n) {
+                    char *buf, size_t n) {
   capnp_ptr_t node;
   const char *nm = "";
-  if (name && name[0] && !placeholder) {
-    snprintf(buf, n, "%s", name);
-    return;
-  }
   if (src != 0xffffffffu &&
       capnp_list_getp(&w->d->nodes_list, src, &node) == CAPNP_OK)
     nm = node_text(&node, 0);
@@ -1382,7 +1378,7 @@ static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
 /* schema-loader.c++ validateTypeId. A missing id is accepted and recorded
  * as an empty node of the expected kind. A loaded id of another kind is
  * the expectedKind error. Returns 0, 1 (schema), or -1 (alloc). */
-__attribute__((hot)) static int validate_type_id(schema_walk_t *w, uint64_t id, uint16_t expect) {
+__attribute__((hot, aligned(64))) static int validate_type_id(schema_walk_t *w, uint64_t id, uint16_t expect) {
   uint16_t got = 0;
   int placeholder = 0;
   uint32_t src = 0xffffffffu;
@@ -1391,7 +1387,7 @@ __attribute__((hot)) static int validate_type_id(schema_walk_t *w, uint64_t id, 
     return aux_add(w, id, expect, w->node_i, 1);
   if (got == expect)
     return 0;
-  id_disp(w, src, placeholder, NULL, disp, sizeof(disp));
+  id_disp(w, src, placeholder, disp, sizeof(disp));
   snprintf(w->err, w->errn,
            "no schema node loaded; expected node.which() == expectedKind "
            "[%u == %u]; expected a different kind of node for this ID; "
@@ -1766,6 +1762,12 @@ __attribute__((hot)) static void fault_text(schema_walk_t *w) {
              "[0 != nullptr]; Message contains double-far pointer to "
              "unknown segment.");
     break;
+  case CAPNP_FAULT_FAR:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected boundsCheck(segment, ptr, "
+             "padWords); Message contains out-of-bounds far pointer. %s",
+             k_bounds_tail);
+    break;
   default:
     snprintf(w->err, w->errn,
              "no schema node loaded; Message contained out-of-bounds "
@@ -1775,7 +1777,7 @@ __attribute__((hot)) static void fault_text(schema_walk_t *w) {
   }
 }
 
-static int validate_iface(schema_walk_t *w) {
+__attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   capnp_ptr_t prefix, supers, methods, params, sc, brand;
   uint32_t i, n;
   int rc;
@@ -1911,7 +1913,7 @@ __attribute__((noinline)) static int schema_named(capnp_dyn_t *d, const capnp_pt
 __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
                         size_t outn) {
   schema_walk_t w;
-  /* Per call. A static buffer is shared, and 384 bytes clips a bounds error. */
+  /* Per call, on the stack. 512 bytes holds a bounds sentence. */
   char err[512];
   aux_id_t scratch[16];
   uint32_t i, n;

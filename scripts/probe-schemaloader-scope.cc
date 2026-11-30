@@ -1,9 +1,4 @@
-/* Writes short-scope and large void-superclass fixtures and prints what
- * SchemaLoader::load does with each. Link against Cap'n Proto 1.4.0.
- *
- * Compile it with g++ in C++17 mode using the capnp pkg-config flags,
- * then run it with the fixture directory as its only argument.
- */
+/* SchemaLoader probes against Cap'n Proto 1.4.0. C++17. */
 #include <capnp/message.h>
 #include <capnp/schema-loader.h>
 #include <capnp/schema.capnp.h>
@@ -15,21 +10,18 @@
 #include <string>
 #include <vector>
 namespace schema = capnp::schema;
-
 static uint64_t rd(const uint8_t *p) {
   uint64_t v;
   memcpy(&v, p, 8);
   return v;
 }
 static void wr(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
-
 static void set_prefix(schema::Node::Builder n, const char *disp) {
   n.setDisplayName(disp);
   std::string s(disp);
   auto p = s.rfind(':');
   n.setDisplayNamePrefixLength(p == std::string::npos ? 0 : (uint32_t)(p + 1));
 }
-
 static std::vector<uint8_t> builder_bytes(capnp::MallocMessageBuilder &b) {
   auto segs = b.getSegmentsForOutput();
   std::vector<std::vector<uint8_t>> parts;
@@ -53,7 +45,6 @@ static std::vector<uint8_t> builder_bytes(capnp::MallocMessageBuilder &b) {
     out.insert(out.end(), p.begin(), p.end());
   return out;
 }
-
 static std::vector<uint8_t> seg0(const std::vector<uint8_t> &flat) {
   uint32_t nm1;
   memcpy(&nm1, flat.data(), 4);
@@ -65,7 +56,6 @@ static std::vector<uint8_t> seg0(const std::vector<uint8_t> &flat) {
   size_t off = (size_t)hdr * 4u;
   return std::vector<uint8_t>(flat.begin() + off, flat.begin() + off + (size_t)words * 8u);
 }
-
 static std::vector<uint8_t> pack1(const std::vector<uint8_t> &seg) {
   uint32_t words = (uint32_t)(seg.size() / 8u);
   std::vector<uint8_t> out(8);
@@ -75,7 +65,6 @@ static std::vector<uint8_t> pack1(const std::vector<uint8_t> &seg) {
   out.insert(out.end(), seg.begin(), seg.end());
   return out;
 }
-
 static std::vector<uint8_t> pack2(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
   std::vector<uint8_t> out(16);
   uint32_t nm1 = 1, wa = (uint32_t)(a.size() / 8u), wb = (uint32_t)(b.size() / 8u), pad = 0;
@@ -87,7 +76,6 @@ static std::vector<uint8_t> pack2(const std::vector<uint8_t> &a, const std::vect
   out.insert(out.end(), b.begin(), b.end());
   return out;
 }
-
 static void load_flat(const char *title, const std::vector<uint8_t> &flat) {
   printf("== %s len %zu ==\n", title, flat.size());
   auto words = kj::arrayPtr(reinterpret_cast<const capnp::word *>(flat.data()), flat.size() / 8);
@@ -111,7 +99,6 @@ static void load_flat(const char *title, const std::vector<uint8_t> &flat) {
     else printf(" try %llu MISSING\n", (unsigned long long)id);
   }
 }
-
 static void writef(const char *p, const std::vector<uint8_t> &b) {
   FILE *f = fopen(p, "wb");
   if (!f)
@@ -120,7 +107,6 @@ static void writef(const char *p, const std::vector<uint8_t> &b) {
   fclose(f);
   printf("wrote %s %zu\n", p, b.size());
 }
-
 static void add_later(schema::Node::Builder n) {
   n.setId(200);
   set_prefix(n, "probe.capnp:Later");
@@ -135,7 +121,6 @@ static void add_later(schema::Node::Builder n) {
   slot.initType().setUint32();
   slot.initDefaultValue().setUint32(0);
 }
-
 static void add_iface(schema::Node::Builder n, uint64_t super_id) {
   n.setId(12290);
   set_prefix(n, "probe.capnp:BadIface");
@@ -147,30 +132,23 @@ static void add_iface(schema::Node::Builder n, uint64_t super_id) {
   scopes[0].setScopeId(200);
   scopes[0].initBind(1)[0].initType().initAnyPointer();
 }
-
-/* scopeId word whose preceding word is the inline-composite element tag. */
 static int find_scope(std::vector<uint8_t> &seg) {
   for (size_t i = 8; i + 8 <= seg.size(); i += 8) {
     if (rd(seg.data() + i) != 200)
       continue;
     uint64_t tag = rd(seg.data() + i - 8);
-    /* Scope's data section is scopeId plus the discriminant, two words.
-     * A superclass id sits behind a one-word tag and must not match. */
     if ((tag & 3ull) == 0ull && ((uint32_t)tag >> 2) == 1u &&
         ((tag >> 32) & 0xffffu) == 2u)
       return (int)(i / 8);
   }
   return -1;
 }
-
 static uint64_t bit_list(void) { return 1ull | (1ull << 32); }
-
 static void set_dw(std::vector<uint8_t> &seg, int tag, uint32_t dw) {
   uint64_t t = rd(seg.data() + tag * 8);
   t = (t & ~((uint64_t)0xffff << 32)) | ((uint64_t)dw << 32);
   wr(seg.data() + tag * 8, t);
 }
-
 static std::vector<uint8_t> brand_seg(int later_first) {
   capnp::MallocMessageBuilder b;
   auto req = b.initRoot<schema::CodeGeneratorRequest>();
@@ -184,9 +162,6 @@ static std::vector<uint8_t> brand_seg(int later_first) {
   }
   return seg0(builder_bytes(b));
 }
-
-/* Lengthen the interface node's pointer section so the traversal limit
- * charges a void superclass list to the copied targets. */
 static void inflate(std::vector<uint8_t> &seg, int void_word, int extra) {
   int listw = -1;
   for (size_t i = 0; i + 8 <= seg.size(); i += 8) {
@@ -227,14 +202,12 @@ static void inflate(std::vector<uint8_t> &seg, int void_word, int extra) {
   wr(seg.data() + tag * 8, tw);
   seg.insert(seg.begin() + insert_at * 8, (size_t)extra * 8u, 0);
 }
-
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   auto save = [&](const char *name, const std::vector<uint8_t> &flat) {
     load_flat(name, flat);
     writef((std::string(dir) + "/" + name + ".bin").c_str(), flat);
   };
-
   {
     auto seg = brand_seg(1);
     int scope = find_scope(seg);
@@ -326,8 +299,6 @@ int main(int argc, char **argv) {
     save("scope-dfar-bit", pack2(seg, far));
   }
   {
-    /* The interface and the struct share an id. The brand throw drops
-     * the interface before that id is kept, so the struct still loads. */
     capnp::MallocMessageBuilder b;
     auto req = b.initRoot<schema::CodeGeneratorRequest>();
     auto nodes = req.initNodes(2);

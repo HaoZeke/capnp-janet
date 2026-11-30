@@ -1,42 +1,30 @@
-/* Cap'n Proto 1.4.0 SchemaLoader results for the superclass fixtures.
- * test/fixtures/schema-parity/super-*.bin is what this writes.
- *
- * Compile it with g++ in C++17 mode using the capnp pkg-config flags,
- * then run it with the fixture directory as its only argument.
- */
+/* SchemaLoader probes against Cap'n Proto 1.4.0. C++17. */
 #include <capnp/message.h>
 #include <capnp/schema-loader.h>
 #include <capnp/schema.capnp.h>
 #include <capnp/serialize.h>
 #include <kj/exception.h>
-
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-
 #include <string>
-
 namespace schema = capnp::schema;
-
 static uint64_t rd(const capnp::word *w) {
   uint64_t v;
   memcpy(&v, w, 8);
   return v;
 }
-
 static void wr(capnp::word *w, uint64_t v) {
   memcpy(reinterpret_cast<char *>(w), &v, 8);
 }
-
 static void set_prefix(schema::Node::Builder n, const char *disp) {
   n.setDisplayName(disp);
   std::string s(disp);
   auto p = s.rfind(':');
   n.setDisplayNamePrefixLength(p == std::string::npos ? 0 : (uint32_t)(p + 1));
 }
-
 static void add_uint32_void(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -52,7 +40,6 @@ static void add_uint32_void(schema::Node::Builder n, uint64_t id, const char *di
   slot.initType().setUint32();
   slot.initDefaultValue().setVoid();
 }
-
 static void add_empty(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -61,7 +48,6 @@ static void add_empty(schema::Node::Builder n, uint64_t id, const char *disp) {
   st.setPointerCount(0);
   st.initFields(0);
 }
-
 static void add_iface(schema::Node::Builder n, uint64_t id, const char *disp,
                       const uint64_t *supers, int nsupers) {
   n.setId(id);
@@ -77,7 +63,6 @@ static void add_iface(schema::Node::Builder n, uint64_t id, const char *disp,
   for (int i = 0; i < nsupers; i++)
     sc[i].setId(supers[i]);
 }
-
 static void add_iface_bad_order(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -90,7 +75,6 @@ static void add_iface_bad_order(schema::Node::Builder n, uint64_t id, const char
   m.setResultStructType(0x2222222222222222ull);
   ib.initSuperclasses(0);
 }
-
 static void add_iface_nongeneric(schema::Node::Builder n, uint64_t id, const char *disp,
                                  uint64_t super_id) {
   n.setId(id);
@@ -103,13 +87,11 @@ static void add_iface_nongeneric(schema::Node::Builder n, uint64_t id, const cha
   auto sc = ib.initSuperclasses(1);
   sc[0].setId(super_id);
 }
-
 static void add_file(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
   n.setFile();
 }
-
 static void add_const(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -117,13 +99,11 @@ static void add_const(schema::Node::Builder n, uint64_t id, const char *disp) {
   c.initType().setVoid();
   c.initValue().setVoid();
 }
-
 static void add_ann(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
   n.initAnnotation().initType().setVoid();
 }
-
 static void add_enum_ok(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -132,7 +112,6 @@ static void add_enum_ok(schema::Node::Builder n, uint64_t id, const char *disp) 
   ens[0].setName("a");
   ens[0].setCodeOrder(0);
 }
-
 static void add_enum_bad(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -141,7 +120,6 @@ static void add_enum_bad(schema::Node::Builder n, uint64_t id, const char *disp)
   ens[0].setName("b");
   ens[0].setCodeOrder(1);
 }
-
 static void load_all(const char *title, schema::CodeGeneratorRequest::Reader req) {
   printf("== %s ==\n", title);
   capnp::SchemaLoader loader;
@@ -169,7 +147,6 @@ static void load_all(const char *title, schema::CodeGeneratorRequest::Reader req
     }
   }
 }
-
 static void write_req(const char *path, capnp::MallocMessageBuilder &b) {
   int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
   if (fd < 0) {
@@ -180,8 +157,6 @@ static void write_req(const char *path, capnp::MallocMessageBuilder &b) {
   close(fd);
   printf("wrote %s\n", path);
 }
-
-/* The superclass list is the inline-composite list whose word count is 2. */
 static int find_super_list(kj::ArrayPtr<const kj::ArrayPtr<const capnp::word>> segs,
                            int *seg_o, size_t *idx_o) {
   for (int s = 0; s < (int)segs.size(); s++) {
@@ -201,7 +176,6 @@ static int find_super_list(kj::ArrayPtr<const kj::ArrayPtr<const capnp::word>> s
   }
   return 0;
 }
-
 static void patch_esize6(capnp::MallocMessageBuilder &b) {
   auto segs = b.getSegmentsForOutput();
   int seg = -1;
@@ -215,7 +189,6 @@ static void patch_esize6(capnp::MallocMessageBuilder &b) {
   w = (w & ~(7ull << 32)) | (6ull << 32);
   wr(mut + idx, w);
 }
-
 static void patch_tag_count(capnp::MallocMessageBuilder &b) {
   auto segs = b.getSegmentsForOutput();
   int seg = -1;
@@ -233,10 +206,6 @@ static void patch_tag_count(capnp::MallocMessageBuilder &b) {
   size_t target = (size_t)((int64_t)idx + 1 + raw);
   wr(mut + target, rd(mut + target) + 4);
 }
-
-/* Node.which is the uint16 at byte 12 of the struct. The file node's
- * data word after the id holds displayNamePrefixLength 12 in the low
- * half; the discriminant in the high half is what we set to 7. */
 static void patch_which7(capnp::MallocMessageBuilder &b, uint64_t id) {
   auto segs = b.getSegmentsForOutput();
   int n = 0;
@@ -258,7 +227,6 @@ static void patch_which7(capnp::MallocMessageBuilder &b, uint64_t id) {
     exit(1);
   }
 }
-
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : ".";
   printf("capnp %d.%d.%d\n", CAPNP_VERSION_MAJOR, CAPNP_VERSION_MINOR,
@@ -272,7 +240,6 @@ int main(int argc, char **argv) {
   };
   const uint64_t kS = 12289;
   const uint64_t kI = 12290;
-
   {
     capnp::MallocMessageBuilder b;
     auto req = b.initRoot<schema::CodeGeneratorRequest>();

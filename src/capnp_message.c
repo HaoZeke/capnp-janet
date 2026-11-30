@@ -259,8 +259,8 @@ static uint64_t read_word(const capnp_message_t *m, uint32_t seg, size_t word) {
 }
 
 static int charge(capnp_message_t *m, uint64_t words) {
-  if (words > m->traversal_left) {
-    fault_set(m, CAPNP_FAULT_TRAVERSAL, 0, 0, 0);
+  if (words > m->traversal_left)
+    { fault_set(m, CAPNP_FAULT_TRAVERSAL, 0, 0, 0);
     return CAPNP_ERR_TRAVERSAL;
   }
   m->traversal_left -= words;
@@ -347,8 +347,8 @@ static int land_struct(capnp_message_t *m, uint32_t seg, size_t body,
   size_t nwords = (size_t)dwords + (size_t)pwords;
   /* `depth` is what the struct may still follow: C++ readStructPointer
    * needs the reader's nestingLimit above zero. */
-  if (depth < 0) {
-    fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+  if (depth < 0)
+    { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return CAPNP_ERR_DEPTH;
   }
   if (seg >= m->nsegs)
@@ -356,8 +356,8 @@ static int land_struct(capnp_message_t *m, uint32_t seg, size_t body,
   /* checkOffset clamps an out-of-range target to the segment end.
    * checkObject then accepts a zero-word object and rejects any other. */
   if (body > m->segs[seg].words) {
-    if (nwords != 0) {
-      fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
+    if (nwords != 0)
+      { fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
       return CAPNP_ERR_BOUNDS;
     }
     body = m->segs[seg].words;
@@ -367,12 +367,12 @@ static int land_struct(capnp_message_t *m, uint32_t seg, size_t body,
   out->pwords = pwords;
   if (nwords == 0)
     return charge(m, 0);
-  if (body > SIZE_MAX - nwords) {
-    fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
+  if (body > SIZE_MAX - nwords)
+    { fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
     return CAPNP_ERR_BOUNDS;
   }
-  if (bounds_word(m, seg, body) || bounds_word(m, seg, body + nwords - 1)) {
-    fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
+  if (bounds_word(m, seg, body) || bounds_word(m, seg, body + nwords - 1))
+    { fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
     return CAPNP_ERR_BOUNDS;
   }
   return charge(m, nwords);
@@ -380,8 +380,8 @@ static int land_struct(capnp_message_t *m, uint32_t seg, size_t body,
 
 static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
                      uint32_t count, int depth, capnp_ptr_t *out) {
-  if (depth < 0) {
-    fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+  if (depth < 0)
+    { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return CAPNP_ERR_DEPTH;
   }
   if (seg >= m->nsegs)
@@ -389,8 +389,8 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
   /* Same clamp as SegmentReader::checkOffset. A zero-word list whose
    * target is past the segment end is an empty list at that end. */
   if (start > m->segs[seg].words) {
-    if (!list_zero_words(esize, count)) {
-      fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
+    if (!list_zero_words(esize, count))
+      { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
       return CAPNP_ERR_BOUNDS;
     }
     start = m->segs[seg].words;
@@ -403,23 +403,23 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     uint32_t elems;
     uint16_t dw, pw;
     uint32_t step;
-    if (bounds_word(m, seg, start)) {
-      fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
+    if (bounds_word(m, seg, start))
+      { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
       return CAPNP_ERR_BOUNDS;
     }
     if (charge(m, 1))
       return CAPNP_ERR_TRAVERSAL;
     tag = read_word(m, seg, start);
-    if (capnp_wp_kind(tag) != CAPNP_WK_STRUCT) {
-      fault_set(m, CAPNP_FAULT_TAG, 0, 0, capnp_wp_kind(tag));
+    if (capnp_wp_kind(tag) != CAPNP_WK_STRUCT)
+      { fault_set(m, CAPNP_FAULT_TAG, 0, 0, capnp_wp_kind(tag));
       return CAPNP_ERR_KIND;
     }
     elems = ((uint32_t)tag >> 2) & 0x1fffffffu;
     dw = capnp_wp_struct_dwords(tag);
     pw = capnp_wp_struct_pwords(tag);
     step = (uint32_t)dw + (uint32_t)pw;
-    if ((uint64_t)elems * (uint64_t)step > (uint64_t)count) {
-      fault_set(m, CAPNP_FAULT_OVERRUN, (uint64_t)elems * (uint64_t)step, count, 0);
+    if ((uint64_t)elems * (uint64_t)step > (uint64_t)count)
+      { fault_set(m, CAPNP_FAULT_OVERRUN, (uint64_t)elems * (uint64_t)step, count, 0);
       return CAPNP_ERR_BOUNDS;
     }
     out->count = elems;
@@ -429,12 +429,12 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     out->word = start + 1;
     need = count;
     if (need) {
-      if (out->word > SIZE_MAX - (size_t)(need - 1)) {
-        fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
+      if (out->word > SIZE_MAX - (size_t)(need - 1))
+        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
         return CAPNP_ERR_BOUNDS;
       }
-      if (bounds_word(m, seg, out->word + (size_t)need - 1)) {
-        fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
+      if (bounds_word(m, seg, out->word + (size_t)need - 1))
+        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
         return CAPNP_ERR_BOUNDS;
       }
     }
@@ -470,12 +470,12 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     }
     words = (bits + 63u) / 64u;
     if (words) {
-      if (start > SIZE_MAX - (size_t)(words - 1)) {
-        fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
+      if (start > SIZE_MAX - (size_t)(words - 1))
+        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
         return CAPNP_ERR_BOUNDS;
       }
-      if (bounds_word(m, seg, start + (size_t)words - 1)) {
-        fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
+      if (bounds_word(m, seg, start + (size_t)words - 1))
+        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, esize);
         return CAPNP_ERR_BOUNDS;
       }
     }
@@ -515,6 +515,11 @@ static int land_list_off(capnp_message_t *m, uint32_t seg, size_t ptr_word,
   return land_list(m, seg, start, esize, count, depth, out);
 }
 
+__attribute__((noinline, cold)) static int far_pad_miss(capnp_message_t *m) {
+  fault_set(m, CAPNP_FAULT_FAR, 0, 0, 0);
+  return CAPNP_ERR_BOUNDS;
+}
+
 static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
                         uint64_t w, int depth, capnp_ptr_t *out) {
   int kind;
@@ -535,7 +540,7 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
     landing = (tseg >= m->nsegs || m->segs[tseg].words == 0);
     if (landing) {
       fault_set(m, CAPNP_FAULT_SEGMENT, 0, 0, 0);
-      /* The landing-pad lookup already failed as a bounds miss. */
+      /* Unknown segment. tryGetSegment failed before any pad check. */
       return CAPNP_ERR_BOUNDS;
     }
     if (capnp_wp_far_two(w)) {
@@ -544,9 +549,9 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
       /* Landing pad is two words. The object's body is the far target,
        * which has to fall inside that segment. */
       if (toff > UINT32_MAX - 1u)
-        return CAPNP_ERR_BOUNDS;
+        return far_pad_miss(m);
       if (bounds_word(m, tseg, toff) || bounds_word(m, tseg, (size_t)toff + 1u))
-        return CAPNP_ERR_BOUNDS;
+        return far_pad_miss(m);
       if (charge(m, 2))
         return CAPNP_ERR_TRAVERSAL;
       pad = read_word(m, tseg, toff);
@@ -555,8 +560,8 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
       coff = capnp_wp_far_off(pad);
       if (seg_unread(m, cseg))
         return CAPNP_ERR_IO;
-      if (cseg >= m->nsegs || m->segs[cseg].words == 0) {
-        fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
+      if (cseg >= m->nsegs || m->segs[cseg].words == 0)
+        { fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
         return cseg >= m->nsegs ? CAPNP_ERR_SEGMENT : CAPNP_ERR_BOUNDS;
       }
       /* C++ ignores the pad's own double-far bit and the tag's offset. */
@@ -571,7 +576,7 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
       return CAPNP_ERR_KIND;
     }
     if (bounds_word(m, tseg, toff))
-      return CAPNP_ERR_BOUNDS;
+      return far_pad_miss(m);
     if (charge(m, 1))
       return CAPNP_ERR_TRAVERSAL;
     w = read_word(m, tseg, toff);
@@ -613,6 +618,7 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
   return CAPNP_ERR_KIND;
 }
 
+__attribute__((aligned(64)))
 static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
                        capnp_ptr_t *out) {
   uint64_t w;
@@ -627,139 +633,221 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
   return resolve_word(m, seg, word, w, depth - 1, out);
 }
 
-/* Body words of the object a pointer reaches, apart from a far landing pad. A void
- * list and a zero-size composite contribute their element count; that
- * count is given back so only the pad remains. */
-static uint64_t landed_body(const capnp_ptr_t *o) {
-  size_t words = 0;
-  if (!o)
-    return 0;
-  if (o->kind == CAPNP_PK_STRUCT)
-    return (uint64_t)o->dwords + (uint64_t)o->pwords;
-  if (o->kind != CAPNP_PK_LIST)
-    return 0;
-  if (o->esize == CAPNP_SZ_VOID)
-    return (uint64_t)o->count;
-  if (o->esize == CAPNP_SZ_COMPOSITE) {
-    uint64_t actual = (uint64_t)o->step_words * (uint64_t)o->count;
-    uint64_t amp = o->step_words == 0 ? (uint64_t)o->count : 0;
-    return actual + 1u + amp;
-  }
-  if (list_body_words(o->esize, o->count, &words))
-    return 0;
-  return (uint64_t)words;
-}
-
 struct pad_fr {
   uint32_t seg;
   size_t word;
-  uint32_t left;
-  uint32_t pi;
-  uint16_t dw;
-  uint16_t pw;
-  int depth;
-  int mode;
+  uint32_t left, pi;
+  uint16_t dw, pw;
+  int depth, mode;
 };
-
-
 static void pads_add(capnp_message_t *m, uint64_t n) {
   if (n > UINT64_MAX - m->traversal_left)
     return;
   m->traversal_left += n;
 }
-
-static void pads_push(struct pad_fr *fr, int *sp, uint32_t seg, size_t word, uint32_t left,
-                      uint16_t dw, uint16_t pw, int depth, int mode) {
-  struct pad_fr *f;
-  if (!left || *sp >= 64)
-    return;
-  f = &fr[*sp];
-  f->seg = seg;
-  f->word = word;
-  f->left = left;
-  f->pi = 0;
-  f->dw = dw;
-  f->pw = pw;
-  f->depth = depth;
-  f->mode = mode;
-  (*sp)++;
+__attribute__((noinline, optimize("Os"))) static int
+sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg, size_t word, uint32_t left,
+                   uint32_t elems, uint16_t dw, uint16_t pw, int depth,
+                   int mode) {
+  if (!left)
+    return 0;
+  if (*sp >= 64)
+    { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+    return 1;
+  }
+  fr[(*sp)++] =
+      (struct pad_fr){seg, word, left, elems, dw, pw, depth, mode};
+  return 0;
 }
-
-static void pads_advance(struct pad_fr *f) {
-  f->word++;
-  if (f->mode == 1 && ++f->pi >= f->pw)
-    f->pi = 0, f->left--;
-  else if (f->mode != 1)
-    f->left--;
+__attribute__((noinline, optimize("Os"))) static int
+sz_span(capnp_message_t *m, uint32_t seg, size_t word, size_t n,
+                   int what, int k) {
+  if (seg >= m->nsegs || (n == 0 ? word > m->segs[seg].words
+                                 : word >= m->segs[seg].words ||
+                                       n > m->segs[seg].words - word)) {
+    fault_set(m, what, 0, 0, k);
+    return 1;
+  }
+  return charge(m, n);
 }
-
-int capnp_struct_pads(const capnp_ptr_t *node) {
+__attribute__((noinline, optimize("Os"))) static int
+sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
+                     uint64_t *tag, uint32_t *oseg, size_t *oword) {
+  uint32_t tseg, toff, cseg;
+  int two;
+  size_t pad;
+  uint64_t landing, tg;
+  if (capnp_wp_kind(w) != CAPNP_WK_FAR) {
+    if (seg >= m->nsegs)
+      return 1;
+    if (ptr_target(pword, capnp_wp_offset(w), oword) ||
+        *oword > m->segs[seg].words)
+      *oword = m->segs[seg].words;
+    *tag = w;
+    *oseg = seg;
+    return 0;
+  }
+  tseg = capnp_wp_far_seg(w);
+  toff = capnp_wp_far_off(w);
+  two = capnp_wp_far_two(w);
+  pad = two ? 2u : 1u;
+  if (seg_unread(m, tseg))
+    return 1;
+  if (tseg >= m->nsegs || m->segs[tseg].words == 0)
+    { fault_set(m, CAPNP_FAULT_SEGMENT, 0, 0, 0);
+    return 1;
+  }
+  if ((size_t)toff > m->segs[tseg].words ||
+      pad > m->segs[tseg].words - (size_t)toff) {
+    fault_set(m, CAPNP_FAULT_FAR, 0, 0, 0);
+    return 1;
+  }
+  if (charge(m, pad))
+    return 1;
+  landing = read_word(m, tseg, toff);
+  if (!two) {
+    if (capnp_wp_kind(landing) == CAPNP_WK_FAR)
+      { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, CAPNP_WK_FAR);
+      return 1;
+    }
+    if (ptr_target(toff, capnp_wp_offset(landing), oword) ||
+        *oword > m->segs[tseg].words)
+      *oword = m->segs[tseg].words;
+    *tag = landing;
+    *oseg = tseg;
+    return 0;
+  }
+  tg = read_word(m, tseg, (size_t)toff + 1u);
+  cseg = capnp_wp_far_seg(landing);
+  if (seg_unread(m, cseg))
+    return 1;
+  if (cseg >= m->nsegs || m->segs[cseg].words == 0)
+    { fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
+    return 1;
+  }
+  if (capnp_wp_kind(landing) != CAPNP_WK_FAR)
+    { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, capnp_wp_kind(landing));
+    return 1;
+  }
+  *tag = tg;
+  *oseg = cseg;
+  *oword = capnp_wp_far_off(landing);
+  return 0;
+}
+__attribute__((noinline, optimize("Os"))) static int
+sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
+                  int depth, uint64_t *give, struct pad_fr *fr, int *sp) {
+  uint64_t tag, tword, actual;
+  uint32_t oseg, count, elems, step;
+  size_t oword, words = 0;
+  int kind, es;
+  uint16_t dw, pw;
+  if (w == 0)
+    return 0;
+  if (depth <= 0)
+    { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+    return 1;
+  }
+  depth--;
+  if (sz_follow(m, seg, pword, w, &tag, &oseg, &oword))
+    return 1;
+  kind = capnp_wp_kind(tag);
+  if (kind == CAPNP_WK_STRUCT) {
+    dw = capnp_wp_struct_dwords(tag);
+    pw = capnp_wp_struct_pwords(tag);
+    words = (size_t)dw + pw;
+    if (sz_span(m, oseg, oword, words, CAPNP_FAULT_STRUCT_OOB, 0))
+      return 1;
+    *give += words;
+    if (!pw || oword > SIZE_MAX - dw)
+      return pw ? 1 : 0;
+    return sz_push(m, fr, sp, oseg, oword + dw, pw, 0, 0, 0, depth, 0);
+  }
+  if (kind != CAPNP_WK_LIST) {
+    if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP)
+      return 0;
+    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, kind);
+    return 1;
+  }
+  es = capnp_wp_list_esize(tag);
+  count = capnp_wp_list_count(tag);
+  if (es == CAPNP_SZ_VOID)
+    return 0;
+  if (es == CAPNP_SZ_PTR) {
+    if (sz_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es))
+      return 1;
+    *give += count;
+    return sz_push(m, fr, sp, oseg, oword, count, 0, 0, 0, depth, 0);
+  }
+  if (es != CAPNP_SZ_COMPOSITE) {
+    if (list_body_words(es, count, &words) ||
+        sz_span(m, oseg, oword, words, CAPNP_FAULT_LIST_OOB, es))
+      return 1;
+    *give += words;
+    return 0;
+  }
+  if (sz_span(m, oseg, oword, (size_t)count + 1u, CAPNP_FAULT_LIST_OOB, es))
+    return 1;
+  tword = read_word(m, oseg, oword);
+  if (capnp_wp_kind(tword) != CAPNP_WK_STRUCT)
+    { fault_set(m, CAPNP_FAULT_TAG, 0, 0, capnp_wp_kind(tword));
+    return 1;
+  }
+  elems = ((uint32_t)tword >> 2) & 0x1fffffffu;
+  dw = capnp_wp_struct_dwords(tword);
+  pw = capnp_wp_struct_pwords(tword);
+  step = (uint32_t)dw + pw;
+  actual = (uint64_t)step * elems;
+  if (actual > count)
+    { fault_set(m, CAPNP_FAULT_OVERRUN, actual, count, 0);
+    return 1;
+  }
+  *give += actual + 1u;
+  if (!pw || !elems || oword > SIZE_MAX - 1u - dw)
+    return pw && elems ? 1 : 0;
+  return sz_push(m, fr, sp, oseg, oword + 1u + dw, pw, elems, dw, pw, depth, 1);
+}
+__attribute__((noinline, optimize("Os"))) int
+capnp_struct_pads(const capnp_ptr_t *node) {
   capnp_message_t *m;
-  int sp = 0;
+  int sp = 0, depth;
   struct pad_fr fr[64];
   uint64_t give;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return 0;
   m = node->msg;
+  depth = node->depth_left > 0 ? node->depth_left - 1 : 0;
   give = (uint64_t)node->dwords + (uint64_t)node->pwords;
-  pads_push(fr, &sp, node->seg, node->word + node->dwords, node->pwords, 0, 0,
-            node->depth_left, 0);
+  if (sz_push(m, fr, &sp, node->seg, node->word + node->dwords, node->pwords, 0, 0, 0,
+              depth, 0))
+    return 1;
   while (sp) {
     struct pad_fr *f = &fr[sp - 1];
-    capnp_ptr_t landed;
-    uint64_t before, spent, back;
-    int rc;
+    uint64_t w;
+    size_t pword;
     if (!f->left) {
-      sp--;
-      continue;
-    }
-    if (f->mode == 1 && f->pi == 0) {
-      if (f->word > SIZE_MAX - f->dw) {
+      if (f->mode != 1 || f->pi <= 1) {
         sp--;
         continue;
       }
+      f->pi--;
+      if (f->dw && f->word > SIZE_MAX - f->dw)
+        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
+        return 1;
+      }
       f->word += f->dw;
-    }
-    if (bounds_word(m, f->seg, f->word) || read_word(m, f->seg, f->word) == 0 ||
-        f->depth <= 0) {
-      if (!bounds_word(m, f->seg, f->word) && read_word(m, f->seg, f->word) == 0)
-        pads_advance(f);
-      else
-        f->left = 0;
+      f->left = f->pw;
       continue;
     }
-    memset(&landed, 0, sizeof(landed));
-    before = m->traversal_left;
-    rc = resolve_ptr(m, f->seg, f->word, f->depth, &landed);
-    pads_advance(f);
-    if (rc) {
-      /* A void count is not part of totalSize. Its landing pad stays charged. */
-      if (rc == CAPNP_ERR_TRAVERSAL && landed.kind == CAPNP_PK_LIST &&
-          landed.esize == CAPNP_SZ_VOID) {
-        fault_set(m, CAPNP_FAULT_NONE, 0, 0, 0);
-        continue;
-      }
+    if (bounds_word(m, f->seg, f->word))
+      { fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
       return 1;
     }
-    spent = before - m->traversal_left;
-    back = landed_body(&landed);
-    if (back > spent)
-      back = spent;
-    if (landed.kind == CAPNP_PK_LIST && landed.esize == CAPNP_SZ_VOID) {
-      pads_add(m, back);
-      continue;
-    }
-    give += back;
-    if (landed.kind == CAPNP_PK_STRUCT)
-      pads_push(fr, &sp, landed.seg, landed.word + landed.dwords, landed.pwords, 0,
-                0, landed.depth_left, 0);
-    else if (landed.kind == CAPNP_PK_LIST && landed.esize == CAPNP_SZ_PTR)
-      pads_push(fr, &sp, landed.seg, landed.word, landed.count, 0, 0,
-                landed.depth_left, 0);
-    else if (landed.kind == CAPNP_PK_LIST &&
-             landed.esize == CAPNP_SZ_COMPOSITE && landed.pwords)
-      pads_push(fr, &sp, landed.seg, landed.word, landed.count, landed.dwords,
-                landed.pwords, landed.depth_left, 1);
+    w = read_word(m, f->seg, f->word);
+    pword = f->word++;
+    f->left--;
+    if (sz_ptr(m, f->seg, pword, w, f->depth, &give, fr, &sp))
+      return 1;
   }
   pads_add(m, give);
   return 0;
@@ -846,8 +934,8 @@ int capnp_get_struct_list(const capnp_ptr_t *s, uint16_t idx, capnp_ptr_t *out) 
     fault_set(s->msg, CAPNP_FAULT_NEED_LIST, 0, 0, wk);
     return CAPNP_ERR_KIND;
   }
-  if (out->esize == CAPNP_SZ_BIT) {
-    fault_set(s->msg, CAPNP_FAULT_BIT, 0, 0, 0);
+  if (out->esize == CAPNP_SZ_BIT)
+    { fault_set(s->msg, CAPNP_FAULT_BIT, 0, 0, 0);
     return CAPNP_ERR_KIND;
   }
   return CAPNP_OK;
@@ -910,6 +998,7 @@ uint32_t capnp_get_u32(const capnp_ptr_t *s, uint32_t byte_offset,
   return capnp_load_le32(data_bytes(s) + byte_offset);
 }
 
+__attribute__((aligned(64)))
 uint64_t capnp_get_u64(const capnp_ptr_t *s, uint32_t byte_offset,
                        uint64_t dflt) {
   if (!data_has_bytes(s, byte_offset, 8))
@@ -1200,7 +1289,7 @@ int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t index, int dflt) {
 }
 
 int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
-                      capnp_ptr_t *out) {
+                          capnp_ptr_t *out) {
   size_t elem_bytes, abs_byte;
 
   if (!list || !out || list->kind != CAPNP_PK_LIST)

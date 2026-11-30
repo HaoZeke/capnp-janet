@@ -1,36 +1,24 @@
-/* Cap'n Proto 1.4.0 SchemaLoader results for superclass list shapes.
- * Writes test/fixtures/schema-parity/super-pad1.bin and the other
- * list-wire fixtures. Build it against Cap'n Proto 1.4.0.
- *
- * Compile it with g++ in C++17 mode using the capnp pkg-config flags,
- * then run it with the fixture directory as its only argument.
- */
+/* SchemaLoader probes against Cap'n Proto 1.4.0. C++17. */
 #include <capnp/message.h>
 #include <capnp/schema-loader.h>
 #include <capnp/schema.capnp.h>
 #include <capnp/serialize.h>
 #include <kj/exception.h>
-
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
 #include <string>
 #include <vector>
-
 namespace schema = capnp::schema;
-
 static uint64_t rd(const uint8_t *p) {
   uint64_t v;
   memcpy(&v, p, 8);
   return v;
 }
-
 static void wr(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
-
 static std::vector<uint8_t> read_file(const char *path) {
   FILE *f = fopen(path, "rb");
   if (!f) {
@@ -47,7 +35,6 @@ static std::vector<uint8_t> read_file(const char *path) {
   fclose(f);
   return b;
 }
-
 static void write_file(const char *path, const std::vector<uint8_t> &b) {
   FILE *f = fopen(path, "wb");
   if (!f) {
@@ -58,8 +45,6 @@ static void write_file(const char *path, const std::vector<uint8_t> &b) {
     exit(1);
   fclose(f);
 }
-
-/* Flat message: one or more segments. sizes are in words. */
 static std::vector<uint8_t> pack_flat(const std::vector<std::vector<uint8_t>> &segs) {
   uint32_t n = (uint32_t)segs.size();
   uint32_t hdr = 1u + n;
@@ -76,7 +61,6 @@ static std::vector<uint8_t> pack_flat(const std::vector<std::vector<uint8_t>> &s
     out.insert(out.end(), segs[i].begin(), segs[i].end());
   return out;
 }
-
 static std::vector<uint8_t> seg0_of(const std::vector<uint8_t> &flat) {
   uint32_t nm1;
   memcpy(&nm1, flat.data(), 4);
@@ -89,7 +73,6 @@ static std::vector<uint8_t> seg0_of(const std::vector<uint8_t> &flat) {
   size_t off = (size_t)hdr * 4u;
   return std::vector<uint8_t>(flat.begin() + off, flat.begin() + off + (size_t)words * 8u);
 }
-
 static int find_word(std::vector<uint8_t> &seg, uint64_t want) {
   for (size_t i = 0; i + 8 <= seg.size(); i += 8) {
     if (rd(seg.data() + i) == want)
@@ -97,7 +80,6 @@ static int find_word(std::vector<uint8_t> &seg, uint64_t want) {
   }
   return -1;
 }
-
 static void load_flat(const char *title, const std::vector<uint8_t> &flat) {
   printf("== %s ==\n", title);
   if (flat.size() % 8u)
@@ -128,14 +110,12 @@ static void load_flat(const char *title, const std::vector<uint8_t> &flat) {
     }
   }
 }
-
 static void set_prefix(schema::Node::Builder n, const char *disp) {
   n.setDisplayName(disp);
   std::string s(disp);
   auto p = s.rfind(':');
   n.setDisplayNamePrefixLength(p == std::string::npos ? 0 : (uint32_t)(p + 1));
 }
-
 static void add_empty(schema::Node::Builder n, uint64_t id, const char *disp) {
   n.setId(id);
   set_prefix(n, disp);
@@ -144,7 +124,6 @@ static void add_empty(schema::Node::Builder n, uint64_t id, const char *disp) {
   st.setPointerCount(0);
   st.initFields(0);
 }
-
 static void add_iface(schema::Node::Builder n, uint64_t id, const char *disp, uint64_t sup) {
   n.setId(id);
   set_prefix(n, disp);
@@ -158,7 +137,6 @@ static void add_iface(schema::Node::Builder n, uint64_t id, const char *disp, ui
   auto sc = ib.initSuperclasses(1);
   sc[0].setId(sup);
 }
-
 static std::vector<uint8_t> builder_bytes(capnp::MallocMessageBuilder &b) {
   auto segs = b.getSegmentsForOutput();
   std::vector<std::vector<uint8_t>> parts;
@@ -169,7 +147,6 @@ static std::vector<uint8_t> builder_bytes(capnp::MallocMessageBuilder &b) {
   }
   return pack_flat(parts);
 }
-
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : ".";
   printf("capnp %d.%d.%d\n", CAPNP_VERSION_MAJOR, CAPNP_VERSION_MINOR, CAPNP_VERSION_MICRO);
@@ -180,8 +157,7 @@ int main(int argc, char **argv) {
     s += name;
     return s;
   };
-
-  const uint64_t kList = 0x0000001600000049ull; /* esize 6, count 2, the super-p list */
+  const uint64_t kList = 0x0000001600000049ull;
   auto base = read_file(path("super-p.bin").c_str());
   auto seg = seg0_of(base);
   int at = find_word(seg, kList);
@@ -189,12 +165,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "list word missing\n");
     return 1;
   }
-
   auto save = [&](const char *name, const std::vector<uint8_t> &flat) {
     write_file(path(name).c_str(), flat);
     load_flat(name, flat);
   };
-
   {
     auto s = seg;
     s.insert(s.end(), 8, 0);
@@ -207,41 +181,32 @@ int main(int argc, char **argv) {
   }
   {
     auto s = seg;
-    /* Bit list, count 0. getList rejects it before any superclass id. */
-    uint64_t w = 1ull | (1ull << 32); /* list, esize BIT, count 0, off 0 */
+    uint64_t w = 1ull | (1ull << 32);
     wr(s.data() + (size_t)at * 8u, w);
     save("super-bit.bin", pack_flat({s}));
   }
   {
     auto s = seg;
-    /* Eight-byte elements over the composite body: tag, then id 12289. */
     uint64_t w = 1ull | ((uint64_t)18 << 2) | (5ull << 32) | (2ull << 35);
     wr(s.data() + (size_t)at * 8u, w);
     save("super-w8.bin", pack_flat({s}));
   }
   {
     auto s = seg;
-    /* Composite list whose body is past the segment. */
     uint64_t w = 1ull | ((uint64_t)0x100000 << 2) | (7ull << 32) | (2ull << 35);
     wr(s.data() + (size_t)at * 8u, w);
     save("super-loob.bin", pack_flat({s}));
   }
   {
-    /* Pointer list of count 1 whose only element is a far pointer to an
-     * empty struct. 1.4.0 follows it and keeps the interface. A reader
-     * that requires the element word itself to be a near struct does not. */
     auto s = seg;
     uint64_t w = 1ull | ((uint64_t)18 << 2) | (6ull << 32) | (1ull << 35);
     wr(s.data() + (size_t)at * 8u, w);
     wr(s.data() + 47 * 8, 2ull | (1ull << 32));
     std::vector<uint8_t> land(16, 0);
-    /* Zero-size struct. Its brand is empty. */
     wr(land.data(), 0);
     save("super-c1.bin", pack_flat({s, land}));
   }
   {
-    /* The published count-1 file: element size 6, count 1, tag intact,
-     * segment not extended. Live 1.4.0 omits the interface. */
     auto s = seg;
     uint64_t w = 1ull | ((uint64_t)18 << 2) | (6ull << 32) | (1ull << 35);
     wr(s.data() + (size_t)at * 8u, w);
@@ -249,19 +214,17 @@ int main(int argc, char **argv) {
   }
   {
     auto s = seg;
-    uint64_t w = 2ull | (5ull << 32); /* far, segment 5 */
+    uint64_t w = 2ull | (5ull << 32);
     wr(s.data() + (size_t)at * 8u, w);
     save("super-fmiss.bin", pack_flat({s}));
   }
   {
     auto s = seg;
-    uint64_t w = 2ull | (1ull << 32); /* far, segment 1, which has no words */
+    uint64_t w = 2ull | (1ull << 32);
     wr(s.data() + (size_t)at * 8u, w);
     save("super-fzero.bin", pack_flat({s, {}}));
   }
   {
-    /* Far landing is the esize-6 list. Its first element's struct does
-     * not fit, the same miss as super-p. */
     std::vector<uint8_t> body(5 * 8u);
     uint64_t lp = 1ull | (1ull << 2) | (6ull << 32) | (2ull << 35);
     wr(body.data(), lp);
@@ -272,15 +235,14 @@ int main(int argc, char **argv) {
   }
   {
     std::vector<uint8_t> pad(16);
-    wr(pad.data(), 2ull | (2ull << 32));             /* far to segment 2 */
-    wr(pad.data() + 8, 1ull | (6ull << 32) | (2ull << 35)); /* list tag */
+    wr(pad.data(), 2ull | (2ull << 32));
+    wr(pad.data() + 8, 1ull | (6ull << 32) | (2ull << 35));
     std::vector<uint8_t> body(3 * 8u);
     memcpy(body.data(), seg.data() + 47 * 8, 24);
     auto s = seg;
-    wr(s.data() + (size_t)at * 8u, 2ull | 4ull | (1ull << 32)); /* double far, seg 1 */
+    wr(s.data() + (size_t)at * 8u, 2ull | 4ull | (1ull << 32));
     save("super-dfar.bin", pack_flat({s, pad, body}));
   }
-
   {
     capnp::MallocMessageBuilder b;
     auto req = b.initRoot<schema::CodeGeneratorRequest>();
@@ -289,7 +251,6 @@ int main(int argc, char **argv) {
     add_empty(nodes[1], 12290, "probe.capnp:Later");
     auto flat = builder_bytes(b);
     auto parts = seg0_of(flat);
-    /* The only composite list of word count 2 is the superclass list. */
     int hit = -1;
     for (size_t i = 0; i + 8 <= parts.size(); i += 8) {
       uint64_t w = rd(parts.data() + i);
@@ -301,11 +262,9 @@ int main(int argc, char **argv) {
       return 1;
     }
     wr(parts.data() + (size_t)hit * 8u, 1ull | (1ull << 32));
-    /* builder_bytes may be multi-segment; this request is one segment. */
     auto out = pack_flat({parts});
     save("super-blat.bin", out);
   }
-
   {
     capnp::MallocMessageBuilder b;
     auto req = b.initRoot<schema::CodeGeneratorRequest>();

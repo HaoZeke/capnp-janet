@@ -185,7 +185,8 @@ enum {
   CAPNP_FAULT_TRAVERSAL,
   CAPNP_FAULT_DEPTH,
   CAPNP_FAULT_SEGMENT,
-  CAPNP_FAULT_SEGMENT2
+  CAPNP_FAULT_SEGMENT2,
+  CAPNP_FAULT_FAR
 };
 
 typedef struct {
@@ -234,8 +235,8 @@ CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
 CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
                                              uint16_t idx, capnp_ptr_t *out);
 
-/* Size walk. Bodies come back only when it finishes. A far landing pad
- * stays charged, and an unreadable pointer leaves those words spent. */
+/* StructReader::totalSize. Bodies come back only when it finishes.
+ * A far pad stays charged, and a failed pointer leaves those words spent. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
 
 #endif

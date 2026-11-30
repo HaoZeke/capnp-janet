@@ -1,7 +1,4 @@
-/* Writes the brand and void-superclass fixtures and prints what
- * SchemaLoader::load does with each. The depth fixture is the nesting
- * at which load() throws, saved under the depth-32 name.
- */
+/* SchemaLoader probes against Cap'n Proto 1.4.0. C++17. */
 #include <capnp/message.h>
 #include <capnp/schema-loader.h>
 #include <capnp/schema.capnp.h>
@@ -53,7 +50,7 @@ static std::vector<uint8_t> pack1(const std::vector<uint8_t> &seg) {
   return out;
 }
 static std::vector<uint8_t> pack2(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-  uint32_t hdr=4; /* n=2, nm1=1, two sizes, already even */
+  uint32_t hdr=4;
   std::vector<uint8_t> out(16);
   uint32_t nm1=1, wa=(uint32_t)(a.size()/8u), wb=(uint32_t)(b.size()/8u);
   memcpy(out.data(), &nm1, 4);
@@ -116,7 +113,6 @@ static int find_scope(std::vector<uint8_t> &seg) {
     if (rd(seg.data()+i)==0x0B0B0B0B0B0B0B0Bull) return (int)(i/8);
   return -1;
 }
-/* list pointer whose target is `at` */
 static int find_list_to(std::vector<uint8_t> &seg, int at) {
   int hit=-1;
   for (size_t i=0;i+8<=seg.size();i+=8) {
@@ -148,7 +144,6 @@ int main(int argc, char **argv) {
     auto seg=seg0(flat);
     int scope=find_scope(seg);
     printf("scope word %d\n", scope);
-    /* tag is the word before the element for a 1-word struct (scopeId only, inherit is void in union). */
     int tag=scope-1;
     int lp=find_list_to(seg, tag);
     printf("scopes list %d tag %d\n", lp, tag);
@@ -161,12 +156,12 @@ int main(int argc, char **argv) {
     load_flat("brand-oob", fo);
     writef((std::string(dir)+"/brand-oob.bin").c_str(), fo);
     auto bit=seg;
-    wr(bit.data()+lp*8, 1ull | (1ull<<32)); /* list, offset 0, esize BIT, count 0 */
+    wr(bit.data()+lp*8, 1ull | (1ull<<32));
     auto fb=pack1(bit);
     load_flat("brand-bit", fb);
     writef((std::string(dir)+"/brand-bit.bin").c_str(), fb);
     auto fz=seg;
-    wr(fz.data()+lp*8, 2ull | (1ull<<32)); /* far seg 1 */
+    wr(fz.data()+lp*8, 2ull | (1ull<<32));
     auto ff=pack2(fz, {});
     load_flat("brand-fzero", ff);
     writef((std::string(dir)+"/brand-fzero.bin").c_str(), ff);
