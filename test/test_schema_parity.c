@@ -1,5 +1,6 @@
 #include <capnp-janet/capnp_dyn.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -679,6 +680,208 @@ static void check_scope(const char *dir) {
   }
 }
 
+/* Replace one word. More than one match is a different message than the
+ * one measured against Cap'n Proto C++ 1.4.0. */
+static int patch_exact(uint8_t *b, size_t n, uint64_t from, uint64_t to) {
+  size_t i;
+  int hits = 0;
+  for (i = 0; i + 8 <= n; i += 8) {
+    uint64_t w;
+    memcpy(&w, b + i, 8);
+    if (w != from)
+      continue;
+    if (hits == 0)
+      memcpy(b + i, &to, 8);
+    hits++;
+  }
+  return hits;
+}
+
+/* Void list pointer: kind 1, element size 0, count in bits 35 and up.
+ * The low 35 bits (offset and kind) stay as they are in the file. */
+static int patch_void(uint8_t *b, size_t n, uint32_t from, uint32_t to) {
+  size_t i;
+  int hits = 0;
+  for (i = 0; i + 8 <= n; i += 8) {
+    uint64_t w, nw;
+    memcpy(&w, b + i, 8);
+    if ((w & 7ull) != 1ull || ((w >> 32) & 7ull) != 0ull)
+      continue;
+    if (((w >> 35) & 0x1fffffffull) != from)
+      continue;
+    nw = (w & ((1ull << 35) - 1ull)) | ((uint64_t)to << 35);
+    if (hits == 0)
+      memcpy(b + i, &nw, 8);
+    hits++;
+  }
+  return hits;
+}
+
+static int load_buf(const uint8_t *buf, size_t n, capnp_dyn_t **out) {
+  *out = NULL;
+  return capnp_dyn_init(out, buf, n);
+}
+
+/* drop is the first count SchemaLoader::load rejects at the default
+ * limit of 8388608 words. Counts from drop minus 3 through drop plus 3
+ * must keep or omit the interface the same way. A kept interface decodes
+ * as unknown type. An omitted one reports the traversal limit. Annotation
+ * values use the same rule at count 3 (kept) and 20000000 (omitted). */
+static void check_sweep(const char *dir) {
+  static const struct {
+    const char *bin;
+    uint32_t base;
+    int zcomp;
+    uint32_t drop;
+    int later;
+  } forms[] = {
+      {"super-void8388597.bin", 8388597u, 0, 8388598u, 0},
+      {"super-farvoid8388595.bin", 8388595u, 0, 8388596u, 0},
+      {"super-dfarvoid8388593.bin", 8388593u, 0, 8388594u, 0},
+      {"scope-inh-void8388577.bin", 8388577u, 0, 8388578u, 1},
+      {"scope-inh-farvoid8388577.bin", 8388577u, 0, 8388576u, 1},
+      {"super-zcomp8388584.bin", 8388584u, 1, 8388597u, 0},
+      {"super-farzcomp8388584.bin", 8388584u, 1, 8388595u, 0},
+      {"super-dfarzcomp8388583.bin", 8388583u, 1, 8388593u, 0},
+      {"scope-inh-zcomp8388577.bin", 8388577u, 1, 8388577u, 1},
+  };
+  static const struct {
+    const char *bin;
+    uint32_t base;
+    int zcomp;
+  } anns[] = {
+      {"ann-void.bin", 3u, 0},
+      {"ann-farvoid.bin", 3u, 0},
+      {"ann-dfarvoid.bin", 3u, 0},
+      {"ann-farzcomp.bin", 3u, 1},
+  };
+  static const uint32_t ann_n[] = {3u, 20000000u};
+  size_t i, a, k;
+  for (i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+    char path[512];
+    uint8_t *orig = NULL;
+    size_t n = 0;
+    uint32_t c;
+    join_path(path, sizeof(path), dir, forms[i].bin);
+    if (read_file(path, &orig, &n)) {
+      fail(forms[i].bin, "read");
+      continue;
+    }
+    for (c = forms[i].drop - 3u; c <= forms[i].drop + 3u; c++) {
+      char label[160];
+      uint8_t *buf;
+      capnp_dyn_t *d = NULL;
+      int rc, hits;
+      const char *err = "";
+      int keep = c < forms[i].drop;
+      snprintf(label, sizeof(label), "%s %u", forms[i].bin, c);
+      buf = (uint8_t *)malloc(n);
+      if (!buf) {
+        fail(label, "alloc");
+        break;
+      }
+      memcpy(buf, orig, n);
+      if (forms[i].zcomp)
+        hits = patch_exact(buf, n, (uint64_t)forms[i].base << 2,
+                           (uint64_t)c << 2);
+      else
+        hits = patch_void(buf, n, forms[i].base, c);
+      if (hits != 1) {
+        fail(label, "patch");
+        free(buf);
+        break;
+      }
+      if (load_buf(buf, n, &d) != 0) {
+        fail(label, "init failed");
+        capnp_dyn_free(d);
+        free(buf);
+        continue;
+      }
+      decode(d, "BadIface", "()", &rc, &err);
+      if (keep) {
+        if (rc == 0 || !err || strcmp(err, "unknown type") != 0)
+          fail(label, err && err[0] ? err : "interface omitted");
+      } else if (rc == 0 ||
+                 !has_both(err, "Exceeded message traversal limit",
+                           "ReaderOptions") ||
+                 !strstr(err, "no schema node loaded")) {
+        fail(label, err && err[0] ? err : "missing error");
+      }
+      /* One limiter for the message. Keeping the interface spends the
+       * amplification, and the struct beside it is then omitted. Dropping
+       * the interface leaves that struct loaded. */
+      if (forms[i].later) {
+        char later[192];
+        snprintf(later, sizeof(later), "%s Later", label);
+        decode(d, "Later", "(x = 1)", &rc, &err);
+        if (keep) {
+          if (rc == 0)
+            fail(later, "struct stayed loaded");
+        } else {
+          expect_ok(later, rc, err);
+        }
+      }
+      capnp_dyn_free(d);
+      free(buf);
+    }
+    free(orig);
+  }
+  for (a = 0; a < sizeof(anns) / sizeof(anns[0]); a++) {
+    char path[512];
+    uint8_t *orig = NULL;
+    size_t n = 0;
+    join_path(path, sizeof(path), dir, anns[a].bin);
+    if (read_file(path, &orig, &n)) {
+      fail(anns[a].bin, "read");
+      continue;
+    }
+    for (k = 0; k < sizeof(ann_n) / sizeof(ann_n[0]); k++) {
+      char label[160];
+      uint8_t *buf;
+      capnp_dyn_t *d = NULL;
+      int rc, hits;
+      const char *err = "";
+      uint32_t c = ann_n[k];
+      int keep = c == 3u;
+      snprintf(label, sizeof(label), "%s %u", anns[a].bin, c);
+      buf = (uint8_t *)malloc(n);
+      if (!buf) {
+        fail(label, "alloc");
+        break;
+      }
+      memcpy(buf, orig, n);
+      if (anns[a].zcomp)
+        hits = patch_exact(buf, n, (uint64_t)anns[a].base << 2, (uint64_t)c << 2);
+      else
+        hits = patch_void(buf, n, anns[a].base, c);
+      if (hits != 1) {
+        fail(label, "patch");
+        free(buf);
+        break;
+      }
+      if (load_buf(buf, n, &d) != 0) {
+        fail(label, "init failed");
+        capnp_dyn_free(d);
+        free(buf);
+        continue;
+      }
+      decode(d, "BadIface", "()", &rc, &err);
+      if (keep) {
+        if (rc == 0 || !err || strcmp(err, "unknown type") != 0)
+          fail(label, err && err[0] ? err : "interface omitted");
+      } else if (rc == 0 ||
+                 !has_both(err, "Exceeded message traversal limit",
+                           "ReaderOptions") ||
+                 !strstr(err, "no schema node loaded")) {
+        fail(label, err && err[0] ? err : "missing error");
+      }
+      capnp_dyn_free(d);
+      free(buf);
+    }
+    free(orig);
+  }
+}
+
 static int proc_kb(const char *file, const char *tag, const char *key) {
   FILE *f = fopen(file, "r");
   char line[768];
@@ -772,6 +975,7 @@ int main(int argc, char **argv) {
   check_schema_loader(dir);
   check_super(dir);
   check_scope(dir);
+  check_sweep(dir);
   check_brand_rss(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");

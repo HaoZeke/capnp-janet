@@ -1938,6 +1938,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     uint64_t id;
     int bad = 0, rejected = 0;
     err[0] = 0;
+    capnp_amp_clear(&d->msg);
     if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
       continue;
     which = schema_u16(&node, 12);
@@ -1964,7 +1965,8 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     if (node.kind == CAPNP_PK_STRUCT && capnp_struct_pads(&node)) {
       fault_text(&w);
       rejected = 1;
-    }
+    } else if (node.kind == CAPNP_PK_STRUCT)
+      capnp_load_held(node.msg, 1);
     w.node_i = i;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
@@ -2004,6 +2006,16 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       } else {
         kept = kept_node(d, &node, which);
       }
+      if (!rejected && capnp_amp_rest(node.msg)) {
+        fault_text(&w);
+        if (kept) {
+          if (which == ND_STRUCT)
+            drop_last_struct(d);
+          else
+            drop_last_enum(d);
+          kept = 0;
+        }
+      }
       if (kept && (which == ND_STRUCT || which == ND_ENUM)) {
         aux_id_t *ex = aux_find(&w, id);
         if (ex && ex->which == which && ex->placeholder) {
@@ -2016,6 +2028,10 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       continue;
     }
     bad = rejected ? 1 : consider_other(&w, which);
+    if (bad == 0 && capnp_amp_rest(node.msg)) {
+      fault_text(&w);
+      bad = 1;
+    }
     if (bad < 0) {
       rc = -1;
       goto done;
@@ -2032,10 +2048,12 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     } else if (want && err[0] && schema_named(d, &node, want))
       goto copy_err;
   }
+  capnp_amp_clear(&d->msg);
   goto done;
 copy_err:
   snprintf(out, outn, "%s", err);
 done:
+  capnp_amp_clear(&d->msg);
   if (w.heap_aux)
     free(w.aux);
   return rc;

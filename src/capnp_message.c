@@ -75,6 +75,8 @@ static void fault_set(const capnp_message_t *m, int what, uint64_t a,
 }
 
 
+static void amp_take(const capnp_message_t *m, uint64_t n);
+
 
 /* m must already be zeroed or initialized. ready is only meaningful
  * then: the magic value owns segs and owned, and any other value does
@@ -440,6 +442,8 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     }
     if (charge(m, need))
       return CAPNP_ERR_TRAVERSAL;
+    if (step == 0)
+      amp_take(m, (uint64_t)elems + 1u);
     return step == 0 ? charge(m, (uint64_t)elems) : CAPNP_OK;
   }
 
@@ -479,8 +483,10 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
         return CAPNP_ERR_BOUNDS;
       }
     }
-    if (esize == CAPNP_SZ_VOID)
+    if (esize == CAPNP_SZ_VOID) {
+      amp_take(m, count);
       return charge(m, count);
+    }
     return charge(m, words);
   }
 }
@@ -640,6 +646,59 @@ struct pad_fr {
   uint16_t dw, pw;
   int depth, mode;
 };
+
+
+/* The following read spends this amplification itself. */
+
+
+
+static void amp_add(const capnp_message_t *m, uint64_t n) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  if (!st)
+    return;
+  if (n > UINT64_MAX - st->amp)
+    st->amp = UINT64_MAX;
+  else
+    st->amp += n;
+}
+
+/* The following read spends this amplification itself. */
+static void amp_take(const capnp_message_t *m, uint64_t n) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  if (!st || !st->held)
+    return;
+  if (n >= st->amp)
+    st->amp = 0;
+  else
+    st->amp -= n;
+}
+
+void capnp_amp_clear(capnp_message_t *m) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  if (!st)
+    return;
+  st->amp = 0;
+  st->hold = 0;
+  st->held = 0;
+}
+
+int capnp_amp_rest(capnp_message_t *m) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  uint64_t n;
+  if (!st)
+    return 0;
+  n = st->amp;
+  if (st->hold > UINT64_MAX - n)
+    n = UINT64_MAX;
+  else
+    n += st->hold;
+  st->amp = 0;
+  st->hold = 0;
+  if (!m || n == 0)
+    return 0;
+  return charge(m, n);
+}
+
 static void pads_add(capnp_message_t *m, uint64_t n) {
   if (n > UINT64_MAX - m->traversal_left)
     return;
@@ -771,8 +830,11 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   }
   es = capnp_wp_list_esize(tag);
   count = capnp_wp_list_count(tag);
-  if (es == CAPNP_SZ_VOID)
+  /* No body. The copy still counts one word for each element. */
+  if (es == CAPNP_SZ_VOID) {
+    amp_add(m, count);
     return 0;
+  }
   if (es == CAPNP_SZ_PTR) {
     if (sz_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es))
       return 1;
@@ -803,6 +865,10 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     return 1;
   }
   *give += actual + 1u;
+  /* Tag word, plus one word per element when the element itself is empty.
+   * The tag in *give is returned with the other bodies. This count is not. */
+  if (step == 0)
+    amp_add(m, (uint64_t)elems + 1u);
   if (!pw || !elems || oword > SIZE_MAX - 1u - dw)
     return pw && elems ? 1 : 0;
   return sz_push(m, fr, sp, oseg, oword + 1u + dw, pw, elems, dw, pw, depth, 1);
@@ -816,6 +882,7 @@ capnp_struct_pads(const capnp_ptr_t *node) {
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return 0;
   m = node->msg;
+  capnp_amp_clear(m);
   depth = node->depth_left > 0 ? node->depth_left - 1 : 0;
   give = (uint64_t)node->dwords + (uint64_t)node->pwords;
   if (sz_push(m, fr, &sp, node->seg, node->word + node->dwords, node->pwords, 0, 0, 0,

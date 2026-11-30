@@ -235,8 +235,12 @@ CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
 CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
                                              uint16_t idx, capnp_ptr_t *out);
 
-/* StructReader::totalSize. Bodies come back only when it finishes.
- * A far pad stays charged, and a failed pointer leaves those words spent. */
+/* StructReader::totalSize, then the copy's amplification of pointers
+ * the later read does not open. Bodies come back only when the size
+ * walk finishes. A far pad stays charged, and a failed pointer leaves
+ * those words spent. A void list counts one word per element. A
+ * zero-size composite counts its tag and one word per element. The
+ * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
 
 #endif
