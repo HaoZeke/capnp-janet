@@ -1862,6 +1862,9 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   }
   if (supers.kind == CAPNP_PK_LIST) {
     n = capnp_list_len(&supers);
+    /* Void elements share one empty body. The count was charged once. */
+    if (supers.esize == CAPNP_SZ_VOID && n > 1)
+      n = 1;
     for (i = 0; i < n; i++) {
       uint64_t sid;
       if (capnp_list_get_struct(&supers, i, &sc) != CAPNP_OK ||

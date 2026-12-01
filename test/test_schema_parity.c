@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <capnp-janet/capnp_dyn.h>
 
 /* Zero leaves out the copy's second charge of a composite list. */
@@ -10,6 +11,7 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static int g_fail;
@@ -1839,6 +1841,93 @@ static void check_zcomp_words(const char *dir) {
   free(base);
 }
 
+static int cmp_u64(const void *a, const void *b) {
+  uint64_t x = *(const uint64_t *)a;
+  uint64_t y = *(const uint64_t *)b;
+  return (x > y) - (x < y);
+}
+
+static uint64_t mono_ns(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* List(Void) is one charge of the element count. The rows below are the
+ * kept and rejected counts already pinned for near, far, and double-far. */
+static void check_void_charge(const char *dir) {
+  static const struct {
+    const char *bin;
+    int keep;
+  } rows[] = {
+      {"super-void8388597.bin", 1},
+      {"super-void8388598.bin", 0},
+      {"super-farvoid8388595.bin", 1},
+      {"super-farvoid8388596.bin", 0},
+      {"super-dfarvoid8388593.bin", 1},
+      {"super-dfarvoid8388594.bin", 0},
+  };
+  char path[512];
+  uint64_t samples[9];
+  size_t i;
+  capnp_dyn_t *d = NULL;
+  int rc;
+  const char *err = "";
+
+  join_path(path, sizeof(path), dir, "super-void4200000.bin");
+  if (load_dyn(path, &d) != 0) {
+    fail("void4200000", "init failed");
+    capnp_dyn_free(d);
+    return;
+  }
+  decode(d, "BadIface", "()", &rc, &err);
+  if (!unknown_type(rc, err))
+    fail("void4200000", err && err[0] ? err : "interface omitted");
+  capnp_dyn_free(d);
+  for (i = 0; i < 9; i++) {
+    uint64_t t0, t1;
+    d = NULL;
+    t0 = mono_ns();
+    if (load_dyn(path, &d) != 0) {
+      fail("void4200000", "init failed");
+      capnp_dyn_free(d);
+      return;
+    }
+    t1 = mono_ns();
+    samples[i] = t1 - t0;
+    capnp_dyn_free(d);
+  }
+  qsort(samples, 9, sizeof(samples[0]), cmp_u64);
+  if (samples[4] > 8000000ull) {
+    char why[80];
+    snprintf(why, sizeof(why), "linear charge %llu ns",
+             (unsigned long long)samples[4]);
+    fail("void4200000", why);
+  }
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    char label[128];
+    snprintf(label, sizeof(label), "%s BadIface", rows[i].bin);
+    join_path(path, sizeof(path), dir, rows[i].bin);
+    d = NULL;
+    if (load_dyn(path, &d) != 0) {
+      fail(label, "init failed");
+      capnp_dyn_free(d);
+      continue;
+    }
+    decode(d, "BadIface", "()", &rc, &err);
+    if (rows[i].keep) {
+      if (!unknown_type(rc, err))
+        fail(label, err && err[0] ? err : "interface omitted");
+    } else if (rc == 0 ||
+               !has_both(err, "Exceeded message traversal limit",
+                         "ReaderOptions") ||
+               !strstr(err, "no schema node loaded")) {
+      fail(label, err && err[0] ? err : "missing error");
+    }
+    capnp_dyn_free(d);
+  }
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -1852,6 +1941,7 @@ int main(int argc, char **argv) {
   check_validate_keep(dir);
   check_schema_loader(dir);
   check_super(dir);
+  check_void_charge(dir);
   check_scope(dir);
   check_sweep(dir);
   check_kind(dir);
