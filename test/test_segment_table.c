@@ -7,13 +7,21 @@
 #include <capnp-janet/capnp_message.h>
 #include <capnp-janet/capnp_pointer.h>
 
-#include "harness.h"
-
 #include <dlfcn.h>
 #include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#if defined(__SANITIZE_ADDRESS__)
+/* AddressSanitizer owns malloc. */
+int main(void) {
+  fprintf(stderr, "SKIP: segment table malloc hook\n");
+  return 77;
+}
+#else
+
+#include "harness.h"
 
 static void *(*real_malloc)(size_t);
 static void (*real_free)(void *);
@@ -24,6 +32,7 @@ static char boot[65536];
 static size_t boot_used;
 static size_t hw;
 static size_t n_alloc;
+static size_t n_bytes;
 
 static int in_boot(void *p) {
   return (char *)p >= boot && (char *)p < boot + sizeof boot;
@@ -71,8 +80,10 @@ void *malloc(size_t n) {
     booting = 0;
   }
   p = real_malloc ? real_malloc(n) : boot_alloc(n);
-  if (track)
+  if (track) {
     n_alloc++;
+    n_bytes += n;
+  }
   note();
   return p;
 }
@@ -121,22 +132,25 @@ static void test_segment_table(void) {
 #endif
   hw = base;
   n_alloc = 0;
+  n_bytes = 0;
   track = 1;
   rc = capnp_message_from_flat(&m, msg, sizeof msg);
   track = 0;
   printf("high water %zu\n", hw);
   printf("allocations %zu\n", (size_t)n_alloc);
+  printf("requested %zu\n", n_bytes);
   CHECK(rc == CAPNP_OK, "read");
   CHECK(m.nsegs == NSEGS, "nine segments");
   CHECK(m.segs && m.segs[0].words == SEG0_WORDS, "first segment");
   CHECK(m.segs[NSEGS - 1].words == 1, "last segment");
-  /* sizes, the body copy, and one segment table. */
+  /* Word-count array, owned body, and one segment table. */
   CHECK(n_alloc == 3, "one segment table allocation");
+  CHECK(n_bytes == (size_t)NSEGS * sizeof(uint32_t) + sizeof msg +
+                      (size_t)NSEGS * sizeof(capnp_segment_t),
+        "requested bytes");
 #if defined(CAPNP_HAS_MALLINFO2)
   CHECK(base == 0, "heap before read");
   CHECK(hw == 7104, "segment table high water");
-#else
-  fprintf(stderr, "SKIP: segment table high water\n");
 #endif
   capnp_message_free(&m);
 }
@@ -145,3 +159,4 @@ int main(void) {
   test_segment_table();
   return harness_finish();
 }
+#endif
