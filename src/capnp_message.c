@@ -285,18 +285,28 @@ static int parse_flat(capnp_message_t *m, const uint8_t *data, size_t len,
   return CAPNP_OK;
 }
 
-int capnp_message_from_flat(capnp_message_t *m, const uint8_t *data,
-                            size_t len) {
+/* FlatArrayMessageReader takes words, not bytes. A partial first word
+ * is rejected before the message is touched. Zero words is an empty
+ * message: the constructor returns with no segment. */
+static int open_flat(capnp_message_t *m, const uint8_t *data, size_t len,
+                     int copy) {
+  if (len > 0 && len < CAPNP_WORD_BYTES)
+    return CAPNP_ERR_FRAMING;
   release_if_live(m);
   capnp_message_init(m);
-  return parse_flat(m, data, len, 1);
+  if (len == 0)
+    return CAPNP_OK;
+  return parse_flat(m, data, len, copy);
+}
+
+int capnp_message_from_flat(capnp_message_t *m, const uint8_t *data,
+                            size_t len) {
+  return open_flat(m, data, len, 1);
 }
 
 int capnp_message_view_flat(capnp_message_t *m, const uint8_t *data,
                             size_t len) {
-  release_if_live(m);
-  capnp_message_init(m);
-  return parse_flat(m, data, len, 0);
+  return open_flat(m, data, len, 0);
 }
 
 static int bounds_word(const capnp_message_t *m, uint32_t seg, size_t word) {
@@ -1115,13 +1125,23 @@ static int root_is_byte_list(const capnp_message_t *m) {
  * list is landed even when depth_limit is already zero. */
 int capnp_root(capnp_message_t *m, capnp_ptr_t *out) {
   int depth;
+  uint64_t w;
   if (!m || !out || m->nsegs == 0)
     return CAPNP_ERR_ARG;
   if (bounds_word(m, 0, 0))
     return CAPNP_ERR_BOUNDS;
   if (charge(m, 2))
     return CAPNP_ERR_TRAVERSAL;
+  /* A zero root word is a null pointer: AnyPointer::isNull() is true.
+   * getRoot<AnyStruct>() is a zero-size struct. readStructPointer
+   * returns that before the nesting check, and field reads are the
+   * defaults. The pointer word is charged twice, as for any root. */
+  w = read_word(m, 0, 0);
   depth = m->depth_limit;
+  if (w == 0) {
+    fill_obj(out, m, 0, 0, CAPNP_PK_STRUCT, depth - 1);
+    return CAPNP_OK;
+  }
   if (depth < 1 && root_is_byte_list(m))
     depth = 1;
   return resolve_ptr(m, 0, 0, depth, out);

@@ -155,6 +155,19 @@ test_robust = executable(
 )
 test('robust', test_robust)
 
+test_flat_root = executable(
+  'test_flat_root',
+  'test/test_flat_root.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+  c_args: robust_c_args,
+)
+test(
+  'flat_root',
+  test_flat_root,
+  args: [meson.project_source_root() / 'test/fixtures/flat-root/request.bin'],
+)
+
 # Linked from the objects because the test replaces malloc.
 test_segment_table = executable(
   'test_segment_table',
