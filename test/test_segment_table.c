@@ -13,11 +13,15 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifndef __has_feature
-#define __has_feature(x) 0
+#if defined(__SANITIZE_ADDRESS__)
+#define CAPNP_ASAN 1
 #endif
-#if defined(__SANITIZE_ADDRESS__) || \
-    (defined(__has_feature) && __has_feature(address_sanitizer))
+#ifdef __has_feature
+#if __has_feature(address_sanitizer)
+#define CAPNP_ASAN 1
+#endif
+#endif
+#ifdef CAPNP_ASAN
 /* AddressSanitizer owns malloc. */
 int main(void) {
   fprintf(stderr, "SKIP: segment table malloc hook\n");

@@ -1,4 +1,12 @@
 #define _GNU_SOURCE
+#if defined(__SANITIZE_ADDRESS__)
+#define CAPNP_ASAN 1
+#endif
+#ifdef __has_feature
+#if __has_feature(address_sanitizer)
+#define CAPNP_ASAN 1
+#endif
+#endif
 #include "harness.h"
 
 #include <capnp-janet/capnp_canonical.h>
@@ -10,11 +18,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if !defined(__SANITIZE_ADDRESS__)
+#ifdef CAPNP_ASAN
+/* AddressSanitizer owns malloc. The hook frees those blocks with the
+ * system allocator, so it stays out. The other checks still run. */
+#else
 #include <dlfcn.h>
-#endif
-
-#if !defined(__SANITIZE_ADDRESS__)
 /* The text and JSON encoders grow their piece lists with malloc.
  * Fail the second 128-byte malloc, which is the size array of the
  * 8-to-16 growth, and count every block handed out while armed. */
@@ -814,7 +822,9 @@ static int cmd_grow(const char *req, const char *msg_path) {
   }
   free(json);
   json = NULL;
-#if !defined(__SANITIZE_ADDRESS__)
+#ifdef CAPNP_ASAN
+/* nlive, double_free, and track_fail are the hook's counters. */
+#else
   grow_reset();
   grow_arm = 1;
   rc = capnp_dyn_encode_text(d, "Conform", &root, &text, &n);
