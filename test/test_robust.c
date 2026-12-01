@@ -779,6 +779,94 @@ static void test_nest_chain_80(void) {
   capnp_message_free(&m);
 }
 
+/* Limit 40. Root is charged twice and the two-pointer struct costs 2,
+ * so 25 words are spent once a 20-word composite body is charged with
+ * its tag. A following void list of 15 (near), 14 (far) or 13
+ * (double-far) stays inside the limit. 16, 15 and 14 exceed it.
+ * Cap'n Proto C++ 1.4.0 readListPointer, traversalLimitInWords 40.
+ * A struct tag has the same limits. */
+static int read_tag_pair(int route, uint32_t n, int valid, int *first,
+                         int *second) {
+  uint8_t s0[(4 + 20) * 8];
+  uint8_t s1[16];
+  uint8_t s2[8];
+  capnp_segment_t segs[3];
+  capnp_message_t m = {0};
+  capnp_ptr_t root, slot;
+  int nseg = 1;
+  uint64_t tag;
+
+  memset(s0, 0, sizeof s0);
+  memset(s1, 0, sizeof s1);
+  memset(s2, 0, sizeof s2);
+  tag = valid ? capnp_wp_make_struct(20, 1, 0)
+              : capnp_wp_make_list(0, CAPNP_SZ_VOID, 0);
+  capnp_store_le64(s0, capnp_wp_make_struct(0, 0, 2));
+  capnp_store_le64(s0 + 8, capnp_wp_make_list(1, CAPNP_SZ_COMPOSITE, 20));
+  if (route == 0)
+    capnp_store_le64(s0 + 16, capnp_wp_make_list(0, CAPNP_SZ_VOID, n));
+  else if (route == 1)
+    capnp_store_le64(s0 + 16, capnp_wp_make_far(0, 0, 1));
+  else
+    capnp_store_le64(s0 + 16, capnp_wp_make_far(1, 0, 1));
+  capnp_store_le64(s0 + 24, tag);
+  if (route == 1) {
+    capnp_store_le64(s1, capnp_wp_make_list(0, CAPNP_SZ_VOID, n));
+    nseg = 2;
+  } else if (route == 2) {
+    capnp_store_le64(s1, capnp_wp_make_far(0, 0, 2));
+    capnp_store_le64(s1 + 8, capnp_wp_make_list(0, CAPNP_SZ_VOID, n));
+    nseg = 3;
+  }
+  segs[0] = (capnp_segment_t){s0, 4 + 20};
+  segs[1] = (capnp_segment_t){s1, route == 1 ? 1u : 2u};
+  segs[2] = (capnp_segment_t){s2, 1};
+  if (capnp_message_from_segments(&m, segs, (uint32_t)nseg) != CAPNP_OK)
+    return -1;
+  m.traversal_left = 40;
+  *first = capnp_root(&m, &root);
+  if (*first == CAPNP_OK)
+    *first = capnp_getp(&root, 0, &slot);
+  if (valid && *first == CAPNP_OK && capnp_list_len(&slot) != 20)
+    *first = -2;
+  *second = CAPNP_ERR_ARG;
+  if (*first == CAPNP_OK || *first == CAPNP_ERR_KIND)
+    *second = capnp_getp(&root, 1, &slot);
+  capnp_message_free(&m);
+  return 0;
+}
+
+static void test_composite_tag_charge(void) {
+  static const struct {
+    int route;
+    uint32_t keep;
+    uint32_t drop;
+    const char *keep_msg;
+    const char *drop_msg;
+  } rows[] = {
+      {0, 15, 16, "near void 15 inside limit", "near void 16 over limit"},
+      {1, 14, 15, "far void 14 inside limit", "far void 15 over limit"},
+      {2, 13, 14, "double-far void 13 inside limit",
+       "double-far void 14 over limit"},
+  };
+  size_t i;
+  for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    int first, second, valid;
+    for (valid = 0; valid < 2; valid++) {
+      CHECK(read_tag_pair(rows[i].route, rows[i].keep, valid, &first,
+                          &second) == 0,
+            "tag message");
+      CHECK(first == (valid ? CAPNP_OK : CAPNP_ERR_KIND), rows[i].keep_msg);
+      CHECK(second == CAPNP_OK, rows[i].keep_msg);
+      CHECK(read_tag_pair(rows[i].route, rows[i].drop, valid, &first,
+                          &second) == 0,
+            "tag message");
+      CHECK(first == (valid ? CAPNP_OK : CAPNP_ERR_KIND), rows[i].drop_msg);
+      CHECK(second == CAPNP_ERR_TRAVERSAL, rows[i].drop_msg);
+    }
+  }
+}
+
 int main(void) {
   test_truncated_framing();
   test_reparse_releases_storage();
@@ -800,5 +888,6 @@ int main(void) {
   test_flat_many_segments();
   test_zero_size_and_far_validation();
   test_virtual_traversal_charge();
+  test_composite_tag_charge();
   return harness_finish();
 }

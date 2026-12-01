@@ -405,15 +405,20 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
   out->esize = esize;
   out->count = count;
   if (esize == CAPNP_SZ_COMPOSITE) {
-    uint64_t tag, need;
+    uint64_t tag, span;
     uint32_t elems;
     uint16_t dw, pw;
     uint32_t step;
-    if (bounds_word(m, seg, start))
+    /* readListPointer bounds-checks wordCount + 1 before it reads the
+     * tag. The tag word and the claimed body are one charge. A span
+     * past the end of the segment spends nothing. */
+    span = (uint64_t)count + 1u;
+    if ((uint64_t)start > (uint64_t)m->segs[seg].words ||
+        span > (uint64_t)m->segs[seg].words - (uint64_t)start)
       { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
       return CAPNP_ERR_BOUNDS;
     }
-    if (charge(m, 1))
+    if (charge(m, span))
       return CAPNP_ERR_TRAVERSAL;
     tag = read_word(m, seg, start);
     if (capnp_wp_kind(tag) != CAPNP_WK_STRUCT)
@@ -433,19 +438,6 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     out->pwords = pw;
     out->step_words = step;
     out->word = start + 1;
-    need = count;
-    if (need) {
-      if (out->word > SIZE_MAX - (size_t)(need - 1))
-        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
-        return CAPNP_ERR_BOUNDS;
-      }
-      if (bounds_word(m, seg, out->word + (size_t)need - 1))
-        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
-        return CAPNP_ERR_BOUNDS;
-      }
-    }
-    if (charge(m, need))
-      return CAPNP_ERR_TRAVERSAL;
     if (step == 0)
       amp_take(m, (uint64_t)elems + 1u);
     else if (copy_on(m))
