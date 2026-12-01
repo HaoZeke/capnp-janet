@@ -70,3 +70,7 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_rpc_fail_owned
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_dyn_init_copy

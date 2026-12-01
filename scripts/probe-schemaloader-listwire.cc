@@ -91,8 +91,11 @@ static void load_flat(const char *title, const std::vector<uint8_t> &flat) {
   capnp::SchemaLoader loader;
   uint32_t i = 0;
   for (auto node : req.getNodes()) {
-    printf(" load[%u] id=%llu which=%u name=[%s]\n", i, (unsigned long long)node.getId(),
-           (unsigned)node.which(), node.getDisplayName().cStr());
+    /* Load before the display name. getDisplayName spends the text body
+     * on this reader. probe.capnp:BadIface is 3 words, so the limit is
+     * reached 3 counts sooner than SchemaLoader::load. */
+    printf(" load[%u] id=%llu which=%u\n", i, (unsigned long long)node.getId(),
+           (unsigned)node.which());
     try {
       loader.load(node);
       printf("  OK\n");

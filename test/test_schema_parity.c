@@ -738,7 +738,10 @@ static int load_buf_copy(const uint8_t *buf, size_t n, capnp_dyn_t **out,
  * limit of 8388608 words. Counts from drop minus 3 through drop plus 3
  * must keep or omit the interface the same way. A kept interface decodes
  * as unknown type. An omitted one reports the traversal limit. Annotation
- * values use the same rule at count 3 (kept) and 20000000 (omitted). */
+ * values use the same rule at count 3 (kept) and 20000000 (omitted).
+ * These counts are SchemaLoader::load. A getDisplayName on that reader
+ * first spends the text body. probe.capnp:BadIface is 3 words, so the
+ * limit is reached 3 counts sooner. */
 static void check_sweep(const char *dir) {
   static const struct {
     const char *bin;

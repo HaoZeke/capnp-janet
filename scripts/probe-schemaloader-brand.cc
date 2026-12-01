@@ -69,7 +69,10 @@ static void load_flat(const char *title, const std::vector<uint8_t> &flat) {
   capnp::SchemaLoader loader;
   uint32_t i=0;
   for (auto node: req.getNodes()) {
-    printf(" load[%u] id=%llu name=%s\n", i, (unsigned long long)node.getId(), node.getDisplayName().cStr());
+    /* Load before the display name. getDisplayName spends the text body
+     * on this reader and the limit is reached that many words sooner
+     * than SchemaLoader::load. The name below comes from the loaded schema. */
+    printf(" load[%u] id=%llu\n", i, (unsigned long long)node.getId());
     try { loader.load(node); printf("  OK\n"); }
     catch (const kj::Exception &e) { printf("  THROW %s\n", e.getDescription().cStr()); }
     i++;
