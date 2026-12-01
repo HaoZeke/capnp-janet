@@ -690,7 +690,10 @@ static void raise_struct_size(dyn_struct_t *sc, uint16_t dw, uint16_t pw) {
 static struct capnp_load_st *load_ids(const capnp_dyn_t *d) {
   if (!d)
     return NULL;
-  return capnp_load_state(&d->msg);
+  /* The load record is a member of this object. The message-side walk
+   * finds it through the thread-local table; callers that already hold
+   * the loader use the member. */
+  return (struct capnp_load_st *)&d->load;
 }
 
 static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,

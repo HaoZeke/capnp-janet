@@ -9,40 +9,98 @@
 #define CAPNP_WIRE_MAX_SEGMENT_WORDS ((size_t)((1u << 29) - 1u))
 #define CAPNP_MSG_READY 0xC4A7019E11D0ULL
 
-/* The segment table allocation starts with the load pointer. m->segs
- * points at seg[0]. The load record lives on the loader object. */
-struct seg_block {
-  struct capnp_load_st *load;
-  capnp_segment_t seg[];
+/* The segment table is nsegs segment records, the same allocation the
+ * loader used before the per-message load record. The record itself
+ * lives on the loader object. A thread-local table points at it, so
+ * the segment allocation does not grow. */
+#define LOAD_SLOTS 64
+struct load_extra {
+  const capnp_message_t *msg;
+  struct capnp_load_st *st;
+  struct load_extra *next;
 };
+static _Thread_local struct {
+  const capnp_message_t *msg;
+  struct capnp_load_st *st;
+} load_slots[LOAD_SLOTS];
+static _Thread_local struct load_extra *load_more;
 
-static struct seg_block *seg_of(capnp_segment_t *segs) {
-  return (struct seg_block *)((char *)segs - offsetof(struct seg_block, seg));
+static void load_unbind(const capnp_message_t *m) {
+  int i;
+  struct load_extra **pp;
+  if (!m)
+    return;
+  for (i = 0; i < LOAD_SLOTS; i++) {
+    if (load_slots[i].msg == m) {
+      load_slots[i].msg = NULL;
+      load_slots[i].st = NULL;
+    }
+  }
+  pp = &load_more;
+  while (*pp) {
+    if ((*pp)->msg == m) {
+      struct load_extra *dead = *pp;
+      *pp = dead->next;
+      free(dead);
+      continue;
+    }
+    pp = &(*pp)->next;
+  }
 }
 
-static struct seg_block *seg_new(uint32_t nsegs) {
-  return (struct seg_block *)calloc(
-      1, sizeof(struct seg_block) + (size_t)nsegs * sizeof(capnp_segment_t));
+static capnp_segment_t *seg_new(uint32_t nsegs) {
+  return (capnp_segment_t *)malloc((size_t)nsegs * sizeof(capnp_segment_t));
 }
 
 static void free_segs(capnp_message_t *m) {
   if (!m || !m->segs)
     return;
-  free(seg_of(m->segs));
+  free(m->segs);
   m->segs = NULL;
   m->nsegs = 0;
 }
 
 struct capnp_load_st *capnp_load_state(const capnp_message_t *m) {
-  if (!m || !m->segs)
+  int i;
+  struct load_extra *ex;
+  if (!m)
     return NULL;
-  return seg_of((capnp_segment_t *)m->segs)->load;
+  for (i = 0; i < LOAD_SLOTS; i++) {
+    if (load_slots[i].msg == m)
+      return load_slots[i].st;
+  }
+  for (ex = load_more; ex; ex = ex->next) {
+    if (ex->msg == m)
+      return ex->st;
+  }
+  return NULL;
 }
 
 void capnp_load_bind(capnp_message_t *m, struct capnp_load_st *st) {
-  if (!m || !m->segs)
+  int i, slot = -1;
+  struct load_extra *ex;
+  if (!m)
     return;
-  seg_of(m->segs)->load = st;
+  for (i = 0; i < LOAD_SLOTS; i++) {
+    if (load_slots[i].msg == m) {
+      load_slots[i].st = st;
+      return;
+    }
+    if (slot < 0 && !load_slots[i].msg)
+      slot = i;
+  }
+  if (slot >= 0) {
+    load_slots[slot].msg = m;
+    load_slots[slot].st = st;
+    return;
+  }
+  ex = (struct load_extra *)malloc(sizeof(*ex));
+  if (!ex)
+    return;
+  ex->msg = m;
+  ex->st = st;
+  ex->next = load_more;
+  load_more = ex;
 }
 
 void capnp_load_set(capnp_message_t *m, int what, uint64_t a, uint64_t b,
@@ -84,6 +142,7 @@ static void fault_set(const capnp_message_t *m, int what, uint64_t a,
 static void release_if_live(capnp_message_t *m) {
   if (!m || m->ready != CAPNP_MSG_READY)
     return;
+  load_unbind(m);
   free(m->owned);
   free_segs(m);
   m->owned = NULL;
@@ -101,6 +160,7 @@ void capnp_message_init(capnp_message_t *m) {
 void capnp_message_free(capnp_message_t *m) {
   if (!m || m->ready != CAPNP_MSG_READY)
     return;
+  load_unbind(m);
   free(m->owned);
   free_segs(m);
   memset(m, 0, sizeof(*m));
@@ -116,12 +176,12 @@ static int attach_segments(capnp_message_t *m, const capnp_segment_t *segs,
         segs[i].words > CAPNP_WIRE_MAX_SEGMENT_WORDS)
       return CAPNP_ERR_FRAMING;
   }
-  struct seg_block *block = seg_new(nsegs);
-  if (!block)
+  capnp_segment_t *table = seg_new(nsegs);
+  if (!table)
     return CAPNP_ERR_ALLOC;
-  memcpy(block->seg, segs, (size_t)nsegs * sizeof(capnp_segment_t));
+  memcpy(table, segs, (size_t)nsegs * sizeof(capnp_segment_t));
   free_segs(m);
-  m->segs = block->seg;
+  m->segs = table;
   m->nsegs = nsegs;
   return CAPNP_OK;
 }
@@ -146,7 +206,7 @@ static int parse_flat(capnp_message_t *m, const uint8_t *data, size_t len,
   size_t table_bytes, total_words, body, off;
   uint32_t *sizes;
   const uint8_t *base;
-  struct seg_block *block;
+  capnp_segment_t *table;
 
   if (len < 8)
     return CAPNP_ERR_FRAMING;
@@ -204,8 +264,8 @@ static int parse_flat(capnp_message_t *m, const uint8_t *data, size_t len,
     base = data;
   }
 
-  block = seg_new(nsegs);
-  if (!block) {
+  table = seg_new(nsegs);
+  if (!table) {
     free(m->owned);
     m->owned = NULL;
     m->owned_len = 0;
@@ -214,13 +274,13 @@ static int parse_flat(capnp_message_t *m, const uint8_t *data, size_t len,
   }
   off = table_bytes;
   for (i = 0; i < nsegs; i++) {
-    block->seg[i].data = base + off;
-    block->seg[i].words = sizes[i];
+    table[i].data = base + off;
+    table[i].words = sizes[i];
     off += (size_t)sizes[i] * CAPNP_WORD_BYTES;
   }
   free(sizes);
   free_segs(m);
-  m->segs = block->seg;
+  m->segs = table;
   m->nsegs = nsegs;
   return CAPNP_OK;
 }
