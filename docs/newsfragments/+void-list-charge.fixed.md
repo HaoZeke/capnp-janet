@@ -1,0 +1,1 @@
+Loading a List(Void) superclass list now reads one empty body after charging the element count, so a schema with a long void list loads in constant time. The accepted and rejected inputs are unchanged.
