@@ -291,11 +291,14 @@ test_dyn = executable(
   dependencies: dyn_deps,
 )
 
+# Linked from the objects so the test can count capnp_list_get_struct.
 test_schema_parity = executable(
   'test_schema_parity',
   'test/test_schema_parity.c',
-  include_directories: test_inc,
-  dependencies: capnp_janet_dep,
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc],
+  dependencies: [threads],
+  link_args: ['-Wl,--wrap=capnp_list_get_struct'],
 )
 test(
   'schema_parity',
