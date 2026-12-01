@@ -940,6 +940,47 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   return sz_push(m, fr, sp, oseg, (uint32_t)(oword + 1u + dw), pw, (uint32_t)oword,
                  depth, 1);
 }
+/* Body words of pointer 0, the display name, when that pointer is a
+ * byte list. Far pads are not part of the body. A null pointer or any
+ * other kind has no text body. */
+static uint64_t display_body(const capnp_ptr_t *node) {
+  capnp_message_t *m;
+  size_t pword, words = 0;
+  uint32_t seg;
+  uint64_t w;
+  int guard;
+  if (!node || !node->msg || !node->pwords)
+    return 0;
+  m = node->msg;
+  seg = node->seg;
+  pword = node->word + node->dwords;
+  if (bounds_word(m, seg, pword))
+    return 0;
+  w = read_word(m, seg, pword);
+  for (guard = 0; capnp_wp_kind(w) == CAPNP_WK_FAR && guard < 2; guard++) {
+    uint32_t tseg = capnp_wp_far_seg(w);
+    uint32_t toff = capnp_wp_far_off(w);
+    if (tseg >= m->nsegs || seg_unread(m, tseg))
+      return 0;
+    if (capnp_wp_far_two(w)) {
+      if (toff > UINT32_MAX - 1u || bounds_word(m, tseg, toff) ||
+          bounds_word(m, tseg, (size_t)toff + 1u))
+        return 0;
+      w = read_word(m, tseg, (size_t)toff + 1u);
+    } else {
+      if (bounds_word(m, tseg, toff))
+        return 0;
+      w = read_word(m, tseg, toff);
+    }
+  }
+  if (capnp_wp_kind(w) != CAPNP_WK_LIST ||
+      capnp_wp_list_esize(w) != CAPNP_SZ_BYTE)
+    return 0;
+  if (list_body_words(CAPNP_SZ_BYTE, capnp_wp_list_count(w), &words))
+    return 0;
+  return (uint64_t)words;
+}
+
 __attribute__((noinline, optimize("Os"))) int
 capnp_struct_pads(const capnp_ptr_t *node) {
   capnp_message_t *m;
@@ -1001,6 +1042,15 @@ capnp_struct_pads(const capnp_ptr_t *node) {
     f->left--;
     if (sz_ptr(m, f->seg, pword, w, f->depth, &give, fr, &sp))
       return 1;
+  }
+  /* Pointer 0 is the display name. Its body stays charged here, and
+   * the later read charges that text again. probe.capnp:BadIface is
+   * 3 words, so the traversal limit is reached 3 counts sooner. */
+  {
+    uint64_t name = display_body(node);
+    if (name > give)
+      name = give;
+    give -= name;
   }
   pads_add(m, give);
   return 0;

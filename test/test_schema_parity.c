@@ -556,18 +556,22 @@ static void check_super(const char *dir) {
       {"super-void8388575.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388576.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388594.bin", "BadIface", "()", 1, NULL, NULL},
-      {"super-void8388597.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-void8388597.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
       {"super-void8388598.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
-      {"super-farvoid8388594.bin", "BadIface", "()", 1, NULL, NULL},
-      {"super-farvoid8388595.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-farvoid8388594.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
+      {"super-farvoid8388595.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
       {"super-farvoid8388596.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
       {"super-farvoid8388597.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
       {"super-farvoid8388598.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
-      {"super-dfarvoid8388593.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-dfarvoid8388593.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
       {"super-dfarvoid8388594.bin", "BadIface", "()", 2,
        "Exceeded message traversal limit", "ReaderOptions"},
       {"super-dfarvoid8388595.bin", "BadIface", "()", 2,
@@ -584,7 +588,8 @@ static void check_super(const char *dir) {
        "far pointer to unknown segment"},
       {"super-padvoid8388582.bin", "Pad", "()", 2, "out-of-bounds struct pointer",
        "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
-      {"super-padvoid8388582.bin", "BadIface", "()", 1, NULL, NULL},
+      {"super-padvoid8388582.bin", "BadIface", "()", 2,
+       "Exceeded message traversal limit", "ReaderOptions"},
       {"super-padvoid8388583.bin", "Pad", "()", 2, "out-of-bounds struct pointer",
        "boundsCheck(segment, ptr, ref->structRef.wordSize())"},
       {"super-padvoid8388583.bin", "BadIface", "()", 2,
@@ -734,14 +739,13 @@ static int load_buf_copy(const uint8_t *buf, size_t n, capnp_dyn_t **out,
   return capnp_dyn_init_copy(out, buf, n, copy_on);
 }
 
-/* drop is the first count SchemaLoader::load rejects at the default
- * limit of 8388608 words. Counts from drop minus 3 through drop plus 3
- * must keep or omit the interface the same way. A kept interface decodes
- * as unknown type. An omitted one reports the traversal limit. Annotation
- * values use the same rule at count 3 (kept) and 20000000 (omitted).
- * These counts are SchemaLoader::load. A getDisplayName on that reader
- * first spends the text body. probe.capnp:BadIface is 3 words, so the
- * limit is reached 3 counts sooner. */
+/* drop is the first count rejected at the default limit of 8388608
+ * words. The display name body stays charged and the later read
+ * charges that text again. probe.capnp:BadIface is 3 words. Counts
+ * from drop minus 3 through drop plus 3 must keep or omit the
+ * interface the same way. A kept interface decodes as unknown type.
+ * An omitted one reports the traversal limit. Annotation values use
+ * the same rule at count 3 (kept) and 20000000 (omitted). */
 static void check_sweep(const char *dir) {
   static const struct {
     const char *bin;
@@ -750,19 +754,19 @@ static void check_sweep(const char *dir) {
     uint32_t drop;
     int later;
   } forms[] = {
-      {"super-void8388597.bin", 8388597u, 0, 8388598u, 0},
-      {"super-farvoid8388595.bin", 8388595u, 0, 8388596u, 0},
-      {"super-dfarvoid8388593.bin", 8388593u, 0, 8388594u, 0},
-      {"scope-inh-void8388577.bin", 8388577u, 0, 8388578u, 1},
-      {"scope-inh-farvoid8388577.bin", 8388577u, 0, 8388576u, 1},
-      {"super-zcomp8388584.bin", 8388584u, 1, 8388597u, 0},
-      {"super-farzcomp8388584.bin", 8388584u, 1, 8388595u, 0},
-      {"super-dfarzcomp8388583.bin", 8388583u, 1, 8388593u, 0},
-      {"scope-inh-zcomp8388577.bin", 8388577u, 1, 8388577u, 1},
-      {"ann-void.bin", 3u, 0, 8388590u, 0},
-      {"ann-farvoid.bin", 3u, 0, 8388588u, 0},
-      {"ann-dfarvoid.bin", 3u, 0, 8388586u, 0},
-      {"ann-farzcomp.bin", 3u, 1, 8388587u, 0},
+      {"super-void8388597.bin", 8388597u, 0, 8388595u, 0},
+      {"super-farvoid8388595.bin", 8388595u, 0, 8388593u, 0},
+      {"super-dfarvoid8388593.bin", 8388593u, 0, 8388591u, 0},
+      {"scope-inh-void8388577.bin", 8388577u, 0, 8388575u, 1},
+      {"scope-inh-farvoid8388577.bin", 8388577u, 0, 8388573u, 1},
+      {"super-zcomp8388584.bin", 8388584u, 1, 8388594u, 0},
+      {"super-farzcomp8388584.bin", 8388584u, 1, 8388592u, 0},
+      {"super-dfarzcomp8388583.bin", 8388583u, 1, 8388590u, 0},
+      {"scope-inh-zcomp8388577.bin", 8388577u, 1, 8388574u, 1},
+      {"ann-void.bin", 3u, 0, 8388587u, 0},
+      {"ann-farvoid.bin", 3u, 0, 8388585u, 0},
+      {"ann-dfarvoid.bin", 3u, 0, 8388583u, 0},
+      {"ann-farzcomp.bin", 3u, 1, 8388584u, 0},
   };
   static const struct {
     const char *bin;
@@ -1657,10 +1661,12 @@ static uint8_t *pack_comp(uint64_t *seg0, uint32_t n0, int at, int mode,
   return out;
 }
 
-/* Cap'n Proto C++ 1.4.0 SchemaLoader::load keeps the lower claimed word
- * count and omits the next one. Near 4194294/4194295, far 4194293/4194294,
- * double-far 4194292/4194293. The omit row stays loaded when the copy's
- * second charge is removed. */
+/* The display name body stays charged, and the later read charges
+ * that text again. The lower claimed word count is kept and the next
+ * one is omitted. Near 4194293/4194294, far 4194292/4194293, double-far
+ * 4194291/4194292. These are the counts Cap'n Proto C++ 1.4.0 rejects
+ * after the display name has been read. The omit row stays loaded when
+ * the copy's second charge is removed. */
 static void check_comp_slack(const char *dir) {
   static const struct {
     const char *name;
@@ -1668,9 +1674,9 @@ static void check_comp_slack(const char *dir) {
     uint32_t keep;
     uint32_t omit;
   } rows[] = {
-      {"near", 0, 4194294u, 4194295u},
-      {"far", 1, 4194293u, 4194294u},
-      {"dfar", 2, 4194292u, 4194293u},
+      {"near", 0, 4194293u, 4194294u},
+      {"far", 1, 4194292u, 4194293u},
+      {"dfar", 2, 4194291u, 4194292u},
   };
   char path[512];
   uint8_t *base = NULL;
