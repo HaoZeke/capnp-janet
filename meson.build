@@ -155,6 +155,17 @@ test_robust = executable(
 )
 test('robust', test_robust)
 
+# Linked from the objects because the test replaces malloc.
+test_segment_table = executable(
+  'test_segment_table',
+  'test/test_segment_table.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc],
+  c_args: robust_c_args,
+  dependencies: [threads, libdl],
+)
+test('segment_table', test_segment_table)
+
 test_orphan = executable(
   'test_orphan',
   'test/test_orphan.c',
