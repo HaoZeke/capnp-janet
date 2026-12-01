@@ -291,6 +291,17 @@ test(
   test_schema_parity,
   args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
 )
+test_schema_race = executable(
+  'test_schema_race',
+  'test/test_schema_race.c',
+  include_directories: test_inc,
+  dependencies: [capnp_janet_dep, threads],
+)
+test(
+  'schema_race',
+  test_schema_race,
+  args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
+)
 
 peak_preload = shared_library(
   'peak_preload',

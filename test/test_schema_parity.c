@@ -1,4 +1,8 @@
 #include <capnp-janet/capnp_dyn.h>
+
+/* Zero leaves out the copy's second charge of a composite list. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on);
 #include <capnp-janet/capnp_pointer.h>
 
 #include <stdint.h>
@@ -724,6 +728,12 @@ static int load_buf(const uint8_t *buf, size_t n, capnp_dyn_t **out) {
   return capnp_dyn_init(out, buf, n);
 }
 
+static int load_buf_copy(const uint8_t *buf, size_t n, capnp_dyn_t **out,
+                         int copy_on) {
+  *out = NULL;
+  return capnp_dyn_init_copy(out, buf, n, copy_on);
+}
+
 /* drop is the first count SchemaLoader::load rejects at the default
  * limit of 8388608 words. Counts from drop minus 3 through drop plus 3
  * must keep or omit the interface the same way. A kept interface decodes
@@ -951,12 +961,13 @@ static int load_rss(const char *path, int *stack, int *anon) {
 
 /* A kept struct decodes. A kept interface or const is exactly "unknown
  * type". A rejection carries both substrings and the loader prefix. */
-static void expect_node(const char *label, const uint8_t *buf, size_t n,
-                        int mode, const char *a, const char *b) {
+static void expect_node_copy(const char *label, const uint8_t *buf, size_t n,
+                             int mode, const char *a, const char *b,
+                             int copy_on) {
   capnp_dyn_t *d = NULL;
   int rc;
   const char *err = "";
-  if (load_buf(buf, n, &d) != 0) {
+  if (load_buf_copy(buf, n, &d, copy_on) != 0) {
     fail(label, "init failed");
     capnp_dyn_free(d);
     return;
@@ -975,6 +986,11 @@ static void expect_node(const char *label, const uint8_t *buf, size_t n,
     fail(label, "bounds text clipped");
   }
   capnp_dyn_free(d);
+}
+
+static void expect_node(const char *label, const uint8_t *buf, size_t n,
+                        int mode, const char *a, const char *b) {
+  expect_node_copy(label, buf, n, mode, a, b, 1);
 }
 
 /* Live 1.4.0 SchemaLoader::load on these bases. es < 0 is a struct
@@ -1399,6 +1415,307 @@ static void check_brand_rss(const char *dir) {
   }
 }
 
+/* The annotation value in ann-farvoid.bin is the far pointer whose
+ * landing word is a list. A node id can share those low bits, so the
+ * landing is checked. Returns the word index in segment 0. */
+static int value_far(const uint8_t *buf, size_t n, uint64_t **seg0, uint32_t *n0) {
+  uint32_t nseg_m1, nseg, sizes[8], i, j;
+  size_t off = 4, data;
+  *seg0 = NULL;
+  if (n < 8)
+    return -1;
+  memcpy(&nseg_m1, buf, 4);
+  nseg = nseg_m1 + 1u;
+  if (nseg < 1u || nseg > 8u)
+    return -1;
+  for (i = 0; i < nseg; i++) {
+    if (off + 4 > n)
+      return -1;
+    memcpy(&sizes[i], buf + off, 4);
+    off += 4;
+  }
+  if ((nseg % 2u) == 0)
+    off += 4;
+  data = off;
+  if (sizes[0] == 0 || data + (size_t)sizes[0] * 8u > n)
+    return -1;
+  *n0 = sizes[0];
+  *seg0 = (uint64_t *)malloc((size_t)sizes[0] * 8u);
+  if (!*seg0)
+    return -1;
+  memcpy(*seg0, buf + data, (size_t)sizes[0] * 8u);
+  for (i = 0; i < sizes[0]; i++) {
+    uint64_t w = (*seg0)[i], land = 0, tag = 0;
+    uint32_t id, woff, need;
+    int two;
+    size_t land_off;
+    if ((w & 3ull) != 2ull)
+      continue;
+    id = (uint32_t)(w >> 32);
+    woff = (uint32_t)((w >> 3) & 0x1fffffffu);
+    two = (int)((w >> 2) & 1ull);
+    if (id == 0 || id >= nseg)
+      continue;
+    need = woff + (two ? 2u : 1u);
+    if (need > sizes[id])
+      continue;
+    land_off = data;
+    for (j = 0; j < id; j++)
+      land_off += (size_t)sizes[j] * 8u;
+    land_off += (size_t)woff * 8u;
+    if (land_off + (two ? 16u : 8u) > n)
+      continue;
+    memcpy(&land, buf + land_off, 8);
+    if (two)
+      memcpy(&tag, buf + land_off + 8, 8);
+    if (!two && (land & 3ull) == 1ull)
+      return (int)i;
+    if (two && (land & 3ull) == 2ull && (tag & 3ull) == 1ull)
+      return (int)i;
+  }
+  free(*seg0);
+  *seg0 = NULL;
+  return -1;
+}
+
+/* Flat message: segment 0 from the fixture, then a far or double-far
+ * list whose body is `words` zero words. The list count is the element
+ * count for that body. */
+static uint8_t *pack_body(uint64_t *seg0, uint32_t n0, int at, int mode, int es,
+                          uint32_t words, size_t *out_n) {
+  uint32_t count = words, n1, n2 = 0, nseg, ntable;
+  size_t bytes, off;
+  uint8_t *out;
+  uint32_t *table;
+  uint64_t slot, list;
+  if (es == CAPNP_SZ_BYTE)
+    count = words * 8u;
+  else if (es == CAPNP_SZ_BIT)
+    count = words * 64u;
+  if (mode == 1) {
+    nseg = 2;
+    n1 = 1u + words;
+    slot = capnp_wp_make_far(0, 0, 1);
+    list = capnp_wp_make_list(0, es, count);
+  } else {
+    nseg = 3;
+    n1 = 2;
+    n2 = words;
+    slot = capnp_wp_make_far(1, 0, 1);
+    list = capnp_wp_make_list(0, es, count);
+  }
+  seg0[at] = slot;
+  ntable = 1u + nseg;
+  if (ntable % 2u)
+    ntable++;
+  bytes = (size_t)ntable * 4u + ((size_t)n0 + n1 + n2) * 8u;
+  out = (uint8_t *)calloc(1, bytes);
+  if (!out)
+    return NULL;
+  table = (uint32_t *)out;
+  table[0] = nseg - 1u;
+  table[1] = n0;
+  table[2] = n1;
+  if (nseg == 3)
+    table[3] = n2;
+  off = (size_t)ntable * 4u;
+  memcpy(out + off, seg0, (size_t)n0 * 8u);
+  off += (size_t)n0 * 8u;
+  if (mode == 1) {
+    memcpy(out + off, &list, 8);
+  } else {
+    uint64_t pad[2];
+    pad[0] = capnp_wp_make_far(0, 0, 2);
+    pad[1] = list;
+    memcpy(out + off, pad, 16);
+  }
+  *out_n = bytes;
+  return out;
+}
+
+/* Cap'n Proto C++ 1.4.0 SchemaLoader::load on ann-farvoid.bin, with the
+ * annotation value replaced by a far or double-far list. The first body
+ * length it omits is 8388577 words for a far list and 8388576 words for
+ * a double-far list. Byte, pointer, u64, and bit lists share that length.
+ * The word under it is kept. The word over it is omitted. */
+static void check_far_body(const char *dir) {
+  static const struct {
+    const char *name;
+    int es;
+  } kinds[] = {
+      {"byte", CAPNP_SZ_BYTE},
+      {"ptr", CAPNP_SZ_PTR},
+      {"u64", CAPNP_SZ_EIGHT},
+      {"bit", CAPNP_SZ_BIT},
+  };
+  char path[512];
+  uint8_t *base = NULL;
+  size_t n = 0;
+  uint64_t *seg0 = NULL;
+  uint32_t n0 = 0;
+  int at, mode, k, step;
+  join_path(path, sizeof(path), dir, "ann-farvoid.bin");
+  if (read_file(path, &base, &n)) {
+    fail("far-body", "read");
+    return;
+  }
+  at = value_far(base, n, &seg0, &n0);
+  if (at < 0 || !seg0) {
+    fail("far-body", "value pointer");
+    free(seg0);
+    free(base);
+    return;
+  }
+  for (mode = 1; mode <= 2; mode++) {
+    uint32_t drop = mode == 1 ? 8388577u : 8388576u;
+    for (k = 0; k < 4; k++) {
+      for (step = -1; step <= 1; step++) {
+        char label[96];
+        uint32_t words = (uint32_t)((int)drop + step);
+        uint8_t *msg;
+        size_t mn = 0;
+        snprintf(label, sizeof(label), "%s %s %u", mode == 1 ? "far" : "dfar",
+                 kinds[k].name, words);
+        msg = pack_body(seg0, n0, at, mode, kinds[k].es, words, &mn);
+        if (!msg) {
+          fail(label, "alloc");
+          continue;
+        }
+        expect_node(label, msg, mn, step < 0 ? 1 : 2,
+                    "Exceeded message traversal limit", "ReaderOptions");
+        free(msg);
+      }
+    }
+  }
+  free(seg0);
+  free(base);
+}
+
+/* Inline composite on the annotation value of ann-farvoid.bin. One data
+ * word per element, element count 1, and `words` claimed body words.
+ * mode 0 is near, 1 is far, 2 is double-far. */
+static uint8_t *pack_comp(uint64_t *seg0, uint32_t n0, int at, int mode,
+                          uint32_t words, size_t *out_n) {
+  uint32_t nseg, n1 = 0, n2 = 0, ntable, seglen;
+  size_t bytes, off;
+  uint8_t *out;
+  uint32_t *table;
+  uint64_t list = capnp_wp_make_list(0, CAPNP_SZ_COMPOSITE, words);
+  uint64_t tag = capnp_wp_make_struct(1, 1, 0);
+  if (mode == 0) {
+    nseg = 1;
+    seglen = n0 + 1u + words;
+    seg0[at] = list;
+  } else if (mode == 1) {
+    nseg = 2;
+    n1 = 2u + words;
+    seglen = n0;
+    seg0[at] = capnp_wp_make_far(0, 0, 1);
+  } else {
+    nseg = 3;
+    n1 = 2;
+    n2 = 1u + words;
+    seglen = n0;
+    seg0[at] = capnp_wp_make_far(1, 0, 1);
+  }
+  ntable = 1u + nseg;
+  if (ntable % 2u)
+    ntable++;
+  bytes = (size_t)ntable * 4u + ((size_t)seglen + n1 + n2) * 8u;
+  out = (uint8_t *)calloc(1, bytes);
+  if (!out)
+    return NULL;
+  table = (uint32_t *)out;
+  table[0] = nseg - 1u;
+  table[1] = mode == 0 ? seglen : n0;
+  if (nseg > 1)
+    table[2] = n1;
+  if (nseg == 3)
+    table[3] = n2;
+  off = (size_t)ntable * 4u;
+  memcpy(out + off, seg0, (size_t)n0 * 8u);
+  off += (size_t)n0 * 8u;
+  if (mode == 0) {
+    memcpy(out + off, &tag, 8);
+  } else if (mode == 1) {
+    uint64_t head[2];
+    head[0] = list;
+    head[1] = tag;
+    memcpy(out + off, head, 16);
+  } else {
+    uint64_t pad[2];
+    pad[0] = capnp_wp_make_far(0, 0, 2);
+    pad[1] = list;
+    memcpy(out + off, pad, 16);
+    off += 16;
+    memcpy(out + off, &tag, 8);
+  }
+  *out_n = bytes;
+  return out;
+}
+
+/* Cap'n Proto C++ 1.4.0 SchemaLoader::load keeps the lower claimed word
+ * count and omits the next one. Near 4194294/4194295, far 4194293/4194294,
+ * double-far 4194292/4194293. The omit row stays loaded when the copy's
+ * second charge is removed. */
+static void check_comp_slack(const char *dir) {
+  static const struct {
+    const char *name;
+    int mode;
+    uint32_t keep;
+    uint32_t omit;
+  } rows[] = {
+      {"near", 0, 4194294u, 4194295u},
+      {"far", 1, 4194293u, 4194294u},
+      {"dfar", 2, 4194292u, 4194293u},
+  };
+  char path[512];
+  uint8_t *base = NULL;
+  size_t n = 0;
+  uint64_t *seg0 = NULL;
+  uint32_t n0 = 0;
+  int at, i, pass;
+  join_path(path, sizeof(path), dir, "ann-farvoid.bin");
+  if (read_file(path, &base, &n)) {
+    fail("comp-slack", "read");
+    return;
+  }
+  at = value_far(base, n, &seg0, &n0);
+  if (at < 0 || !seg0) {
+    fail("comp-slack", "value pointer");
+    free(seg0);
+    free(base);
+    return;
+  }
+  for (pass = 0; pass < 2; pass++) {
+    for (i = 0; i < 3; i++) {
+      uint32_t counts[2];
+      int c;
+      counts[0] = rows[i].keep;
+      counts[1] = rows[i].omit;
+      for (c = 0; c < 2; c++) {
+        char label[96];
+        uint8_t *msg;
+        size_t mn = 0;
+        int omit = c == 1 && pass == 0;
+        snprintf(label, sizeof(label), "%s %u%s", rows[i].name, counts[c],
+                 pass == 0 ? "" : " copy-off");
+        msg = pack_comp(seg0, n0, at, rows[i].mode, counts[c], &mn);
+        if (!msg) {
+          fail(label, "alloc");
+          continue;
+        }
+        expect_node_copy(label, msg, mn, omit ? 2 : 1,
+                         "Exceeded message traversal limit", "ReaderOptions",
+                         pass == 0);
+        free(msg);
+      }
+    }
+  }
+  free(seg0);
+  free(base);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -1416,6 +1733,8 @@ int main(int argc, char **argv) {
   check_sweep(dir);
   check_kind(dir);
   check_place(dir);
+  check_far_body(dir);
+  check_comp_slack(dir);
   check_brand_rss(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");

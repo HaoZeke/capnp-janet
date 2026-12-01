@@ -167,11 +167,15 @@ struct capnp_dyn {
   dyn_enum_t *enums;
   uint32_t nenums;
   uint32_t ecap;
-  /* These three fields are the old 384-byte array: 368 + 8 + 8. The
-   * init allocation stays the same size. A message that does not fit
-   * in err is stored in err_ext, which this object owns. walk_budget
-   * is the traversal counter at the start of the load walk, so a later
-   * lookup of the same message does not spend the leftover. */
+  /* err, err_ext and walk_budget are the old 384-byte array, with the
+   * load record in place of the tail of err. The init allocation stays
+   * the same size. A message that does not fit in err is stored in
+   * err_ext, which this object owns. walk_budget is the traversal
+   * counter at the start of the load walk, so a later lookup of the
+   * same message does not spend the leftover. load is the fault record
+   * and the amplification counters for this message. The segment table
+   * points at it for the life of the loader, so a later read records
+   * its fault on the same record. */
   char err[368 - sizeof(struct capnp_load_st)];
   char *err_ext;
   uint64_t walk_budget;
@@ -683,11 +687,6 @@ static void raise_struct_size(dyn_struct_t *sc, uint16_t dw, uint16_t pw) {
   if (sc->pwords < pw) sc->pwords = pw;
 }
 
-
-
-
-/* A group field already stored on a loaded struct is the loadEmpty
- * reference. The placeholder stays when that group's own node fails. */
 static struct capnp_load_st *load_ids(const capnp_dyn_t *d) {
   if (!d)
     return NULL;
@@ -719,6 +718,22 @@ static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
     if (ld->early)
       ld->early--;
   }
+}
+
+/* A group field already stored on a loaded struct is the loadEmpty
+ * reference. The placeholder stays when that group's own node fails. */
+static int ref_has(const capnp_dyn_t *d, uint64_t id) {
+  uint32_t i, j;
+  if (!d)
+    return 0;
+  for (i = 0; i < d->nstructs; i++) {
+    const dyn_struct_t *st = &d->structs[i];
+    for (j = 0; j < st->nfields; j++) {
+      if (st->fields[j].is_group && st->fields[j].group_id == id)
+        return 1;
+    }
+  }
+  return 0;
 }
 
 static void clear_load_ids(capnp_dyn_t *d) {
@@ -780,24 +795,6 @@ static void add_ph(capnp_dyn_t *d, uint64_t id) {
   }
   ld->ph[ld->nph++] = id;
 }
-
-static int ref_has(const capnp_dyn_t *d, uint64_t id) {
-  uint32_t i, j;
-  if (!d)
-    return 0;
-  for (i = 0; i < d->nstructs; i++) {
-    const dyn_struct_t *st = &d->structs[i];
-    for (j = 0; j < st->nfields; j++) {
-      if (st->fields[j].is_group && st->fields[j].group_id == id)
-        return 1;
-    }
-  }
-  return 0;
-}
-
-
-
-
 
 /* SchemaLoader::get after a node failed to load. kj::hex prints the id
  * with no leading zeros. */
@@ -1545,7 +1542,9 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
           continue;
         }
         if (inner.kind != CAPNP_PK_STRUCT) {
-          capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0, inner.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP);
+          capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0,
+                         inner.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST
+                                                     : CAPNP_WK_CAP);
           fault_text(w);
           return 1;
         }
@@ -1657,7 +1656,8 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         continue;
       }
       if (typ.kind != CAPNP_PK_STRUCT) {
-        capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0, typ.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP);
+        capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0,
+                       typ.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP);
         fault_text(w);
         return 1;
       }
@@ -1950,11 +1950,20 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
-/* The name check is not part of the size walk, so that read is given back. */
-__attribute__((noinline)) static int schema_named(capnp_dyn_t *d, const capnp_ptr_t *node, const char *want) {
+/* The name check is not part of the size walk, so that read is given back.
+ * A walk that has spent the limit leaves no words for the name. The name
+ * is read on the counter from before the walk, and the walk's counter is
+ * restored afterward, so the fault still belongs to the node the caller
+ * asked for. */
+__attribute__((noinline)) static int schema_named(capnp_dyn_t *d, const capnp_ptr_t *node,
+                                                  const char *want, uint64_t name_budget) {
   uint64_t held = d->msg.traversal_left;
-  int named = node_named(node, want);
-  return (d->msg.traversal_left = held), named;
+  int named;
+  if (name_budget > held)
+    d->msg.traversal_left = name_budget;
+  named = node_named(node, want);
+  d->msg.traversal_left = held;
+  return named;
 }
 
 __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
@@ -1983,6 +1992,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     capnp_ptr_t node;
     uint16_t which, prev = 0;
     uint64_t id;
+    uint64_t name_budget;
     int bad = 0, rejected = 0;
     err[0] = 0;
     capnp_amp_clear(&d->msg);
@@ -2009,6 +2019,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       continue;
     }
     w.node = &node;
+    name_budget = d->msg.traversal_left;
     if (node.kind == CAPNP_PK_STRUCT && capnp_struct_pads(&node)) {
       fault_text(&w);
       rejected = 1;
@@ -2018,7 +2029,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
       if (rejected) {
-        if (want && err[0] && schema_named(d, &node, want))
+        if (want && err[0] && schema_named(d, &node, want, name_budget))
           goto copy_err;
         continue;
       }
@@ -2070,7 +2081,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
           ex->src = i;
         }
       }
-      if (!kept && want && err[0] && schema_named(d, &node, want))
+      if (!kept && want && err[0] && schema_named(d, &node, want, name_budget))
         goto copy_err;
       continue;
     }
@@ -2092,7 +2103,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
         rc = -1;
         goto done;
       }
-    } else if (want && err[0] && schema_named(d, &node, want))
+    } else if (want && err[0] && schema_named(d, &node, want, name_budget))
       goto copy_err;
   }
   capnp_amp_clear(&d->msg);
@@ -2106,10 +2117,14 @@ done:
   return rc;
 }
 
-__attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len) {
+/* copy_on is the copy's second charge of a composite list. Zero leaves
+ * that charge out, so a body at the traversal limit stays loaded. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
   uint32_t i;
+  int rc;
   if (!out || !request)
     return CAPNP_ERR_ARG;
   *out = NULL;
@@ -2120,7 +2135,7 @@ __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *reques
     capnp_dyn_free(d);
     return CAPNP_ERR_FRAMING;
   }
-  d->load.copy_on = 1;
+  d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
   if (capnp_root(&d->msg, &root) != CAPNP_OK) {
     capnp_dyn_free(d);
@@ -2132,6 +2147,7 @@ __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *reques
     note_fault_reject(d, "", ~(uint64_t)0);
     memset(&nodes, 0, sizeof(nodes));
     d->nodes_list = nodes;
+    clear_load_ids(d);
     *out = d;
     return CAPNP_OK;
   }
@@ -2140,7 +2156,8 @@ __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *reques
     return CAPNP_ERR_FRAMING;
   }
   d->nodes_list = nodes;
-  if (walk_schemas(d, 1, NULL, NULL, 0)) {
+  rc = walk_schemas(d, 1, NULL, NULL, 0);
+  if (rc) {
     capnp_dyn_free(d);
     return CAPNP_ERR_ALLOC;
   }
@@ -2164,6 +2181,11 @@ __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *reques
   clear_load_ids(d);
   *out = d;
   return CAPNP_OK;
+}
+
+__attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
+                                       size_t len) {
+  return capnp_dyn_init_copy(out, request, len, 1);
 }
 
 static void dyn_set_err(capnp_dyn_t *d, const char *msg) {

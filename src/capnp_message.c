@@ -69,15 +69,14 @@ void capnp_load_held(capnp_message_t *m, int on) {
     st->held = on ? 1 : 0;
 }
 
+static void amp_take(const capnp_message_t *m, uint64_t n);
+static void hold_take(const capnp_message_t *m, uint64_t n);
+static int copy_on(const capnp_message_t *m);
+
 static void fault_set(const capnp_message_t *m, int what, uint64_t a,
                       uint64_t b, int k) {
   capnp_load_set((capnp_message_t *)m, what, a, b, k);
 }
-
-
-static void amp_take(const capnp_message_t *m, uint64_t n);
-static void hold_take(const capnp_message_t *m, uint64_t n);
-
 
 /* m must already be zeroed or initialized. ready is only meaningful
  * then: the magic value owns segs and owned, and any other value does
@@ -89,8 +88,6 @@ static void release_if_live(capnp_message_t *m) {
   free_segs(m);
   m->owned = NULL;
   m->owned_len = 0;
-  m->segs = NULL;
-  m->nsegs = 0;
   m->ready = 0;
 }
 
@@ -451,6 +448,8 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
       return CAPNP_ERR_TRAVERSAL;
     if (step == 0)
       amp_take(m, (uint64_t)elems + 1u);
+    else if (copy_on(m))
+      hold_take(m, (uint64_t)count + 1u);
     return step == 0 ? charge(m, (uint64_t)elems) : CAPNP_OK;
   }
 
@@ -532,8 +531,8 @@ static int expect_wire(capnp_message_t *m, int wk, int expect_kind) {
   return CAPNP_ERR_KIND;
 }
 
-static int expect_after_list(capnp_message_t *m, const capnp_ptr_t *out, int expect_kind,
-                             int expect_esize) {
+static int expect_after_list(capnp_message_t *m, const capnp_ptr_t *out,
+                             int expect_kind, int expect_esize) {
   if (expect_kind == CAPNP_WK_LIST && expect_esize == CAPNP_SZ_COMPOSITE &&
       out->kind == CAPNP_PK_LIST && out->esize == CAPNP_SZ_BIT) {
     fault_set(m, CAPNP_FAULT_BIT, 0, 0, 0);
@@ -684,23 +683,24 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
   return resolve_ptr_ex(m, seg, word, depth, out, -1, -1);
 }
 
+/* One pointer run in the size walk. mode 0 is a flat run of `left`
+ * pointers at `word`. mode 1 is a composite list: `tag` is the list tag,
+ * and `word` walks that element's pointer section. The tag on the wire
+ * supplies the element size when the run ends. Sixty-four frames is the
+ * nesting limit. */
 struct pad_fr {
+  uint32_t word;
+  uint32_t left;
+  uint32_t tag;
+  int depth;
   uint32_t seg;
-  size_t word;
-  uint32_t left, pi;
-  uint16_t dw, pw;
-  int depth, mode;
+  int mode;
 };
-/* Struct bodies and a second far landing. The later read takes what it
- * opens. capnp_amp_rest charges the rest, which is the copy of a pointer
- * that read never follows. */
 
-
-/* The following read spends this amplification itself. */
-
-
-
-
+static int copy_on(const capnp_message_t *m) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  return !st || st->copy_on;
+}
 
 static void amp_add(const capnp_message_t *m, uint64_t n) {
   struct capnp_load_st *st = capnp_load_state(m);
@@ -775,17 +775,15 @@ static void pads_add(capnp_message_t *m, uint64_t n) {
   m->traversal_left += n;
 }
 __attribute__((noinline, optimize("Os"))) static int
-sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg, size_t word, uint32_t left,
-                   uint32_t elems, uint16_t dw, uint16_t pw, int depth,
-                   int mode) {
+sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
+        uint32_t word, uint32_t left, uint32_t tag, int depth, int mode) {
   if (!left)
     return 0;
   if (*sp >= 64)
     { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return 1;
   }
-  fr[(*sp)++] =
-      (struct pad_fr){seg, word, left, elems, dw, pw, depth, mode};
+  fr[(*sp)++] = (struct pad_fr){word, left, tag, depth, seg, mode};
   return 0;
 }
 __attribute__((noinline, optimize("Os"))) static int
@@ -892,7 +890,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     hold_add(m, (uint64_t)words);
     if (!pw || oword > SIZE_MAX - dw)
       return pw ? 1 : 0;
-    return sz_push(m, fr, sp, oseg, oword + dw, pw, 0, 0, 0, depth, 0);
+    return sz_push(m, fr, sp, oseg, (uint32_t)(oword + dw), pw, 0, depth, 0);
   }
   if (kind != CAPNP_WK_LIST) {
     if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP)
@@ -911,7 +909,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     if (sz_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es))
       return 1;
     *give += count;
-    return sz_push(m, fr, sp, oseg, oword, count, 0, 0, 0, depth, 0);
+    return sz_push(m, fr, sp, oseg, (uint32_t)oword, count, 0, depth, 0);
   }
   if (es != CAPNP_SZ_COMPOSITE) {
     if (list_body_words(es, count, &words) ||
@@ -937,19 +935,24 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     return 1;
   }
   *give += actual + 1u;
-  /* Tag word, plus one word per element when the element itself is empty.
-   * The tag in *give is returned with the other bodies. This count is not. */
+  /* The size walk gives back the real element size and the tag. A list of
+   * empty elements still counts one word per element, plus the tag, on the
+   * later read. A list with a body is charged again for its claimed word
+   * count and its tag, which is what the copy reads. */
   if (step == 0)
     amp_add(m, (uint64_t)elems + 1u);
+  else if (copy_on(m))
+    hold_add(m, (uint64_t)count + 1u);
   if (!pw || !elems || oword > SIZE_MAX - 1u - dw)
     return pw && elems ? 1 : 0;
-  return sz_push(m, fr, sp, oseg, oword + 1u + dw, pw, elems, dw, pw, depth, 1);
+  return sz_push(m, fr, sp, oseg, (uint32_t)(oword + 1u + dw), pw, (uint32_t)oword,
+                 depth, 1);
 }
 __attribute__((noinline, optimize("Os"))) int
 capnp_struct_pads(const capnp_ptr_t *node) {
   capnp_message_t *m;
-  int sp = 0, depth;
   struct pad_fr fr[64];
+  int sp = 0, depth;
   uint64_t give;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return 0;
@@ -957,25 +960,44 @@ capnp_struct_pads(const capnp_ptr_t *node) {
   capnp_amp_clear(m);
   depth = node->depth_left > 0 ? node->depth_left - 1 : 0;
   give = (uint64_t)node->dwords + (uint64_t)node->pwords;
-  if (sz_push(m, fr, &sp, node->seg, node->word + node->dwords, node->pwords, 0, 0, 0,
-              depth, 0))
+  if (sz_push(m, fr, &sp, node->seg, (uint32_t)(node->word + node->dwords),
+              node->pwords, 0, depth, 0))
     return 1;
   while (sp) {
     struct pad_fr *f = &fr[sp - 1];
     uint64_t w;
     size_t pword;
     if (!f->left) {
-      if (f->mode != 1 || f->pi <= 1) {
+      uint64_t tword;
+      uint32_t elems, dw, pw, step, done;
+      if (f->mode != 1) {
         sp--;
         continue;
       }
-      f->pi--;
-      if (f->dw && f->word > SIZE_MAX - f->dw)
+      if (bounds_word(m, f->seg, f->tag))
         { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
         return 1;
       }
-      f->word += f->dw;
-      f->left = f->pw;
+      tword = read_word(m, f->seg, f->tag);
+      elems = ((uint32_t)tword >> 2) & 0x1fffffffu;
+      dw = capnp_wp_struct_dwords(tword);
+      pw = capnp_wp_struct_pwords(tword);
+      step = dw + pw;
+      if (step == 0 || f->word < f->tag + 1u) {
+        sp--;
+        continue;
+      }
+      done = (f->word - (f->tag + 1u)) / step;
+      if (done >= elems) {
+        sp--;
+        continue;
+      }
+      if (dw && f->word > UINT32_MAX - dw)
+        { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
+        return 1;
+      }
+      f->word += dw;
+      f->left = pw;
       continue;
     }
     if (bounds_word(m, f->seg, f->word))
