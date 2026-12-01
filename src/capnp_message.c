@@ -498,11 +498,15 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     out->pwords = pw;
     out->step_words = step;
     out->word = start + 1;
-    if (step == 0)
-      amp_take(m, (uint64_t)elems + 1u);
-    else if (copy_on(m))
+    /* This span charge is copyPointer's boundsCheck of wordCount + 1.
+     * A zero-size list then pays amplifiedRead of the element count. */
+    if (copy_on(m))
       hold_take(m, (uint64_t)count + 1u);
-    return step == 0 ? charge(m, (uint64_t)elems) : CAPNP_OK;
+    if (step == 0) {
+      amp_take(m, copy_on(m) ? (uint64_t)elems : (uint64_t)elems + 1u);
+      return charge(m, (uint64_t)elems);
+    }
+    return CAPNP_OK;
   }
 
   {
@@ -987,14 +991,15 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     return 1;
   }
   *give += actual + 1u;
-  /* The size walk gives back the real element size and the tag. A list of
-   * empty elements still counts one word per element, plus the tag, on the
-   * later read. A list with a body is charged again for its claimed word
-   * count and its tag, which is what the copy reads. */
-  if (step == 0)
-    amp_add(m, (uint64_t)elems + 1u);
-  else if (copy_on(m))
+  /* totalSize adds the real element size and the tag, then unread gives
+   * that back. copyPointer bounds-checks the claimed word count plus the
+   * tag again, and a zero-size list also amplifiedRead's the element
+   * count. With the copy switched off, a zero-size list still counts one
+   * word per element plus the tag. */
+  if (copy_on(m))
     hold_add(m, (uint64_t)count + 1u);
+  if (step == 0)
+    amp_add(m, copy_on(m) ? (uint64_t)elems : (uint64_t)elems + 1u);
   if (!pw || !elems || oword > SIZE_MAX - 1u - dw)
     return pw && elems ? 1 : 0;
   return sz_push(m, fr, sp, oseg, (uint32_t)(oword + 1u + dw), pw, (uint32_t)oword,

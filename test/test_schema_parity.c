@@ -1716,6 +1716,129 @@ static void check_comp_slack(const char *dir) {
   free(base);
 }
 
+/* Zero-size inline composite. `words` is the claimed word count and
+ * `elems` is the element count in the tag. The segment holds the tag
+ * and the claimed words. */
+static uint8_t *pack_zcomp(uint64_t *seg0, uint32_t n0, int at, int mode,
+                           uint32_t words, uint32_t elems, size_t *out_n) {
+  uint32_t nseg, n1 = 0, n2 = 0, ntable, seglen;
+  size_t bytes, off;
+  uint8_t *out;
+  uint32_t *table;
+  uint64_t list = capnp_wp_make_list(0, CAPNP_SZ_COMPOSITE, words);
+  uint64_t tag = capnp_wp_make_struct((int32_t)elems, 0, 0);
+  if (mode == 0) {
+    nseg = 1;
+    seglen = n0 + 1u + words;
+    seg0[at] = list;
+  } else if (mode == 1) {
+    nseg = 2;
+    n1 = 2u + words;
+    seglen = n0;
+    seg0[at] = capnp_wp_make_far(0, 0, 1);
+  } else {
+    nseg = 3;
+    n1 = 2;
+    n2 = 1u + words;
+    seglen = n0;
+    seg0[at] = capnp_wp_make_far(1, 0, 1);
+  }
+  ntable = 1u + nseg;
+  if (ntable % 2u)
+    ntable++;
+  bytes = (size_t)ntable * 4u + ((size_t)seglen + n1 + n2) * 8u;
+  out = (uint8_t *)calloc(1, bytes);
+  if (!out)
+    return NULL;
+  table = (uint32_t *)out;
+  table[0] = nseg - 1u;
+  table[1] = mode == 0 ? seglen : n0;
+  if (nseg > 1)
+    table[2] = n1;
+  if (nseg == 3)
+    table[3] = n2;
+  off = (size_t)ntable * 4u;
+  memcpy(out + off, seg0, (size_t)n0 * 8u);
+  off += (size_t)n0 * 8u;
+  if (mode == 0) {
+    memcpy(out + off, &tag, 8);
+  } else if (mode == 1) {
+    uint64_t head[2];
+    head[0] = list;
+    head[1] = tag;
+    memcpy(out + off, head, 16);
+  } else {
+    uint64_t pad[2];
+    pad[0] = capnp_wp_make_far(0, 0, 2);
+    pad[1] = list;
+    memcpy(out + off, pad, 16);
+    off += 16;
+    memcpy(out + off, &tag, 8);
+  }
+  *out_n = bytes;
+  return out;
+}
+
+/* SchemaLoader::load on 1.4.0 rejects a zero-size composite annotation
+ * at these element counts, and loads the count one below. Each extra
+ * claimed word moves the drop down by two. Near starts at 8388589, far
+ * at 8388587, double-far at 8388585. */
+static void check_zcomp_words(const char *dir) {
+  static const struct {
+    const char *name;
+    int mode;
+    uint32_t drop0;
+  } rows[] = {
+      {"near", 0, 8388589u},
+      {"far", 1, 8388587u},
+      {"dfar", 2, 8388585u},
+  };
+  char path[512];
+  uint8_t *base = NULL;
+  size_t n = 0;
+  uint64_t *seg0 = NULL;
+  uint32_t n0 = 0;
+  int at, i;
+  uint32_t w;
+  join_path(path, sizeof(path), dir, "ann-farvoid.bin");
+  if (read_file(path, &base, &n)) {
+    fail("zcomp-words", "read");
+    return;
+  }
+  at = value_far(base, n, &seg0, &n0);
+  if (at < 0 || !seg0) {
+    fail("zcomp-words", "value pointer");
+    free(seg0);
+    free(base);
+    return;
+  }
+  for (w = 0; w <= 3u; w++) {
+    for (i = 0; i < 3; i++) {
+      uint32_t drop = rows[i].drop0 - 2u * w;
+      uint32_t counts[2];
+      int c;
+      counts[0] = drop - 1u;
+      counts[1] = drop;
+      for (c = 0; c < 2; c++) {
+        char label[96];
+        uint8_t *msg;
+        size_t mn = 0;
+        snprintf(label, sizeof(label), "%s W%u E%u", rows[i].name, w, counts[c]);
+        msg = pack_zcomp(seg0, n0, at, rows[i].mode, w, counts[c], &mn);
+        if (!msg) {
+          fail(label, "alloc");
+          continue;
+        }
+        expect_node(label, msg, mn, c == 0 ? 1 : 2,
+                    "Exceeded message traversal limit", "ReaderOptions");
+        free(msg);
+      }
+    }
+  }
+  free(seg0);
+  free(base);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -1735,6 +1858,7 @@ int main(int argc, char **argv) {
   check_place(dir);
   check_far_body(dir);
   check_comp_slack(dir);
+  check_zcomp_words(dir);
   check_brand_rss(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");

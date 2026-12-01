@@ -12,6 +12,7 @@
  *   `./probe-schemaloader-load sweep test/fixtures/schema-parity`
  *   `./probe-schemaloader-load slack test/fixtures/schema-parity`
  *   `./probe-schemaloader-load body  test/fixtures/schema-parity`
+ *   `./probe-schemaloader-load zcomp test/fixtures/schema-parity`
  */
 #include <capnp/message.h>
 #include <capnp/schema-loader.h>
@@ -486,6 +487,92 @@ static void run_slack(const char *dir) {
   }
 }
 
+/* Zero-size inline composite. W is the claimed word count. E is the
+ * element count in the tag. The segment holds the tag and W words, so
+ * the bounds check sees the slack. */
+static std::vector<capnp::word> pack_zcomp(std::vector<uint64_t> seg0, int at, int mode,
+                                          uint32_t words, uint32_t elems) {
+  uint64_t list = make_list(7, words);
+  uint64_t tag = make_struct_tag(elems, 0, 0);
+  uint32_t n0 = (uint32_t)seg0.size();
+  uint32_t nseg, n1 = 0, n2 = 0, seglen;
+  if (mode == 0) {
+    nseg = 1;
+    seglen = n0 + 1 + words;
+    seg0[at] = list;
+  } else if (mode == 1) {
+    nseg = 2;
+    n1 = 2 + words;
+    seglen = n0;
+    seg0[at] = make_far(0, 0, 1);
+  } else {
+    nseg = 3;
+    n1 = 2;
+    n2 = 1 + words;
+    seglen = n0;
+    seg0[at] = make_far(1, 0, 1);
+  }
+  uint32_t ntable = 1 + nseg;
+  if (ntable % 2)
+    ntable++;
+  std::vector<uint8_t> out((size_t)ntable * 4 + ((size_t)seglen + n1 + n2) * 8, 0);
+  uint32_t *table = (uint32_t *)out.data();
+  table[0] = nseg - 1;
+  table[1] = mode == 0 ? seglen : n0;
+  if (nseg > 1)
+    table[2] = n1;
+  if (nseg == 3)
+    table[3] = n2;
+  size_t off = (size_t)ntable * 4;
+  memcpy(out.data() + off, seg0.data(), (size_t)n0 * 8);
+  off += (size_t)n0 * 8;
+  if (mode == 0)
+    memcpy(out.data() + off, &tag, 8);
+  else if (mode == 1) {
+    uint64_t head[2] = {list, tag};
+    memcpy(out.data() + off, head, 16);
+  } else {
+    uint64_t pad[2] = {make_far(0, 0, 2), list};
+    memcpy(out.data() + off, pad, 16);
+    off += 16;
+    memcpy(out.data() + off, &tag, 8);
+  }
+  return words_of(out.data(), out.size());
+}
+
+static void run_zcomp(const char *dir) {
+  auto file = read_file((std::string(dir) + "/ann-farvoid.bin").c_str());
+  std::vector<uint64_t> seg0;
+  int at = value_far(file, seg0);
+  static const char *names[] = {"near", "far", "dfar"};
+  printf("zcomp at %d\n", at);
+  for (uint32_t w = 0; w <= 3; w++) {
+    for (int mode = 0; mode < 3; mode++) {
+      int drop = -1;
+      uint32_t hi = 8388592u - w;
+      uint32_t lo = hi - 16u;
+      for (uint32_t e = hi; e >= lo; e--) {
+        auto words = pack_zcomp(seg0, at, mode, w, e);
+        auto namesv = naming(words);
+        auto rows = load_only(words, namesv);
+        const NodeOut *bad = find_name(rows, "BadIface");
+        int trav = bad && !bad->ok &&
+                   bad->text.find("Exceeded message traversal limit") != std::string::npos;
+        printf("zcomp %s W%u E%u", names[mode], w, e);
+        status_of(bad, "BadIface");
+        printf("\n");
+        fflush(stdout);
+        if (trav)
+          drop = (int)e;
+        else
+          break;
+      }
+      printf("zcomp-drop %s W%u %d\n", names[mode], w, drop);
+      fflush(stdout);
+    }
+  }
+}
+
 static void run_body(const char *dir) {
   auto file = read_file((std::string(dir) + "/ann-farvoid.bin").c_str());
   std::vector<uint64_t> seg0;
@@ -552,7 +639,7 @@ static void run_one(const char *path) {
 
 int main(int argc, char **argv) {
   if (argc < 3) {
-    fprintf(stderr, "usage: %s rows|one|sweep|slack|body PATH [FILE]\n", argv[0]);
+    fprintf(stderr, "usage: %s rows|one|sweep|slack|body|zcomp PATH [FILE]\n", argv[0]);
     return 2;
   }
   printf("capnp %d.%d.%d\n", CAPNP_VERSION_MAJOR, CAPNP_VERSION_MINOR, CAPNP_VERSION_MICRO);
@@ -569,6 +656,8 @@ int main(int argc, char **argv) {
     run_slack(dir);
   else if (strcmp(cmd, "body") == 0)
     run_body(dir);
+  else if (strcmp(cmd, "zcomp") == 0)
+    run_zcomp(dir);
   else {
     fprintf(stderr, "unknown %s\n", cmd);
     return 2;
