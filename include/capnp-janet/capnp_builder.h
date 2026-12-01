@@ -9,21 +9,21 @@
 /*
  * Multi-segment growable arena builder.
  *
- * Segment size policy:
- *   - capnp_builder_init: first segment capacity =
- *     CAPNP_BUILDER_DEFAULT_FIRST_WORDS (1024 words = 8 KiB).
- *   - capnp_builder_init_sized(b, first_words): first segment capacity
- *     max(1, first_words). Small values force multi-segment messages (and far
- *     pointers) early — used by tests.
- *   - Normal allocation tries the last segment. If the run does not fit its
- *     remaining capacity, a new segment is appended with capacity
- *     max(need, 2 * previous segment capacity), unless force_single is set
- *     (canonicalize path): then the last segment grows in place.
- *   - Far landing pads allocate inside the target object's segment
- *     (grow-in-place). If that segment is already at max_seg_words, a
- *     double-far landing pad is placed in another segment.
- *   - Hard ceiling per segment: CAPNP_BUILDER_MAX_SEGMENT_WORDS ((1<<29)-1).
- *   - Wire segment IDs are 0-based.
+ * capnp_builder_init starts with CAPNP_BUILDER_DEFAULT_FIRST_WORDS
+ * (1024 words, 8 KiB). capnp_builder_init_sized(b, first_words) starts
+ * with max(1, first_words), so a small first segment makes a far pointer
+ * show up in tests.
+ *
+ * An object is placed in the segment of the pointer that names it when
+ * the remaining capacity covers it. Otherwise the arena places it in the
+ * segment that still has room, or in a new segment whose capacity is the
+ * greater of the requested word count and the running next size. The next
+ * size starts at the first segment's capacity and grows by each later
+ * segment's size, up to CAPNP_BUILDER_MAX_SEGMENT_WORDS. The requested
+ * count includes the landing pad, which is the first word of that
+ * allocation. When the segment is already at max_seg_words, the landing
+ * pad is a two-word double far in another segment. With force_single set,
+ * the last segment grows in place. Wire segment ids are 0-based.
  */
 
 #define CAPNP_BUILDER_DEFAULT_FIRST_WORDS 1024u

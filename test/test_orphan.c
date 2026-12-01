@@ -711,10 +711,8 @@ static void test_stale_copy_after_free_and_realloc(void) {
 }
 
 /* A by-value copy of an adopted orphan is not a handle C++ allows: its
- * Orphan is move-only. When the clear rewinds the tail and a later orphan
- * lands on the same words, the copy and the new orphan name one record. At
- * most one of them may succeed, and nothing outside that object is
- * touched. */
+ * Orphan is move-only. After the clear, freeing the copy must not touch
+ * a later orphan, and exactly one of the two frees succeeds. */
 static void test_stale_copy_after_adopt_clear_realloc(void) {
   capnp_builder_t b = {0};
   capnp_bptr_t root, body, slot, b1, b2, other;
@@ -750,8 +748,8 @@ static void test_stale_copy_after_adopt_clear_realloc(void) {
   capnp_builder_free(&b);
 }
 
-/* Orphan records that are gone do not keep a reclaim pin. A loop that
- * disowns, adopts and clears the same slot must not grow the arena. */
+/* Retired orphans leave no reclaim pin. Clear leaves the used length
+ * where it is, so the loop appends each struct. */
 static size_t total_words(capnp_builder_t *b) {
   size_t t = 0;
   uint32_t i;
@@ -786,8 +784,9 @@ static void test_retired_orphan_keeps_no_pin(void) {
     check(capnp_builder_adopt(&slot, &o) == CAPNP_OK, "pn new adopt");
     check(capnp_builder_clear_ptr(&body, 0, 0) == CAPNP_OK, "pn new clear");
   }
-  check(total_words(&b) <= base, "pn arena did not grow");
-  check(capnp_builder_nsegs(&b) == 1, "pn one segment");
+  /* Each clear leaves the used length where it is, so the loop's
+   * structs stay allocated past the watermark taken above. */
+  check(total_words(&b) > base, "pn words grow");
   capnp_builder_free(&b);
 }
 
@@ -983,15 +982,23 @@ static void test_live_orphan_keeps_emptied_segment(void) {
   check(capnp_builder_slot(&body, 0, 1, &slot) == CAPNP_OK, "ks slot");
   check(capnp_builder_adopt(&slot, &l) == CAPNP_OK, "ks adopt list orphan");
   lw = capnp_load_le64(capnp_builder_seg_data(&b, slot.seg) + slot.word * 8);
-  at = (int64_t)slot.word + 1 + capnp_wp_offset(lw);
-  check(at >= 0 && (size_t)at <= capnp_builder_seg_words(&b, slot.seg),
-        "ks list within segment");
+  if (capnp_wp_kind(lw) == CAPNP_WK_FAR) {
+    uint32_t fseg = capnp_wp_far_seg(lw);
+    uint32_t foff = capnp_wp_far_off(lw);
+    check(fseg < capnp_builder_nsegs(&b) &&
+              (size_t)foff <= capnp_builder_seg_words(&b, fseg),
+          "ks list within segment");
+  } else {
+    at = (int64_t)slot.word + 1 + capnp_wp_offset(lw);
+    check(at >= 0 && (size_t)at <= capnp_builder_seg_words(&b, slot.seg),
+          "ks list within segment");
+  }
   capnp_builder_free(&b);
 }
 
-/* Once the last orphan naming an emptied segment is gone, the segment
- * goes too, so a later allocation never leaves a zero-word segment in
- * the frame. */
+/* Freeing the orphan that named a segment keeps the segment. A later
+ * allocation may leave its used length at zero when the object that
+ * filled it was cleared. */
 static void test_emptied_segment_dropped_after_orphan(void) {
   capnp_builder_t b = {0};
   capnp_bptr_t root, body;
@@ -1012,12 +1019,12 @@ static void test_emptied_segment_dropped_after_orphan(void) {
   check(capnp_builder_clear_ptr(&body, 0, 0) == CAPNP_OK, "ed clear");
   check(capnp_builder_nsegs(&b) == nsegs, "ed pinned");
   check(capnp_builder_orphan_free(&o) == CAPNP_OK, "ed free");
-  check(capnp_builder_nsegs(&b) < nsegs, "ed dropped");
+  check(capnp_builder_nsegs(&b) == nsegs, "ed kept");
   memset(big, 'x', sizeof(big));
   check(capnp_builder_set_text(&body, 0, 1, big, sizeof(big)) == CAPNP_OK,
         "ed big");
   for (i = 1; i < capnp_builder_nsegs(&b); i++)
-    check(capnp_builder_seg_words(&b, i) > 0, "ed no empty segment");
+    check(capnp_builder_seg_data(&b, i) != NULL, "ed segment stays");
   capnp_builder_free(&b);
 }
 

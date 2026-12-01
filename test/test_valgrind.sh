@@ -3,6 +3,24 @@
 # is part of the from_flat contract; an uninitialized ready field shows
 # up here as a conditional on an undefined value.
 set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD="${CAPNP_JANET_BUILD:-$ROOT/build}"
+if [[ "${1:-}" == i386 ]]; then
+  out="$BUILD/i386"; mkdir -p "$out"; cc=; objs=
+  for c in ${I386_CC:-} gcc /usr/bin/gcc; do
+    [[ -n "$c" ]] && "$c" -m32 -x c -o "$out/p" - >/dev/null 2>&1 <<'EOF' && cc=$c && break
+int main(void){return 0;}
+EOF
+  done
+  rm -f "$out/p"
+  [[ -n "$cc" ]] || { echo "SKIP: no -m32 toolchain"; exit 77; }
+  for s in capnp_message capnp_builder capnp_packed capnp_canonical capnp_rpc capnp_transport capnp_dyn; do
+    "$cc" -m32 -std=c11 -Wall -Wextra -I"$ROOT/include" -DCAPNP_JANET_BUILDING -c "$ROOT/src/$s.c" -o "$out/$s.o"
+    objs="$objs $out/$s.o"
+  done
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/test" "$ROOT/test/test_clear_zero.c" $objs -o "$out/test_clear_zero"
+  exec "$out/test_clear_zero"
+fi
 if ! command -v valgrind >/dev/null 2>&1; then
   echo "SKIP: no valgrind" >&2
   exit 77
@@ -22,6 +40,7 @@ bins=(
   test_wire
   test_robust
   test_orphan
+  test_clear_zero
   test_list_text
   test_addressbook
   test_calculator

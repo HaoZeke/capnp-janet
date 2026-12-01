@@ -2673,7 +2673,7 @@ static const JanetReg capnp_cfuns[] = {
     {"set-data", cfun_set_data,
      "(capnp/set-data body pointer-index value)"},
     {"clear-pointer", cfun_clear_pointer,
-     "(capnp/clear-pointer body pointer-index)\n\nSet a pointer slot to null."},
+     "(capnp/clear-pointer body pointer-index)\n\nZero the object that pointer reaches, then the pointer word, and return the body. A live capability clears and the slot is zeroed. An unknown pointer word, a list of pointers whose elements run past the segment allocation, or a body larger than the segment allocation returns an error and leaves the words in place. A short pointer cycle zeroes the pointer words and returns the body. A cycle first seen with 65 pointer frames already on the walk returns an error and leaves the words in place. The segment used length stays where it was."},
     {"set-list-bool", cfun_set_list_bool,
      "(capnp/set-list-bool body pointer-index values)"},
     {"set-list-i8", cfun_set_list_i8,

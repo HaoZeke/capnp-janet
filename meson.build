@@ -162,6 +162,15 @@ test_orphan = executable(
 )
 test('orphan', test_orphan)
 
+test_clear_zero = executable(
+  'test_clear_zero',
+  'test/test_clear_zero.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc],
+  dependencies: [threads],
+)
+test('clear_zero', test_clear_zero)
+
 test_list_text = executable(
   'test_list_text',
   'test/test_list_text.c',
@@ -614,10 +623,12 @@ else
 endif
 
 if bash.found()
+  test('clear_zero_i386', bash, args: [meson.project_source_root() / 'test/test_valgrind.sh', 'i386'], workdir: meson.project_source_root(), env: {'CAPNP_JANET_BUILD': meson.project_build_root()}, timeout: 120)
   valgrind_bins = [
     test_wire,
     test_robust,
     test_orphan,
+    test_clear_zero,
     test_list_text,
     test_addressbook,
     test_calculator,

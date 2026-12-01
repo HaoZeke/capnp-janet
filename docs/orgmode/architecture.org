@@ -93,7 +93,13 @@ Other esize×esize combinations return =CAPNP_ERR_KIND=; see README.
 
 * Builder segment policy
 
-See =capnp_builder.h=: default first segment 1024 words; spill when full
-(=max(need, 2*prev_cap)=); far landing pads grow the target segment; double-far
-when the target segment is at =max_seg_words=. =force_single= grows in place
-(canonicalize).
+See =capnp_builder.h=. The default first segment is 1024 words. An object
+goes in the segment of the pointer that names it when the remaining
+capacity covers it. Otherwise it goes in a segment that still has room,
+or in a new segment whose capacity is the greater of the requested word
+count and the running next size. The next size starts at the first
+segment's capacity and grows by each later segment's size, up to
+=max_seg_words=. The requested count includes the landing pad as its
+first word. When the segment is already at =max_seg_words=, that pad is
+a two-word double far in another segment. With =force_single= set, the
+last segment grows in place.
