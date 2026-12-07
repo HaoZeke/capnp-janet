@@ -6,6 +6,9 @@ name: big-endian
 # writer did, and is wrong on the wire. That defect shipped in 0.2.1 and
 # was caught by someone else's s390x runners, so run our own.
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -18,14 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: cache the s390x Cap'n Proto 1.4.0 install
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/capnp-1.4.0
           key: capnp-1.4.0-s390x-v1
       - name: full suite on emulated s390x (big-endian)
-        uses: uraimo/run-on-arch-action@v3
+        uses: uraimo/run-on-arch-action@1e2c619f81e6d8609845ea1d2f443a778df1ac68 # v3
         with:
           arch: s390x
           distro: ubuntu24.04
