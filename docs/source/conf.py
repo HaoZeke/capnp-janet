@@ -1,7 +1,7 @@
 project = "capnp-janet"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
-release = "0.3.1"
+release = "0.3.2"
 
 extensions = [
     "sphinx_copybutton",

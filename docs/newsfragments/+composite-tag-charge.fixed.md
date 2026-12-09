@@ -1,1 +1,0 @@
-A composite list is charged for its tag and its claimed body before the tag is checked. With those words already spent, a later read in the same message hits the traversal limit at the same count as Cap'n Proto C++ 1.4.0.
