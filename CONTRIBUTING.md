@@ -1,5 +1,9 @@
 # Contributing
 
+`docs/orgmode/contributing.org` covers the repository layout and the
+continuous-integration commands. It also covers fixture regeneration and the version
+bump. Public headers live in `include/capnp-janet/`.
+
 ## Build
 
 ```console
@@ -15,7 +19,7 @@ changes small and leave `meson test` green.
 ## Style
 
 - C11, no GNU extensions required
-- Public headers under `src/` with `CAPNP_` / `capnp_` prefixes
+- Public headers under `include/capnp-janet/` with `CAPNP_` / `capnp_` prefixes
 - Present-tense comments only (what/why), no temporal "after the fix" notes
 - Wire layout matches the Cap'n Proto encoding spec and capnp-fortran parity tests
 
@@ -39,11 +43,11 @@ Address and leak checks, with the module built by
 JANET=$(command -v janet)
 ASAN=$(gcc-13 -print-file-name=libasan.so)
 UBSAN=$(gcc-13 -print-file-name=libubsan.so)
-mkdir -p /tmp/jwrap-both
+WRAP=$(mktemp -d)
 printf '#!/bin/sh\nexport LD_PRELOAD=%s:%s\nexec %s "$@"\n' \
-  "$ASAN" "$UBSAN" "$JANET" > /tmp/jwrap-both/janet
-chmod +x /tmp/jwrap-both/janet
-PATH="/tmp/jwrap-both:$PATH" \
+  "$ASAN" "$UBSAN" "$JANET" > "$WRAP/janet"
+chmod +x "$WRAP/janet"
+PATH="$WRAP:$PATH" \
   ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
   UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   meson test -C build-janet-asan

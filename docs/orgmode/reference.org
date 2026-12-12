@@ -1,0 +1,707 @@
+#+title: API reference
+#+options: toc:2 num:nil
+
+Public C declarations live in =include/capnp-janet/=. The Janet module
+binds the same readers and builders under the =capnp/= prefix. This page
+lists every exported C function and every Janet function registered for
+a normal build.
+
+* Limits and errors
+
+=capnp_message_init= stores =CAPNP_DEFAULT_TRAVERSAL_WORDS= (8388608, 8 Mi
+words) and =CAPNP_DEFAULT_DEPTH_LIMIT= (64). Each object a reader walks
+subtracts its word count from =traversal_left=. A read that would pass the
+remainder returns =CAPNP_ERR_TRAVERSAL=. The root starts with
+=depth_limit - 1= pointer follows left. Each followed pointer consumes one.
+A follow past that returns =CAPNP_ERR_DEPTH=. =capnp_message_from_flat=
+calls =capnp_message_init= first, so a new parse starts from the defaults.
+=capnp_message_view_flat= and =capnp_message_from_segments= do too.
+Text and Data reads still succeed when =depth_left= is already zero.
+
+=CAPNP_MAX_STREAM_SEGMENTS= is 511. =capnp_read_frame= and
+=capnp_read_frame_alloc= reject a wider segment table with
+=CAPNP_ERR_FRAMING=. =capnp_message_from_flat= accepts a larger table.
+=CAPNP_MAX_SEGMENTS= (512) is retained for source compatibility and is
+not consulted.
+
+=CAPNP_BUILDER_DEFAULT_FIRST_WORDS= is 1024. =CAPNP_BUILDER_MAX_SEGMENT_WORDS=
+is =2^29 - 1=. A connection object is about a megabyte because the answer
+and question tables are inline. Allocate it with =malloc= or static
+storage. The vat tables hold 64 exports and 64 answers. They hold 64
+questions and 32 provisions. They hold 8 introductions and 8 joins. One answer stores 8192 bytes
+inline and further bytes on the heap, which =capnp_rpc_free= releases.
+One call may return 16 capabilities. A stream remembers 64 question ids.
+The default stream byte window is 65536. A host name of 64 bytes or longer
+is refused. =CAPNP_RPC_MAX_HOST= is 64. The stored name keeps a trailing
+NUL in that array, so a name of 63 bytes is the longest one kept.
+
+Return codes:
+
+- =CAPNP_OK= is 0
+- =CAPNP_ERR_BOUNDS= is 1
+- =CAPNP_ERR_KIND= is 2
+- =CAPNP_ERR_DEPTH= is 3
+- =CAPNP_ERR_TRAVERSAL= is 4
+- =CAPNP_ERR_ALLOC= is 5
+- =CAPNP_ERR_FRAMING= is 6
+- =CAPNP_ERR_PACKED= is 7
+- =CAPNP_ERR_ARG= is 8
+- =CAPNP_ERR_SEGMENT= is 9
+- =CAPNP_ERR_IO= is 10
+- =CAPNP_ERR_SCHEMA= is 11
+
+Scalar readers return the caller-supplied default when the field is past
+the struct and do not report a code. Janet functions panic on framing and
+kind failures. They panic on bounds and depth failures. They panic on
+traversal and builder failures.
+
+* Ownership
+
+Zero a =capnp_message_t=, or pass it through =capnp_message_init=, before
+the first parse or free. A zero =ready= field means the struct owns
+nothing. A later parse releases the previous buffer when =ready= holds
+the magic value =capnp_message_init= stores.
+
+=capnp_message_from_flat= copies the framed bytes. The input may be freed
+after it returns. =capnp_message_view_flat= aliases the caller's buffer
+for the life of the message. =capnp_message_from_segments= aliases the
+segment bytes and copies only the segment table. =capnp_message_free=
+releases an owned copy and the segment table.
+
+=capnp_get_text= and =capnp_get_data= point into the segment. A null text
+pointer yields a static empty string and length 0. A null Data pointer
+yields a null byte pointer and length 0. Both results die with
+=capnp_message_free=. A text list whose last byte differs from NUL returns
+=CAPNP_ERR_KIND=.
+
+Builder output from =capnp_builder_serialize= and =capnp_message_copy_flat=
+is =malloc= memory. So is output from =capnp_pack= and =capnp_unpack=. So
+is output from =capnp_canonicalize= and =capnp_canonicalize_framed=. The caller frees it.
+=capnp_builder_free= releases the arena. Pointers into it are then invalid.
+
+=capnp_dyn_init= reads the request during the call. The caller may free
+that buffer afterward. =capnp_dyn_free= releases the schema.
+=capnp_dyn_encode_text= and =capnp_dyn_encode_text_short= return =malloc=
+text. =capnp_dyn_encode_json= and =capnp_dyn_encode_json_short= do too.
+=capnp_dyn_eval= and =capnp_dyn_eval_ex= do too. =capnp_dyn_decode_text=
+and =capnp_dyn_decode_json= return a =malloc= framed message.
+=capnp_dyn_eval_struct= does too.
+
+An orphan is one live handle. =capnp_builder_adopt= and
+=capnp_builder_orphan_free= clear =live=. A copy of the handle is rejected
+after that, unless a later orphan occupies the same words with the same
+shape, in which case the copy and that orphan share one record.
+
+The vat does not own the server pointer passed to =capnp_rpc_set_bootstrap=
+or =capnp_rpc_export=. The caller keeps it alive while an export remains.
+=capnp_rpc_free= releases stored answer frames. Call it before the
+connection goes away or is passed to =capnp_rpc_init= again.
+
+* Messages
+
+- =capnp_message_init= :: =void capnp_message_init(capnp_message_t *m)=.
+  Zeros =m=. Stores the default traversal budget and depth limit. Marks
+  the message live and empty.
+- =capnp_message_free= :: =void capnp_message_free(capnp_message_t *m)=.
+  Releases an owned buffer and the segment table, then zeros =m=. A
+  message that is not live is left alone.
+- =capnp_message_from_segments= :: =int capnp_message_from_segments(capnp_message_t *m, const capnp_segment_t *segs, uint32_t nsegs)=.
+  Aliases =segs=. An =nsegs= of 0 returns =CAPNP_ERR_FRAMING=. A missing
+  segment pointer returns the same code. A first segment of zero words
+  returns the same code. A failed allocation returns =CAPNP_ERR_ALLOC=.
+- =capnp_message_from_flat= :: =int capnp_message_from_flat(capnp_message_t *m, const uint8_t *data, size_t len)=.
+  Copies a stream-framed message. A length of 0 returns =CAPNP_OK= and
+  no segments. Lengths 1 through 7 return =CAPNP_ERR_FRAMING=. Nine zero
+  bytes return =CAPNP_OK= and one empty segment. A short segment table
+  returns =CAPNP_ERR_FRAMING=. A segment that runs past =len= returns
+  the same code.
+- =capnp_message_view_flat= :: =int capnp_message_view_flat(capnp_message_t *m, const uint8_t *data, size_t len)=.
+  Same framing rules as =capnp_message_from_flat=, with the segments
+  pointing into =data=.
+- =capnp_message_copy_flat= :: =int capnp_message_copy_flat(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+  Writes a new stream frame of the segments currently viewed. Returns
+  =CAPNP_ERR_ARG= when =m= has no segments.
+- =capnp_root= :: =int capnp_root(capnp_message_t *m, capnp_ptr_t *out)=.
+  Resolves the pointer at word 0 of segment 0. A bad root returns
+  =CAPNP_ERR_DEPTH= or =CAPNP_ERR_TRAVERSAL=. It can also return
+  =CAPNP_ERR_BOUNDS= or =CAPNP_ERR_SEGMENT=. It can also return
+  =CAPNP_ERR_KIND=.
+
+* Struct and list readers
+
+Data readers return the little-endian wire bytes. They leave a schema
+default for the caller. Exclusive-or (XOR) is the operation that mixes a
+stored field with that default. Pass 0 as =dflt= and apply XOR in the
+caller, which is what the Janet getters do. Past the data section they return =dflt=. A pointer that
+is not a struct returns =dflt= from =capnp_get_bool= and the same for the
+integer readers when the bytes are absent.
+
+- =capnp_getp= :: =int capnp_getp(const capnp_ptr_t *s, uint16_t ptr_index, capnp_ptr_t *out)=.
+  Follows one struct pointer, including a far or double-far landing pad.
+- =capnp_get_u8= :: =uint8_t capnp_get_u8(const capnp_ptr_t *s, uint32_t byte_offset, uint8_t dflt)=.
+- =capnp_get_u16= :: =uint16_t capnp_get_u16(const capnp_ptr_t *s, uint32_t byte_offset, uint16_t dflt)=.
+- =capnp_get_u32= :: =uint32_t capnp_get_u32(const capnp_ptr_t *s, uint32_t byte_offset, uint32_t dflt)=.
+- =capnp_get_u64= :: =uint64_t capnp_get_u64(const capnp_ptr_t *s, uint32_t byte_offset, uint64_t dflt)=.
+- =capnp_get_f32= :: =float capnp_get_f32(const capnp_ptr_t *s, uint32_t byte_offset, float dflt)=.
+- =capnp_get_f64= :: =double capnp_get_f64(const capnp_ptr_t *s, uint32_t byte_offset, double dflt)=.
+- =capnp_get_bool= :: =int capnp_get_bool(const capnp_ptr_t *s, uint32_t bit_offset, int dflt)=.
+  Returns the wire bit, or =dflt= when =bit_offset= is past the data
+  section. Bit 0 is the least significant bit of the first data byte.
+- =capnp_get_text= :: =int capnp_get_text(const capnp_ptr_t *s, uint16_t ptr_index, const char **out, size_t *len)=.
+  =len= excludes the trailing NUL. A null pointer yields an empty string.
+- =capnp_get_data= :: =int capnp_get_data(const capnp_ptr_t *s, uint16_t ptr_index, const uint8_t **out, size_t *len)=.
+  Byte list, with the NUL rule not applied. A null pointer yields length 0.
+- =capnp_list_len= :: =uint32_t capnp_list_len(const capnp_ptr_t *list)=.
+  Element count, or 0 when =list= is not a list.
+- =capnp_list_getp= :: =int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out)=.
+  Pointer-list element. Returns =CAPNP_ERR_BOUNDS= past the end and
+  =CAPNP_ERR_KIND= for a list that has no pointer elements.
+- =capnp_list_get_text= :: =int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index, const char **out, size_t *len)=.
+  =List(Text)= element, or the text at pointer 0 of a composite element.
+- =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
+- =capnp_list_get_u16= :: =uint16_t capnp_list_get_u16(const capnp_ptr_t *list, uint32_t index, uint16_t dflt)=.
+- =capnp_list_get_u32= :: =uint32_t capnp_list_get_u32(const capnp_ptr_t *list, uint32_t index, uint32_t dflt)=.
+- =capnp_list_get_u64= :: =uint64_t capnp_list_get_u64(const capnp_ptr_t *list, uint32_t index, uint64_t dflt)=.
+- =capnp_list_get_f32= :: =float capnp_list_get_f32(const capnp_ptr_t *list, uint32_t index, float dflt)=.
+- =capnp_list_get_f64= :: =double capnp_list_get_f64(const capnp_ptr_t *list, uint32_t index, double dflt)=.
+  A wider primitive element yields its low bytes. A composite element
+  yields field =@0=. A narrower element yields =dflt=.
+- =capnp_list_get_bool= :: =int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t index, int dflt)=.
+  Bit =index= of a bit list or of any byte-or-wider data list. Past the
+  end, or on a list that has no data bytes, returns =dflt=.
+- =capnp_list_get_struct= :: =int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out)=.
+  Composite elements return the real struct. A byte element returns a
+  field-=@0= view. A two-byte element does too. A four-byte element does
+  too. An eight-byte element does too. A pointer element does too. The
+  view's =data_bits= stops a wider read from spilling. A void element returns
+  an empty struct. A bit list returns =CAPNP_ERR_KIND=.
+
+* Builder
+
+=capnp_builder_init= starts at 1024 words. =capnp_builder_init_sized=
+starts at =max(1, first_words)=. An object is placed in the segment of
+the pointer that names it when the remaining capacity covers it, including
+the one-word landing pad. Otherwise it goes in a segment that has room,
+or in a new segment. When the current segment is already at
+=max_seg_words=, the landing pad is a two-word double far in another
+segment. =force_single= grows the last segment in place. Wire segment
+ids are 0-based. Setters store the bits they are given. A byte inside
+the segment and past the data section returns =CAPNP_OK= and writes
+those bytes. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes
+too. A byte outside the segment returns =CAPNP_ERR_BOUNDS=. This covers
+=capnp_builder_set_u8= and =capnp_builder_set_u16=. It covers
+=capnp_builder_set_u32= and =capnp_builder_set_u64=. It covers
+=capnp_builder_set_f32= and =capnp_builder_set_f64=. It covers
+=capnp_builder_set_bool=. The caller applies
+XOR with a schema default before the call. Janet setters do that when the optional
+default argument is present.
+
+- =capnp_builder_init= :: =void capnp_builder_init(capnp_builder_t *b)=.
+- =capnp_builder_init_sized= :: =void capnp_builder_init_sized(capnp_builder_t *b, size_t first_words)=.
+- =capnp_builder_free= :: =void capnp_builder_free(capnp_builder_t *b)=.
+- =capnp_builder_set_max_seg_words= :: =void capnp_builder_set_max_seg_words(capnp_builder_t *b, size_t max_words)=.
+  Zero selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
+- =capnp_builder_nsegs= :: =uint32_t capnp_builder_nsegs(const capnp_builder_t *b)=.
+- =capnp_builder_seg_words= :: =size_t capnp_builder_seg_words(const capnp_builder_t *b, uint32_t seg)=.
+- =capnp_builder_seg_data= :: =const uint8_t *capnp_builder_seg_data(const capnp_builder_t *b, uint32_t seg)=.
+- =capnp_bptr_add= :: =capnp_bptr_t capnp_bptr_add(capnp_bptr_t base, size_t word_delta)=.
+  Returns a pointer =word_delta= words later in the same segment. It does
+  not check that the word is allocated.
+- =capnp_builder_root= :: =int capnp_builder_root(capnp_builder_t *b, capnp_bptr_t *root)=.
+  Allocates word 0 of segment 0. A second call, once that word is in use,
+  returns =CAPNP_ERR_ARG=. =capnp/init-root= panics when the root is
+  already initialized.
+- =capnp_builder_struct= :: =int capnp_builder_struct(const capnp_bptr_t *ptr, uint16_t dwords, uint16_t pwords, capnp_bptr_t *body_out)=.
+  Allocates a struct and writes its pointer. A zero-size struct is the
+  word =capnp_wp_make_struct(-1, 0, 0)=, value =0xFFFFFFFC=.
+- =capnp_builder_struct_body= :: =size_t capnp_builder_struct_body(const capnp_bptr_t *struct_ptr)=.
+  Word offset of the body a struct pointer names.
+- =capnp_builder_slot= :: =int capnp_builder_slot(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, capnp_bptr_t *slot)=.
+- =capnp_builder_ptr_word= :: =size_t capnp_builder_ptr_word(size_t body_word, uint16_t dwords, uint16_t ptr_index)=.
+- =capnp_builder_clear_ptr= :: =int capnp_builder_clear_ptr(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index)=.
+  Zeros the object that pointer reaches, then the pointer word. A cycle
+  of 65 pointer frames returns an error and leaves the words in place.
+  The segment used-length stays where it was.
+- =capnp_builder_set_u8= :: =int capnp_builder_set_u8(const capnp_bptr_t *body, uint32_t byte_offset, uint8_t value)=.
+- =capnp_builder_set_u16= :: =int capnp_builder_set_u16(const capnp_bptr_t *body, uint32_t byte_offset, uint16_t value)=.
+- =capnp_builder_set_u32= :: =int capnp_builder_set_u32(const capnp_bptr_t *body, uint32_t byte_offset, uint32_t value)=.
+- =capnp_builder_set_u64= :: =int capnp_builder_set_u64(const capnp_bptr_t *body, uint32_t byte_offset, uint64_t value)=.
+- =capnp_builder_set_f32= :: =int capnp_builder_set_f32(const capnp_bptr_t *body, uint32_t byte_offset, float value)=.
+- =capnp_builder_set_f64= :: =int capnp_builder_set_f64(const capnp_bptr_t *body, uint32_t byte_offset, double value)=.
+- =capnp_builder_set_bool= :: =int capnp_builder_set_bool(const capnp_bptr_t *body, uint32_t bit_offset, int value)=.
+  A non-zero =value= sets the bit. The segment rule above covers this call.
+- =capnp_builder_set_text= :: =int capnp_builder_set_text(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const char *text, size_t text_len)=.
+  Writes a NUL-terminated byte list. =text_len= is the length without the NUL.
+- =capnp_builder_set_data= :: =int capnp_builder_set_data(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint8_t *data, size_t data_len)=.
+- =capnp_builder_set_cap= :: =int capnp_builder_set_cap(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, uint32_t cap_index)=.
+  Capability pointer naming cap-table entry =cap_index=.
+- =capnp_builder_set_list_text= :: =int capnp_builder_set_list_text(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const char *const *items, uint32_t nitems)=.
+  Each item is measured with =strlen=.
+- =capnp_builder_set_list_text_n= :: =int capnp_builder_set_list_text_n(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const char *const *items, const size_t *lengths, uint32_t nitems)=.
+  Uses =lengths[i]= when =lengths= is non-NULL.
+- =capnp_builder_set_list_u8= :: =int capnp_builder_set_list_u8(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint8_t *items, uint32_t nitems)=.
+- =capnp_builder_set_list_u16= :: =int capnp_builder_set_list_u16(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint16_t *items, uint32_t nitems)=.
+- =capnp_builder_set_list_u32= :: =int capnp_builder_set_list_u32(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint32_t *items, uint32_t nitems)=.
+- =capnp_builder_set_list_u64= :: =int capnp_builder_set_list_u64(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint64_t *items, uint32_t nitems)=.
+- =capnp_builder_set_list_f32= :: =int capnp_builder_set_list_f32(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const float *items, uint32_t nitems)=.
+- =capnp_builder_set_list_f64= :: =int capnp_builder_set_list_f64(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const double *items, uint32_t nitems)=.
+- =capnp_builder_set_list_bool= :: =int capnp_builder_set_list_bool(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint8_t *items, uint32_t nitems)=.
+  Bits packed least-significant-bit first. A non-zero item is true.
+- =capnp_builder_set_list_void= :: =int capnp_builder_set_list_void(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, uint32_t nitems)=.
+  Stores the length and no element payload.
+- =capnp_builder_set_list_struct= :: =int capnp_builder_set_list_struct(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, uint32_t nitems, uint16_t elem_dwords, uint16_t elem_pwords, capnp_bptr_t *first_elem)=.
+  =first_elem= is element 0. Element =i= is =i * (elem_dwords + elem_pwords)=
+  words later. =capnp_bptr_add= computes that step.
+- =capnp_builder_init_ptr_list= :: =int capnp_builder_init_ptr_list(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, uint32_t nitems, capnp_bptr_t *first)=.
+  Zeroed pointer list. =first= is element 0.
+- =capnp_builder_copy_ptr= :: =int capnp_builder_copy_ptr(capnp_bptr_t *slot, const capnp_ptr_t *src)=.
+  Deep-copies a reader pointer into a builder slot.
+- =capnp_builder_serialize= :: =int capnp_builder_serialize(const capnp_builder_t *b, uint8_t **out, size_t *out_len)=.
+  Stream-framed copy of every segment. The arena stays usable.
+- =capnp_copy_ptr_to_word= :: =int capnp_copy_ptr_to_word(capnp_builder_t *b, uint32_t slot_seg, size_t slot_word, const capnp_ptr_t *src, int depth)=.
+  Deep-copies =src= into an existing pointer word. =depth= is the follow
+  budget for that copy.
+
+Signed C setters are the unsigned setters with the two's-complement bit
+pattern. Float setters store the IEEE bits through the same path.
+
+* Orphans
+
+- =capnp_builder_new_orphan_struct= :: =int capnp_builder_new_orphan_struct(capnp_builder_t *b, uint16_t dwords, uint16_t pwords, capnp_orphan_t *o, capnp_bptr_t *body)=.
+  Allocates a struct that no pointer names yet. =body= receives the body.
+  Keep one handle.
+- =capnp_builder_new_orphan_list= :: =int capnp_builder_new_orphan_list(capnp_builder_t *b, int esize, uint32_t count, capnp_orphan_t *o, capnp_bptr_t *start)=.
+  Primitive or pointer list. =esize= is a =CAPNP_SZ_= code. =start= is the
+  first element word.
+- =capnp_builder_new_orphan_struct_list= :: =int capnp_builder_new_orphan_struct_list(capnp_builder_t *b, uint32_t count, uint16_t elem_dwords, uint16_t elem_pwords, capnp_orphan_t *o, capnp_bptr_t *first)=.
+  Composite list. On the orphan, =count= is the wire word count of the
+  elements, which is what the list pointer stores. =first= is the first
+  element body. An element count above =2^29 - 1= is rejected.
+- =capnp_builder_adopt= :: =int capnp_builder_adopt(const capnp_bptr_t *slot, capnp_orphan_t *o)=.
+  Writes the pointer and clears =o->live=.
+- =capnp_builder_disown= :: =int capnp_builder_disown(const capnp_bptr_t *slot, capnp_orphan_t *o)=.
+  Nulls the slot and returns the object as a live orphan. A null slot
+  yields =CAPNP_PK_NULL=.
+- =capnp_builder_orphan_free= :: =int capnp_builder_orphan_free(capnp_orphan_t *o)=.
+  Zeros the orphan's words and its pointer children. =adopt= of that
+  handle then fails. The segment tail stays where it is.
+
+* Packed and canonical
+
+Packing follows the encoding specification's packing section, including
+the =0xFF= run of up to 255 following words that each contain fewer than
+two zero bytes. Canonical form is one segment in preorder. Trailing
+zero data words are truncated. Trailing null pointer slots are
+truncated. An earlier null pointer stays when a later pointer is live.
+A struct with zero data words and two pointer slots, the first null
+and the second a =List(Void)= of length 3, canonicalizes to
+=000000000000020000000000000000000100000018000000=.
+=capnp_canonicalize= returns 0. C++ 1.4.0 =AnyStruct::canonicalize=
+returns those bytes. The read still charges a trailing zero data word.
+=capnp_root= charges the struct data words. C++ 1.4.0
+=StructReader::totalSize= unreads that struct body.
+=setStructPointer= drops the trailing zeros before the child read. At the default limit of 8388608 words, a near zero-size composite of
+8388604 elements with one trailing zero data word returns
+=CAPNP_ERR_TRAVERSAL=. C++ 1.4.0 =AnyStruct::canonicalize= returns
+=00000000000001000100000007000000f0ffff0100000000=. Zero-size structs sit at offset -1.
+=capnp_canonicalize= returns the raw segment bytes.
+=capnp_canonicalize_framed= adds the stream table.
+
+- =capnp_pack= :: =int capnp_pack(const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)=.
+  =in_len= is a multiple of 8. A broken caller length returns =CAPNP_ERR_ARG=.
+- =capnp_unpack= :: =int capnp_unpack(const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)=.
+  A truncated tag or count returns =CAPNP_ERR_PACKED=.
+- =capnp_canonicalize= :: =int capnp_canonicalize(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+- =capnp_canonicalize_framed= :: =int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+
+* Pointer words
+
+These helpers load and store little-endian integers and pick fields out
+of one pointer word. They do not allocate and they do not check that the
+address is in a segment. The caller passes a readable address. Its width
+is 2 bytes or 4 bytes. A width of 8 bytes is accepted too.
+
+- =capnp_load_le16= :: =uint16_t capnp_load_le16(const uint8_t *p)=.
+- =capnp_load_le32= :: =uint32_t capnp_load_le32(const uint8_t *p)=.
+- =capnp_load_le64= :: =uint64_t capnp_load_le64(const uint8_t *p)=.
+- =capnp_store_le16= :: =void capnp_store_le16(uint8_t *p, uint16_t v)=.
+- =capnp_store_le32= :: =void capnp_store_le32(uint8_t *p, uint32_t v)=.
+- =capnp_store_le64= :: =void capnp_store_le64(uint8_t *p, uint64_t v)=.
+- =capnp_wp_kind= :: =int capnp_wp_kind(uint64_t w)=. Bits 0-1 are
+  =CAPNP_WK_STRUCT= or =CAPNP_WK_LIST=. They are also =CAPNP_WK_FAR= or
+  =CAPNP_WK_CAP=.
+- =capnp_wp_offset= :: =int32_t capnp_wp_offset(uint64_t w)=. Signed 30-bit
+  word offset.
+- =capnp_wp_struct_dwords= :: =uint16_t capnp_wp_struct_dwords(uint64_t w)=.
+- =capnp_wp_struct_pwords= :: =uint16_t capnp_wp_struct_pwords(uint64_t w)=.
+- =capnp_wp_list_esize= :: =int capnp_wp_list_esize(uint64_t w)=.
+- =capnp_wp_list_count= :: =uint32_t capnp_wp_list_count(uint64_t w)=.
+- =capnp_wp_far_two= :: =int capnp_wp_far_two(uint64_t w)=. Non-zero when
+  the landing pad is a double far.
+- =capnp_wp_far_off= :: =uint32_t capnp_wp_far_off(uint64_t w)=.
+- =capnp_wp_far_seg= :: =uint32_t capnp_wp_far_seg(uint64_t w)=.
+- =capnp_wp_make_struct= :: =uint64_t capnp_wp_make_struct(int32_t off, uint16_t dwords, uint16_t pwords)=.
+- =capnp_wp_make_list= :: =uint64_t capnp_wp_make_list(int32_t off, int esize, uint32_t count)=.
+- =capnp_wp_make_cap= :: =uint64_t capnp_wp_make_cap(uint32_t cap_index)=.
+- =capnp_wp_make_far= :: =uint64_t capnp_wp_make_far(int two_word_pad, uint32_t word_off, uint32_t seg_id)=.
+- =capnp_u32_grow= :: =int capnp_u32_grow(uint32_t cap, size_t elem, uint32_t *out_cap, size_t *out_bytes)=.
+  Doubles a table capacity, or returns =CAPNP_ERR_BOUNDS= when the
+  doubled count or the byte size cannot be represented. A zero =cap=
+  grows to 4.
+- =capnp_size_to_i32= :: =int capnp_size_to_i32(size_t len, int32_t *out)=.
+  Writes =len= when it fits in a signed 32-bit value. A larger length
+  returns =CAPNP_ERR_BOUNDS=. Janet buffers count bytes that way.
+
+* Dynamic schema
+
+=capnp_dyn_init= reads a =CodeGeneratorRequest= produced by
+=capnp compile -o-=. Field getters return the logical value, with the
+schema default applied. =capnp_dyn_error= is an empty string after a
+successful decode. A JSON value of the wrong type or out of range names
+the field. Unknown JSON fields are ignored. =\\u= escapes decode one
+UTF-16 unit at a time: a surrogate pair is stored as two three-byte
+CESU-8 sequences, and a lone surrogate is stored the same way. JSON text
+is parsed, then built. The builder counts the field and the nested
+struct as two steps on a limit of 64. A chain of 33 empty objects
+decodes. The leaf is ={}=. A chain of 34 empty objects returns
+=CAPNP_ERR_KIND= and the error is a parse error. Each longer empty
+chain through 64 objects returns that same code. A chain of 65 empty
+objects returns =CAPNP_ERR_KIND=. The error text is =json: }=. A leaf
+={"v":1}= decodes in a chain of 32 objects. A chain of 32 ={"next":=
+objects and that leaf is 33 objects. It returns =CAPNP_ERR_KIND= and
+the error is a parse error. A chain of 64 objects with that leaf
+returns =CAPNP_ERR_KIND=. The error is a parse error. C++ 1.4.0
+=JsonCodec= decodes that chain. A chain of 65 objects ending in
+={"v":1}= returns =CAPNP_ERR_KIND=.
+The error text is =json: ?v?:1=. C++ 1.4.0 accepts 64 nested objects
+of either leaf. A chain of 65 objects is rejected there.
+=capnp_dyn_encode_json_short= of a 64-object chain returns
+=CAPNP_OK=. A chain of 65 returns =CAPNP_ERR_DEPTH=.
+
+- =capnp_dyn_init= :: =int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len)=.
+- =capnp_dyn_free= :: =void capnp_dyn_free(capnp_dyn_t *d)=.
+- =capnp_dyn_error= :: =const char *capnp_dyn_error(const capnp_dyn_t *d)=.
+- =capnp_dyn_get_bool= :: =int capnp_dyn_get_bool(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, int *out)=.
+- =capnp_dyn_get_i64= :: =int capnp_dyn_get_i64(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, int64_t *out)=.
+- =capnp_dyn_get_u64= :: =int capnp_dyn_get_u64(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, uint64_t *out)=.
+  Accepts every integer width and an enum. A pointer or float field
+  returns =CAPNP_ERR_KIND=.
+- =capnp_dyn_get_f64= :: =int capnp_dyn_get_f64(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, double *out)=.
+- =capnp_dyn_get_text= :: =int capnp_dyn_get_text(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, const char **out, size_t *len)=.
+- =capnp_dyn_get_ptr= :: =int capnp_dyn_get_ptr(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, capnp_ptr_t *out)=.
+- =capnp_dyn_which= :: =int capnp_dyn_which(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char **out)=.
+  Sets =out= to the active union arm's name.
+- =capnp_dyn_encode_text= :: =int capnp_dyn_encode_text(capnp_dyn_t *d, const char *type_name, const capnp_ptr_t *s, char **out, size_t *len)=.
+- =capnp_dyn_encode_text_short= :: =int capnp_dyn_encode_text_short(capnp_dyn_t *d, const char *type_name, const capnp_ptr_t *s, char **out, size_t *len)=.
+- =capnp_dyn_decode_text= :: =int capnp_dyn_decode_text(capnp_dyn_t *d, const char *type_name, const char *text, size_t len, uint8_t **out, size_t *out_len)=.
+- =capnp_dyn_encode_json= :: =int capnp_dyn_encode_json(capnp_dyn_t *d, const char *type_name, const capnp_ptr_t *s, char **out, size_t *len)=.
+- =capnp_dyn_encode_json_short= :: =int capnp_dyn_encode_json_short(capnp_dyn_t *d, const char *type_name, const capnp_ptr_t *s, char **out, size_t *len)=.
+- =capnp_dyn_decode_json= :: =int capnp_dyn_decode_json(capnp_dyn_t *d, const char *type_name, const char *text, size_t len, uint8_t **out, size_t *out_len)=.
+- =capnp_dyn_eval= :: =int capnp_dyn_eval(capnp_dyn_t *d, const char *expr, char **out, size_t *len)=.
+  Prints a const or a field default the way =capnp eval= does. =expr= is
+  one of the forms below. The result has no trailing newline.
+
+  - a name
+  - =Type.field=
+  - =Type.field.nested=
+  - =Type.field[index]=
+- =capnp_dyn_eval_ex= :: =int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json, int pretty, char **out, size_t *len)=.
+  =json= selects JSON. =pretty= keeps indentation. Eval JSON ignores
+  JSON-name annotations.
+- =capnp_dyn_eval_struct= :: =int capnp_dyn_eval_struct(capnp_dyn_t *d, const char *expr, uint8_t **out, size_t *out_len)=.
+  Framed binary form of the same expression.
+
+The =capnp-eval= program links these calls to the =capnp= CLI shapes
+=eval= and =convert=. It also links =decode= and =encode=. It shells out to
+=capnp compile -o-= for the schema. Formats are =binary= and =packed=.
+They are also =flat= and =flat-packed=. They are also =canonical= and
+=text=. They are also =json=.
+
+* RPC
+
+This vat answers level 1 calls and returns. It answers bootstrap and
+finish. It answers release and resolve. It answers disembargo and
+promise pipelining. Level 2 restore is
+=capnp_rpc_set_restorer=. Provide and Accept are answered with an
+Unimplemented message that echoes the original. Join is answered the
+same way. A third-party hosted
+descriptor can still be written and recorded. =capnp_rpc_handle= returns
+=CAPNP_ERR_IO= when the peer sends Abort, and =CAPNP_ERR_KIND= when the
+connection must end with an Abort of its own. Send functions return
+=(uint32_t)-1= when the question table is full or the target is unknown.
+
+- =capnp_rpc_init= :: =void capnp_rpc_init(capnp_rpc_conn_t *c, capnp_rpc_send_fn send, void *send_ctx)=.
+  =send= is called with one framed message and returns 0 on success.
+- =capnp_rpc_free= :: =void capnp_rpc_free(capnp_rpc_conn_t *c)=.
+- =capnp_rpc_set_bootstrap= :: =void capnp_rpc_set_bootstrap(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
+  With no bootstrap and no restorer, Bootstrap is answered with the
+  refusal a vat with no public interface returns.
+- =capnp_rpc_set_restorer= :: =void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx, capnp_rpc_restorer_fn restore)=.
+  =object_id= is text and is valid only for the call. A failed read skips
+  the callback. A null server from the callback declines the name.
+- =capnp_rpc_export= :: =int capnp_rpc_export(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
+  Returns the export id, or -1 when the table is full.
+- =capnp_rpc_handle= :: =int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)=.
+- =capnp_rpc_idle= :: =int capnp_rpc_idle(capnp_rpc_conn_t *c)=.
+  Reports that no complete frame is waiting, and completes a loopback
+  disembargo check that was deferred.
+- =capnp_rpc_send_bootstrap= :: =uint32_t capnp_rpc_send_bootstrap(capnp_rpc_conn_t *c)=.
+- =capnp_rpc_send_call= :: =uint32_t capnp_rpc_send_call(capnp_rpc_conn_t *c, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, uint16_t params_dwords, uint16_t params_pwords, capnp_rpc_fill_fn fill, void *fill_ctx)=.
+  =fill= may be NULL. A non-zero return from =fill= skips the send. The
+  caller supplies the parameter struct size. A size that is short drops
+  fields past the end on the wire.
+- =capnp_rpc_send_call_ex= :: =uint32_t capnp_rpc_send_call_ex(capnp_rpc_conn_t *c, const capnp_rpc_call_t *call)=.
+  Adds promise-pipeline transforms and capability arguments. It also adds
+  =sendResultsTo.yourself=.
+- =capnp_rpc_send_finish= :: =int capnp_rpc_send_finish(capnp_rpc_conn_t *c, uint32_t question_id)=.
+- =capnp_rpc_send_release= :: =int capnp_rpc_send_release(capnp_rpc_conn_t *c, uint32_t import_id, uint32_t count)=.
+- =capnp_rpc_is_answered= :: =int capnp_rpc_is_answered(capnp_rpc_conn_t *c, uint32_t question_id)=.
+- =capnp_rpc_is_failed= :: =int capnp_rpc_is_failed(capnp_rpc_conn_t *c, uint32_t question_id)=.
+- =capnp_rpc_answer_content= :: =int capnp_rpc_answer_content(capnp_rpc_conn_t *c, uint32_t question_id, capnp_message_t *msg_out, capnp_ptr_t *out)=.
+  Fills a message the caller frees with =capnp_message_free=.
+- =capnp_rpc_answer_cap_id= :: =int capnp_rpc_answer_cap_id(capnp_rpc_conn_t *c, uint32_t question_id)=.
+  Import id of a capability the answer returned, or -1 when there is none.
+- =capnp_rpc_answer_cap= :: =int capnp_rpc_answer_cap(capnp_rpc_conn_t *c, uint32_t question_id, uint32_t index, capnp_rpc_cap_ref_t *out)=.
+  Cap-table entry =index=. Returns -1 when the entry is absent.
+- =capnp_rpc_result_cap= :: =int capnp_rpc_result_cap(const capnp_rpc_cap_ref_t *cap)=.
+  From inside a dispatch, appends =cap= to the results cap table and
+  returns the index for =capnp_builder_set_cap=. Returns -1 outside a
+  dispatch. It returns -1 for an unknown export. It returns -1 past 16
+  result capabilities.
+- =capnp_rpc_fail= :: =int capnp_rpc_fail(int type, const char *reason)=.
+  From inside a dispatch that then returns non-zero. =type= is
+  =CAPNP_RPC_EXCEPTION_FAILED= (0) or =CAPNP_RPC_EXCEPTION_OVERLOADED= (1).
+  It is also =CAPNP_RPC_EXCEPTION_DISCONNECTED= (2) or
+  =CAPNP_RPC_EXCEPTION_UNIMPLEMENTED= (3). The reason is copied. Returns
+  -1 outside a dispatch.
+- =capnp_rpc_fail_owned= :: =int capnp_rpc_fail_owned(int type, char *reason)=.
+  Same answer. =reason= is a =malloc= string this call keeps and later frees.
+- =capnp_rpc_unimplemented= :: =int capnp_rpc_unimplemented(const char *interface_name, uint64_t interface_id, uint16_t method_id)=.
+  =capnp_rpc_fail= with type unimplemented. The reason names the interface
+  and the type id. It also names the method.
+- =capnp_rpc_pending_introductions= :: =int capnp_rpc_pending_introductions(capnp_rpc_conn_t *c, capnp_rpc_introduction_t *out, int cap)=.
+  Copies up to =cap= waiting introductions and returns how many are waiting.
+- =capnp_rpc_introduction_done= :: =int capnp_rpc_introduction_done(capnp_rpc_conn_t *c, uint64_t nonce)=.
+  Releases the vine for =nonce=. Returns -1 when no such introduction
+  is recorded.
+- =capnp_rpc_write_third_party_cap= :: =int capnp_rpc_write_third_party_cap(capnp_rpc_conn_t *c, capnp_bptr_t *cd, const char *host, uint16_t port, uint64_t nonce, uint32_t vine_id)=.
+  Writes a =thirdPartyHosted= descriptor.
+- =capnp_rpc_stream_init= :: =void capnp_rpc_stream_init(capnp_rpc_stream_t *s, int window)=.
+  A =window= below 1 selects 65536 bytes.
+- =capnp_rpc_stream_send= :: =int capnp_rpc_stream_send(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, uint16_t params_dwords, uint16_t params_pwords, capnp_rpc_fill_fn fill, void *fill_ctx)=.
+  Returns =CAPNP_ERR_ARG= when the byte window is full or the stream has
+  failed. Outstanding calls stay unfinished.
+- =capnp_rpc_stream_finish= :: =int capnp_rpc_stream_finish(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)=.
+  Waits for every outstanding call. Returns =CAPNP_OK= when all succeeded.
+
+* Transport
+
+=capnp_link_t= embeds a connection. Allocate the link on the heap. The
+send callback writes the socket. A frame, segment table included, may
+hold at most =CAPNP_DEFAULT_TRAVERSAL_WORDS= words.
+
+- =capnp_listen_tcp= :: =int capnp_listen_tcp(const char *host, uint16_t port, int *fd, uint16_t *bound_port)=.
+  Port 0 selects an ephemeral port and writes it to =bound_port=.
+- =capnp_dial_tcp= :: =int capnp_dial_tcp(const char *host, uint16_t port, int *fd)=.
+- =capnp_listen_unix= :: =int capnp_listen_unix(const char *path, int *fd)=.
+- =capnp_dial_unix= :: =int capnp_dial_unix(const char *path, int *fd)=.
+- =capnp_accept_fd= :: =int capnp_accept_fd(int listen_fd, int *fd)=.
+- =capnp_write_all= :: =int capnp_write_all(int fd, const uint8_t *data, size_t len)=.
+  Writes every byte or returns =CAPNP_ERR_IO=.
+- =capnp_read_frame= :: =int capnp_read_frame(int fd, uint8_t *buf, size_t cap, size_t *out_len)=.
+  One framed message into =buf=. A short buffer returns =CAPNP_ERR_BOUNDS=.
+- =capnp_read_frame_alloc= :: =int capnp_read_frame_alloc(int fd, uint8_t **out, size_t *out_len)=.
+  Same read into =malloc= memory the caller frees.
+- =capnp_link_from_fd= :: =int capnp_link_from_fd(capnp_link_t *link, int fd)=.
+- =capnp_link_dial_tcp= :: =int capnp_link_dial_tcp(capnp_link_t *link, const char *host, uint16_t port)=.
+- =capnp_link_dial_unix= :: =int capnp_link_dial_unix(capnp_link_t *link, const char *path)=.
+- =capnp_link_accept= :: =int capnp_link_accept(int listen_fd, capnp_link_t *link)=.
+- =capnp_link_recv= :: =int capnp_link_recv(capnp_link_t *link)=.
+  Reads one frame and handles it.
+- =capnp_rpc_recv_fd= :: =int capnp_rpc_recv_fd(capnp_rpc_conn_t *conn, int fd)=.
+  Same read for a connection that already has a send callback. A stream
+  that ends is answered with Abort.
+- =capnp_link_close= :: =void capnp_link_close(capnp_link_t *link)=.
+  Closes the socket and frees vat buffers.
+
+* Janet registration
+
+Declare =CAPNP_JANET_WITH_JANET= before including =capnp_janet.h= in a
+file that includes =janet.h=. =capnp_janet_register= and =capnp_janet_env=
+bind qualified =capnp/= names into a host environment.
+=capnp_janet_lookup_into= fills an unmarshal registry so a compiled
+image can resolve those names after the host registers them again.
+Native cfunctions are absent from a =.jimage= until that registration.
+
+- =capnp_janet_register= :: =void capnp_janet_register(JanetTable *env)=.
+- =capnp_janet_env= :: =void capnp_janet_env(JanetTable *env)=.
+  Calls =capnp_janet_register=.
+- =capnp_janet_lookup_into= :: =void capnp_janet_lookup_into(JanetTable *lookup)=.
+
+* Janet functions
+
+=(import capnp)= binds bare names. The import prefix makes the call
+=capnp/name=. A builder value and a reader pointer are abstract types. A
+message is an abstract type too. Builder values die with the builder. A reader from
+=capnp/message-from-buffer= owns a copy of the bytes. A reader from
+=capnp/message-view-buffer= keeps the Janet buffer marked until the
+message is collected. Scalar setters and getters take the schema default
+as an optional final argument and XOR it with the wire bits. Bool uses
+inequality with that default, which is the one-bit form of the same XOR.
+Integer setters panic when the number is outside the destination width.
+=capnp/get-u64= and =capnp/get-i64= return a Janet number while the value
+fits exactly, and an =int/u64= or =int/s64= otherwise.
+
+Pointer methods:
+
+- =kind=
+- =ptr=
+- =u8=
+- =i8=
+- =u16=
+- =i16=
+- =u32=
+- =i32=
+- =u64=
+- =i64=
+- =f32=
+- =f64=
+- =bool=
+- =text=
+- =bool-at=
+- =i8-at=
+- =u8-at=
+- =i16-at=
+- =u16-at=
+- =i32-at=
+- =u32-at=
+- =i64-at=
+- =u64-at=
+- =f32-at=
+- =f64-at=
+- =text-at=
+
+A message answers to =root=. A list pointer answers to =length= and
+indexing. It also answers to iteration. An index past the end is nil.
+
+- =capnp/message-from-buffer= :: =(capnp/message-from-buffer buf)=. Copy.
+  Panics with a framing error.
+- =capnp/message-view-buffer= :: =(capnp/message-view-buffer buf)=. Alias.
+  The buffer must stay live, which the message abstract enforces.
+- =capnp/root= :: =(capnp/root msg)=.
+- =capnp/kind= :: =(capnp/kind ptr)= returns =:null= or =:struct=. It
+  also returns =:list= or =:cap=.
+- =capnp/getp= :: =(capnp/getp struct-ptr index)=.
+- =capnp/get-u8= :: =(capnp/get-u8 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-i8= :: =(capnp/get-i8 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-u16= :: =(capnp/get-u16 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-i16= :: =(capnp/get-i16 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-u32= :: =(capnp/get-u32 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-i32= :: =(capnp/get-i32 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-u64= :: =(capnp/get-u64 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-i64= :: =(capnp/get-i64 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-f32= :: =(capnp/get-f32 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-f64= :: =(capnp/get-f64 struct-ptr byte-offset &opt schema-default)=.
+- =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
+- =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
+- =capnp/get-data= :: =(capnp/get-data struct-ptr ptr-index)=. A Janet string
+  of the raw bytes. A length above the Janet string limit panics.
+- =capnp/list-len= :: =(capnp/list-len list-ptr)=.
+- =capnp/list-getp= :: =(capnp/list-getp list-ptr index)=.
+- =capnp/list-get-text= :: =(capnp/list-get-text list-ptr index)=.
+- =capnp/list-get-bool= :: =(capnp/list-get-bool list index &opt default)=.
+- =capnp/list-get-i8= :: =(capnp/list-get-i8 list index &opt default)=.
+- =capnp/list-get-u8= :: =(capnp/list-get-u8 list index &opt default)=.
+- =capnp/list-get-i16= :: =(capnp/list-get-i16 list index &opt default)=.
+- =capnp/list-get-u16= :: =(capnp/list-get-u16 list index &opt default)=.
+- =capnp/list-get-i32= :: =(capnp/list-get-i32 list index &opt default)=.
+- =capnp/list-get-u32= :: =(capnp/list-get-u32 list index &opt default)=.
+- =capnp/list-get-i64= :: =(capnp/list-get-i64 list index &opt default)=.
+- =capnp/list-get-u64= :: =(capnp/list-get-u64 list index &opt default)=.
+- =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
+- =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
+- =capnp/new-builder= :: =(capnp/new-builder &opt first-segment-words)=.
+  Panics when the word count is out of range or the arena allocation fails.
+- =capnp/init-root= :: =(capnp/init-root builder data-words pointer-words)=.
+  Panics when the root is already initialized.
+- =capnp/alloc-struct= :: =(capnp/alloc-struct slot data-words pointer-words)=.
+  For a bare pointer slot, such as an RPC result.
+- =capnp/init-struct= :: =(capnp/init-struct body pointer-index data-words pointer-words)=.
+- =capnp/init-struct-list= :: =(capnp/init-struct-list body pointer-index count data-words pointer-words)=.
+- =capnp/init-ptr-list= :: =(capnp/init-ptr-list body pointer-index count)=.
+  Each element is a zero-data, one-pointer body.
+- =capnp/struct-list-at= :: =(capnp/struct-list-at list index)=. Panics
+  when =index= is past the list.
+- =capnp/finish-builder= :: =(capnp/finish-builder builder)=. Panics when
+  the root was never initialized. The builder stays usable.
+- =capnp/set-u8= :: =(capnp/set-u8 body byte-offset value &opt schema-default)=.
+- =capnp/set-i8= :: =(capnp/set-i8 body byte-offset value &opt schema-default)=.
+- =capnp/set-u16= :: =(capnp/set-u16 body byte-offset value &opt schema-default)=.
+- =capnp/set-i16= :: =(capnp/set-i16 body byte-offset value &opt schema-default)=.
+- =capnp/set-u32= :: =(capnp/set-u32 body byte-offset value &opt schema-default)=.
+- =capnp/set-i32= :: =(capnp/set-i32 body byte-offset value &opt schema-default)=.
+- =capnp/set-u64= :: =(capnp/set-u64 body byte-offset value &opt schema-default)=.
+- =capnp/set-i64= :: =(capnp/set-i64 body byte-offset value &opt schema-default)=.
+- =capnp/set-f32= :: =(capnp/set-f32 body byte-offset value &opt schema-default)=.
+- =capnp/set-f64= :: =(capnp/set-f64 body byte-offset value &opt schema-default)=.
+- =capnp/set-bool= :: =(capnp/set-bool body bit-offset value &opt schema-default)=.
+- =capnp/set-text= :: =(capnp/set-text body pointer-index value)=.
+- =capnp/set-data= :: =(capnp/set-data body pointer-index value)=.
+- =capnp/clear-pointer= :: =(capnp/clear-pointer body pointer-index)=.
+  Returns the body after clearing. A bad pointer word returns an error
+  and leaves the words in place.
+- =capnp/set-list-bool= :: =(capnp/set-list-bool body pointer-index values)=.
+- =capnp/set-list-i8= :: =(capnp/set-list-i8 body pointer-index values)=.
+- =capnp/set-list-u8= :: =(capnp/set-list-u8 body pointer-index values)=.
+- =capnp/set-list-i16= :: =(capnp/set-list-i16 body pointer-index values)=.
+- =capnp/set-list-u16= :: =(capnp/set-list-u16 body pointer-index values)=.
+- =capnp/set-list-i32= :: =(capnp/set-list-i32 body pointer-index values)=.
+- =capnp/set-list-u32= :: =(capnp/set-list-u32 body pointer-index values)=.
+- =capnp/set-list-i64= :: =(capnp/set-list-i64 body pointer-index values)=.
+- =capnp/set-list-u64= :: =(capnp/set-list-u64 body pointer-index values)=.
+- =capnp/set-list-f32= :: =(capnp/set-list-f32 body pointer-index values)=.
+- =capnp/set-list-f64= :: =(capnp/set-list-f64 body pointer-index values)=.
+- =capnp/set-list-text= :: =(capnp/set-list-text body pointer-index values)=.
+- =capnp/set-list-void= :: =(capnp/set-list-void body pointer-index count)=.
+- =capnp/build-message= :: =(capnp/build-message dwords pwords fields)=.
+  =fields= is an array of =[:u16 :u32 :u64 :f64 :bool :text]= triples
+  =[kind offset value]=. Other kinds are rejected.
+- =capnp/rpc-connect= :: =(capnp/rpc-connect)=. A client vat. Outgoing
+  frames queue until =capnp/rpc-flush=.
+- =capnp/rpc-flush= :: =(capnp/rpc-flush conn)=. Array of framed messages
+  queued since the last flush.
+- =capnp/rpc-handle= :: =(capnp/rpc-handle conn frame)=.
+- =capnp/rpc-bootstrap= :: =(capnp/rpc-bootstrap conn)=. Returns the question id.
+- =capnp/rpc-call= :: =(capnp/rpc-call conn cap-id interface-id method-id data-words pointer-words &opt fill)=.
+  =fill= receives the parameter struct and must not keep it.
+- =capnp/rpc-answered?= :: =(capnp/rpc-answered? conn question-id)=.
+- =capnp/rpc-failed?= :: =(capnp/rpc-failed? conn question-id)=.
+- =capnp/rpc-answer= :: =(capnp/rpc-answer conn question-id)=. Results struct.
+- =capnp/rpc-finish= :: =(capnp/rpc-finish conn question-id)=.
+- =capnp/rpc-serve= :: =(capnp/rpc-serve conn handler)=. =handler= is
+  =(fn [interface-id method-id params results] ...)=. =params= and
+  =results= are valid only for the call.
+- =capnp/rpc-restore= :: =(capnp/rpc-restore conn restorer)=. =restorer=
+  is =(fn [object-id] handler-or-nil)=. The id is text and is valid only
+  for the call. Nil declines. =capnp/rpc-fail= and then nil sends that
+  exception. A throw fails the call with the reason.
+- =capnp/rpc-fail= :: =(capnp/rpc-fail type reason)=. From inside
+  =capnp/rpc-serve=, then return a non-zero number. Returns false outside
+  a handler.
+- =capnp/rpc-listen-tcp= :: =(capnp/rpc-listen-tcp host port)= returns
+  =[listener bound-port]=.
+- =capnp/rpc-listen-unix= :: =(capnp/rpc-listen-unix path)=.
+- =capnp/rpc-accept= :: =(capnp/rpc-accept listener)=. A connected vat.
+- =capnp/rpc-dial-tcp= :: =(capnp/rpc-dial-tcp host port)=.
+- =capnp/rpc-dial-unix= :: =(capnp/rpc-dial-unix path)=.
+- =capnp/rpc-recv= :: =(capnp/rpc-recv conn)=. One socket frame, then handle.
+- =capnp/rpc-answer-cap= :: =(capnp/rpc-answer-cap conn question-id)=.
+- =capnp/rpc-stream= :: =(capnp/rpc-stream window-bytes)=. Below 1 uses 65536.
+- =capnp/rpc-stream-send= :: =(capnp/rpc-stream-send conn stream cap-id interface-id method-id data-words pointer-words &opt fill)=.
+- =capnp/rpc-stream-finish= :: =(capnp/rpc-stream-finish conn stream)=.
+
+Generated modules add =Type-init-root= and =Type-get-field=. They add
+=Type-set-field= and =Type-which=. They add =Type-arm-tag= and
+=Type-group-get-field=. The names and
+offsets come from the schema the plugin read. =test/test_codegen.sh=
+checks that surface.

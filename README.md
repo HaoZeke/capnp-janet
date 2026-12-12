@@ -17,11 +17,8 @@ when nested objects are allocated in schema order. Canonical bytes match
 
 ## Why this exists
 
-GrokOS (and other Cap'n-first systems) need policy packs and glue in a small
-embeddable language that can **read Cap'n messages directly** — not C DTO
-tables projected field-by-field. Janet is the pack VM; Cap'n remains the
-only host↔pack surface. This repo is the public Cap'n implementation those
-packs import.
+Janet packs read Cap'n Proto messages in process. This repository is that
+runtime and the `capnpc-janet` schema compiler plugin.
 
 ## Features (current)
 
@@ -55,7 +52,7 @@ packs import.
 | Zero-copy reads from caller buffer | yes | yes | yes | **yes** |
 | Traversal and depth limits | yes (0.2+) | yes | yes | **yes** |
 | Schema-evolution reads (defaults past end, list up/downgrade) | partial | yes | yes | **yes** (supported cases below) |
-| Builder / deep copy | limited | yes | yes | **multi-seg builder + far/double-far + copy_flat + setp** (no orphans yet) |
+| Builder / deep copy | limited | yes | yes | **multi-seg builder + far/double-far + copy_flat + orphans + setp** |
 | Canonical form | yes (0.3.0) | yes | yes | **yes** (byte-parity tested) |
 | Code generator (`capnp compile -o`) | yes | yes | yes | **yes** (typed readers/builders, unions, groups, scalar defaults, lists, interfaces) |
 | RPC levels 1-4 | no | L1-L2 (no L4) | L1-L2 (no L4) | **L1-L2** (C vat, `include/capnp-janet/capnp_rpc.h`; Provide, Accept, and Join answered with an Unimplemented echo, as Cap'n Proto C++ 1.4.0 does) |
@@ -78,10 +75,12 @@ primitive list or a list of structs that only use field `@0` (encoding.html
 element width: reading a wider field (e.g. `u64` on a `u32` element view)
 returns the caller default and never spills into the next element.
 
+`List(Void)` upgrades to empty structs (`capnp_list_get_struct`).
+
 **Explicit non-goals (refuse with `CAPNP_ERR_KIND` or default, no silent
 partial).** Matching C++/fortran:
 
-- `List(Bool)` and `List(Void)` do **not** upgrade to struct views.
+- `List(Bool)` returns `CAPNP_ERR_KIND` from `capnp_list_get_struct`.
 - Cross-width primitive demotion without a composite (e.g. treat `List(u8)` as
   `List(u32)`) is not supported; only exact-width prim lists or composite
   field-`@0` downgrade.
@@ -133,20 +132,19 @@ or `-Djanet=enabled`.
 
 ### C embed
 
-```c
-#include <capnp-janet/capnp_message.h>
-
-capnp_message_t msg = {0};
-capnp_message_view_flat(&msg, bytes, len);
-capnp_ptr_t root;
-capnp_root(&msg, &root);
-const char *s; size_t n;
-capnp_get_text(&root, /*ptr*/0, &s, &n);
-```
+`examples/hello.c` builds a struct with one data word and one pointer
+word. It writes a `u32` and a text pointer. It reads them back. Link it
+with `libcapnp_janet`.
 
 Link `libcapnp_janet` (pkg-config: `capnp-janet`).
 
-A `capnp_message_t` has to be zero-initialized, as above, or passed to
+`examples/hello.c` starts from a zeroed message:
+
+```c
+capnp_message_t message = {0};
+```
+
+A `capnp_message_t` has to be zero-initialized that way, or passed to
 `capnp_message_init` before `from_flat`, `view_flat`, `from_segments`,
 or `capnp_message_free`. Those calls free the previous buffer when the
 message is already live, so parsing into the same struct again does not
@@ -234,12 +232,14 @@ $ ./scripts/gen-sample-fixtures.sh
 
 ```
 src/           C runtime + Janet module
+include/       public headers (capnp-janet/)
 test/          C wire + sample tests
 test/fixtures/ capnp encode goldens
 schema/        demo + addressbook + calculator
+examples/      programs the guide runs
 app/           capnpc-janet schema compiler plugin
 interop/       official CLI and live capnp-C++ interop
-docs/orgmode/  architecture notes
+docs/orgmode/  documentation source
 ```
 
 ## Compatibility boundaries

@@ -1,0 +1,274 @@
+#+title: Usage guide
+#+options: toc:2 num:nil
+
+The C API addresses fields by byte offset and bit offset. Pointer fields
+use a pointer index.
+=capnpc-janet= turns a schema into Janet functions that already carry
+those offsets and the schema defaults. Both paths read and write the same
+wire bytes. Packed encoding and canonical form are C functions. The
+dynamic codecs are C functions too. The Janet module builds and reads
+messages. It also drives the RPC vat.
+
+* Builders and readers
+
+=capnp_builder_init= allocates a growable arena. =capnp_builder_root=
+reserves the root pointer. =capnp_builder_struct= allocates a struct and
+returns its body. Setters write that body. =capnp_builder_serialize=
+copies the arena into a stream-framed buffer and leaves the arena in
+place. =capnp_message_from_flat= copies that frame into a reader.
+=capnp_root= resolves segment 0, word 0.
+
+A reader pointer borrows the message. Free the message with
+=capnp_message_free= when the pointers are done. Free the flat buffer
+with the C allocator. =capnp_builder_free= releases the arena.
+
+Janet follows the same order. =capnp/new-builder= owns the arena.
+=capnp/init-root= returns the root body. =capnp/finish-builder= returns
+a Janet buffer. =capnp/message-from-buffer= copies it, so the buffer may
+be reused. =capnp/message-view-buffer= aliases a buffer and keeps that
+buffer marked for the message lifetime.
+
+=examples/hello.c= is the C round trip. The struct has one data word and one
+pointer word. =examples/arena.janet= is the untyped Janet round trip.
+
+#+INCLUDE: "../../examples/hello.c" src c
+
+* Structs
+
+A struct is a data section followed by a pointer section. The pointer
+word records both sizes in words. Readers past the data section return
+the caller-supplied default, which is how an older message satisfies a
+newer schema. =capnp_builder_struct= writes the sizes it was given.
+Generated code exports =Type-data-words= and =Type-pointer-words= and
+passes them to =capnp/init-root=.
+
+* Lists
+
+List element sizes are void and bit. They are also byte and two bytes.
+They are also four bytes and eight bytes. They are also pointer and
+composite. =capnp_builder_set_list_u32= and the other
+=capnp_builder_set_list_*= writers cover the primitive sizes. They cover
+bool and void. They cover text and struct. =capnp_list_len= is the element count. Primitive readers
+take a default used when the element is absent or narrower than the
+requested width. A wider element yields its low bytes. A composite element
+yields field =@0= for a primitive read and pointer 0 for
+=capnp_list_get_text=.
+
+=capnp_list_get_struct= returns a composite element unchanged. A byte
+element becomes a one-field struct. A two-byte element does too. A
+four-byte element does too. An eight-byte element does too. A pointer
+element does too. A void element becomes an empty struct. A bit list returns
+=CAPNP_ERR_KIND=. =test/test_list_evolution.c= (meson target
+=list_evolution=) covers those cases.
+
+Janet list pointers implement =length= and indexing. They also implement
+iteration. Indexing
+past the end returns nil. =capnp/struct-list-at= returns a mutable
+composite element and panics when the index is past the end.
+
+* Text and Data
+
+Text is a list of bytes whose last byte is NUL. =capnp_get_text= reports
+the length without that NUL. A null text pointer returns an empty string
+and =CAPNP_OK=. A byte list that does not end in NUL returns
+=CAPNP_ERR_KIND=. Data is a byte list with no NUL rule. A null Data
+pointer returns a null address and length 0.
+
+=capnp_builder_set_text= takes the length without the NUL and writes the
+terminator. =capnp_builder_set_list_text= does that for each element.
+=capnp_builder_set_list_text_n= takes an explicit length per element, so
+a text may contain an interior NUL.
+
+* Unions
+
+A union stores a =UInt16= discriminant in the data section and shares the
+data and pointer words of its arms. Generated code exports =Type-discriminant-byte= and =Type-arm-tag=. It
+also exports =Type-which= and =Type-set-arm=. Setting an arm writes the discriminant. Setting a group
+arm also clears that arm's pointer, which is what =Item-init-note= does
+in =examples/features.janet=.
+
+The C setters do not know the discriminant. Write it with
+=capnp_builder_set_u16= at the schema's discriminant byte, then write the
+arm's field. =examples/wire_tour.c= writes a =u16= at byte 0 and a =u32=
+at byte 4 of one data word.
+
+* Groups
+
+A group is fields of the enclosing struct, at offsets the compiler
+assigns. It has no pointer of its own. Generated helpers are named
+=Type-group-get-field= and =Type-group-set-field=. =examples/item.capnp=
+nests the group =note= inside a union, and =examples/features.janet=
+reads =title= back from the parent struct.
+
+* Defaults
+
+Wire data stores the exclusive-or (XOR) of the logical value and the
+schema default. A missing field is zeros. =0 XOR default= is the default,
+which is why an older struct still decodes. C readers return the raw
+bytes. They return =dflt= when the field is past the data section. Pass
+0 and apply XOR to the schema default afterward. C writers store the bits
+they are given, so the caller stores that exclusive-or.
+
+Janet getters and setters take the schema default as an optional last
+argument and apply that XOR. Generated functions pass the schema's
+default, so =Item-get-count= on a fresh struct returns 3 when the schema
+says =count @0 :UInt32 = 3=. Pointer defaults are a separate framed value.
+The getter returns that value when the pointer is null. =schema/defaults.capnp=
+and =test/test_codegen.sh= cover text defaults. They cover data defaults.
+They cover struct defaults.
+
+* Far pointers and multi-segment messages
+
+A far pointer names a word in another segment. A double far pointer is
+used when the landing pad itself does not fit in the destination segment,
+which happens once that segment is already at =max_seg_words=. The reader
+resolves both forms inside =capnp_getp= and =capnp_root=. The builder
+inserts them when the object does not fit beside the pointer that names
+it.
+
+=examples/wire_tour.c= starts with a 3-word first segment. The root and
+the outer struct use two of those words. The child is two data words, so
+it lands in the next segment behind a single far pointer. The same program
+packs that frame and unpacks it. It also checks canonical form.
+
+=capnp_message_copy_flat= writes the segments it was given, including a
+multi-segment table. Canonical form gathers them into one segment.
+=test/test_multiseg.c= (meson target =multiseg=) covers single far and
+double far. It also covers =capnp_message_copy_flat=.
+
+#+INCLUDE: "../../examples/wire_tour.c" src c
+
+* Packed encoding
+
+=capnp_pack= and =capnp_unpack= implement the packing transform on
+word-aligned bytes, frame included. The =0xFF= tag keeps up to 255
+following words that each contain fewer than two zero bytes, matching
+=capnp convert binary:packed=. =test/test_packed.c= (meson target
+=packed=) compares AddressBook bytes with that tool. The Janet module
+has no pack function. Call the C functions, or =capnp-eval convert=.
+
+Specification: https://capnproto.org/encoding.html#packing
+
+* Canonical encoding
+
+=capnp_canonicalize= returns one segment in preorder. Trailing zero
+data words are truncated. Trailing null pointer slots are truncated.
+An earlier null pointer stays when a later pointer is live. A struct
+with zero data words and two pointer slots, the first null and the
+second a =List(Void)= of length 3, canonicalizes to
+=000000000000020000000000000000000100000018000000=.
+=capnp_canonicalize= returns 0. C++ 1.4.0 =AnyStruct::canonicalize=
+returns those bytes. The read still charges a trailing zero data word.
+=capnp_root= charges the root pointer twice and charges the struct's
+data words. C++ 1.4.0 =StructReader::totalSize= unreads that struct
+body. =setStructPointer= drops the trailing zeros before =copyPointer=
+reads the children. At the default limit of 8388608 words, a near zero-size composite of
+8388604 elements with one trailing zero data word returns
+=CAPNP_ERR_TRAVERSAL=. C++ 1.4.0 =AnyStruct::canonicalize= returns
+=00000000000001000100000007000000f0ffff0100000000=. With
+=traversal_left= set to 48, a double-far list whose body is 43 words
+returns 0 here for every element size with a whole-word body. C++ 1.4.0
+=AnyStruct::canonicalize= throws =Exceeded message traversal limit= for
+that body. A zero-size struct is encoded as offset -1
+(=0xFFFFFFFC=). The bytes are the raw segment. =capnp_canonicalize_framed=
+adds a one-segment stream table so =capnp_message_from_flat= can read it.
+Allocation order does not change the canonical bytes.
+=test/test_canonical.c= (meson target =canonical=) and
+=test/test_differential.sh= (meson target =differential=) compare them
+with =capnp convert binary:canonical=.
+
+Specification: https://capnproto.org/encoding.html#canonicalization
+
+* Dynamic codecs
+
+=capnp_dyn_init= loads a =CodeGeneratorRequest=. Produce one with
+=capnp compile -o- schema.capnp=. The library does not parse =.capnp=
+source. Imports are whatever that compiler wrote. Generics and
+annotations are too.
+
+=capnp_dyn_get_u64= reads every integer width and enums as a logical
+value. =capnp_dyn_which= returns the active union arm. =capnp_dyn_decode_text=
+and =capnp_dyn_decode_json= return a framed message. =capnp_dyn_encode_text=
+and =capnp_dyn_encode_json= return text. The =_short= variants omit the
+spacing =capnp convert= omits with =--short=. Unknown JSON fields are
+ignored. A value of the wrong type is named by =capnp_dyn_error=.
+
+=examples/dyn_note.c= decodes a =Note= and checks the fields. It prints
+JSON. =examples/run_dyn_note.sh= builds the request and runs it.
+
+#+INCLUDE: "../../examples/dyn_note.c" src c
+
+=capnp-eval= is the command-line form of the same codecs. =test/test_dyn.sh=
+(meson target =dyn=) and =test/test_eval.sh= (meson target =eval=) compare
+it with =capnp decode= and =capnp convert=. They also compare it with
+=capnp eval=.
+
+* RPC
+
+The vat speaks level 1 and level 2. Provide and Accept are answered with
+an Unimplemented echo of the message received. Join is answered the same
+way.
+=capnp_rpc_pending_introductions= still records a third-party host named
+in a payload, and =capnp_rpc_write_third_party_cap= writes that
+descriptor. The connection object is about a megabyte. Put it on the heap.
+
+A client calls =capnp_rpc_send_bootstrap= and =capnp_rpc_send_call=. It
+feeds replies to =capnp_rpc_handle=. It reads =capnp_rpc_answer_content=. The
+caller passes the parameter struct's data-word and pointer-word counts.
+A short count drops fields past the end. =capnp_rpc_send_call_ex= adds
+promise pipelining and capability arguments. It also adds
+=sendResultsTo.yourself=.
+
+A server sets a bootstrap with =capnp_rpc_set_bootstrap= or a text
+restorer with =capnp_rpc_set_restorer=. The dispatch callback receives
+the params pointer and an empty results slot. Allocate the result with
+=capnp_builder_struct= and return 0, or return non-zero after
+=capnp_rpc_fail=. =capnp_rpc_result_cap= places a capability in the
+results.
+
+Stream methods use =capnp_rpc_stream_init= and =capnp_rpc_stream_send=.
+They also use =capnp_rpc_stream_finish=. The wire messages are ordinary Call and Return.
+The window counts unacknowledged bytes and defaults to 65536.
+
+Janet wraps the same vat. =capnp/rpc-connect= queues frames until
+=capnp/rpc-flush=. =capnp/rpc-dial-tcp= and =capnp/rpc-listen-tcp= own a
+socket. =capnp/rpc-serve= and =capnp/rpc-restore= take Janet functions.
+Generated interface tables, such as those from =schema/adder.capnp=,
+carry the interface id and the method ordinal. They also carry the param
+and result sizes. =test/rpc_stream.janet= rides along with meson target
+=rpc_janet_host=. =interop/run_rpc_interop.sh= is meson target
+=rpc_interop_cpp=. The C client calls =interop/rpc_peer_server.c++=,
+which serves =Adder= through =TwoPartyVatNetwork= and =RpcSystem=.
+
+Specification: https://capnproto.org/rpc.html
+
+* Generated module
+
+=examples/note.capnp= is a two-field struct. Compile it with the plugin
+and run =examples/write_note.janet=.
+
+#+begin_src console
+$ cd examples
+$ capnp compile -o../build/capnpc-janet note.capnp item.capnp
+#+end_src
+
+The plugin writes =note.janet= and =item.janet= in the working directory.
+Each name is the schema file's stem. Put that directory on =JANET_PATH=,
+and make =capnp.so= importable:
+
+#+INCLUDE: "../../examples/write_note.janet" src janet
+
+=examples/item.capnp= adds defaults and a union. It adds a group and
+Data. It adds =List(Text)=. =examples/features.janet= reads the defaults from a struct
+that was only initialized, then writes each field and reads them back.
+
+#+INCLUDE: "../../examples/features.janet" src janet
+
+=examples/arena.janet= uses offsets directly.
+
+#+INCLUDE: "../../examples/arena.janet" src janet
+
+=examples/read_addressbook.janet= reads the checked-in AddressBook golden.
+Run it from the repository root.
+
+#+INCLUDE: "../../examples/read_addressbook.janet" src janet

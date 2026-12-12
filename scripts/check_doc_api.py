@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""Fail when a public entry point is missing from the API reference."""
+
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+INCLUDE = ROOT / "include" / "capnp-janet"
+REFERENCE = ROOT / "docs" / "orgmode" / "reference.org"
+JANET = ROOT / "src" / "janet_mod.c"
+
+
+def strip_test_hooks(text):
+    lines = text.splitlines(keepends=True)
+    out = []
+    skipping = False
+    depth = 0
+    for line in lines:
+        stripped = line.strip()
+        if not skipping and stripped.startswith("#ifdef CAPNP_JANET_TEST_HOOKS"):
+            skipping = True
+            depth = 1
+            continue
+        if skipping:
+            if stripped.startswith("#if"):
+                depth += 1
+            elif stripped.startswith("#endif"):
+                depth -= 1
+                if depth == 0:
+                    skipping = False
+            continue
+        out.append(line)
+    return "".join(out)
+
+
+def c_names():
+    found = []
+    pattern = re.compile(
+        r"(?:CAPNP_JANET_EXPORT|static inline)\b[^;{]*?\b(capnp_[A-Za-z0-9_]+)\s*\("
+    )
+    for path in sorted(INCLUDE.glob("*.h")):
+        for match in pattern.finditer(path.read_text()):
+            name = match.group(1)
+            if name not in found:
+                found.append(name)
+    return found
+
+
+def janet_names():
+    text = strip_test_hooks(JANET.read_text())
+    start = text.find("static const JanetReg capnp_cfuns[]")
+    end = text.find("{NULL, NULL, NULL}", start)
+    if start < 0 or end < 0:
+        raise SystemExit("could not find capnp_cfuns")
+    return re.findall(r'\{"([a-z0-9?-]+)",\s*cfun_', text[start:end])
+
+
+def method_names():
+    text = JANET.read_text()
+    found = []
+    for block in re.findall(
+        r"static const JanetMethod \w+\[\] = \{(.*?)\};", text, re.S
+    ):
+        for name in re.findall(r'\{"([a-z0-9?-]+)"', block):
+            if name not in found:
+                found.append(name)
+    return found
+
+
+CLAIM_FILES = (
+    "docs/orgmode/guide.org",
+    "docs/orgmode/reference.org",
+    "docs/orgmode/parity.org",
+    "docs/orgmode/wire.org",
+    "docs/orgmode/contributing.org",
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/source/llms.txt",
+    "docs/source/llms-full.txt",
+    "interop/README.md",
+)
+
+# Old sentences the pages used to state. A regression of any one fails the check.
+FORBIDDEN = (
+    "do not upgrade",
+    "do **not** upgrade",
+    "no orphans yet",
+    "Orphans are not implemented",
+    "capnp/build-demo",
+    "Public headers under `src/`",
+    "An offset past the data section",
+    "not a whole word",
+    "longer than =CAPNP_RPC_MAX_HOST=",
+    "Nesting deeper than 64 while encoding or decoding",
+    "add(-20, 22)",
+    "C++ 1.4.0 rejects that store",
+    "A length below 8 bytes",
+    "A chain of 33 nested objects decodes",
+    "The traversal charge is one word tighter",
+    "Decode of 34 nested objects",
+    "Null pointers are removed",
+    "Null pointer slots are removed",
+    "is one word tighter",
+    "is one word looser",
+    "canonicalizes here and in C++ 1.4.0",
+    "EzRpcServer",
+    "one-word struct",
+    "outer struct fill it",
+    "a value in the next four",
+)
+
+# Corrected claims. Each must stay in the named page.
+REQUIRED = (
+    ("docs/orgmode/guide.org", "A void element becomes an empty struct"),
+    ("docs/orgmode/guide.org", "A bit list returns =CAPNP_ERR_KIND="),
+    ("docs/orgmode/wire.org", "A =List(Void)= upgrades to empty structs"),
+    ("docs/orgmode/wire.org", "=CAPNP_ERR_KIND= from =capnp_list_get_struct="),
+    ("docs/orgmode/parity.org", "Void upgrades to an empty struct"),
+    ("docs/orgmode/reference.org", "capnp_builder_disown"),
+    ("docs/orgmode/contributing.org", "=include/capnp-janet/="),
+    ("CONTRIBUTING.md", "`include/capnp-janet/`"),
+    ("docs/orgmode/reference.org", "A chain of 33 empty objects decodes"),
+    ("docs/orgmode/reference.org", "A chain of 34 empty objects returns =CAPNP_ERR_KIND="),
+    ("docs/orgmode/reference.org", "A leaf ={\"v\":1}= decodes in a chain of 32 objects"),
+    ("docs/orgmode/reference.org", "json: ?v?:1"),
+    ("docs/orgmode/reference.org", "A length of 0 returns =CAPNP_OK="),
+    ("docs/orgmode/reference.org", "Lengths 1 through 7 return =CAPNP_ERR_FRAMING="),
+    ("docs/orgmode/reference.org", "Nine zero bytes return =CAPNP_OK="),
+    ("docs/orgmode/reference.org", "An =nsegs= of 0 returns =CAPNP_ERR_FRAMING="),
+    ("docs/orgmode/reference.org", "A host name of 64 bytes or longer"),
+    ("docs/orgmode/reference.org", "past the data section returns =CAPNP_OK="),
+    ("docs/orgmode/parity.org", "8388606"),
+    ("docs/orgmode/parity.org", "8388605"),
+    ("docs/orgmode/parity.org", "8388603"),
+    ("docs/orgmode/parity.org", "8388601"),
+    ("docs/orgmode/parity.org", "000000000000010001000000d8ffff03"),
+    ("docs/orgmode/parity.org", "00000000000001000100000007000000e8ffff0100000000"),
+    ("docs/orgmode/parity.org", "360 elements"),
+    ("docs/orgmode/parity.org", "368 elements"),
+    ("docs/orgmode/parity.org", "344 elements"),
+    ("docs/orgmode/parity.org", "Length 46"),
+    ("docs/orgmode/parity.org", "traversal_left"),
+    (
+        "docs/orgmode/parity.org",
+        "The bytes are =01000000f0ffff03=. C++ 1.4.0 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes.",
+    ),
+    (
+        "docs/orgmode/parity.org",
+        "A root =List(Void)= of length 8388607 returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=. =AnyStruct::canonicalize= throws that schema mismatch.",
+    ),
+    (
+        "docs/orgmode/parity.org",
+        "The bytes are =0100000007000000f4ffff0100000000=. =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes.",
+    ),
+    (
+        "docs/orgmode/parity.org",
+        "A root zero-size composite of 8388606 elements returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=.",
+    ),
+    ("docs/orgmode/parity.org", "pointerwas expected"),
+    ("docs/orgmode/parity.org", "MessageReader::isCanonical"),
+    ("docs/orgmode/parity.org", "MessageBuilder::setRoot"),
+    ("docs/orgmode/parity.org", "add(20, 22)"),
+    ("docs/orgmode/guide.org", "interop/rpc_peer_server.c++"),
+    ("README.md", "one data word and one pointer word"),
+    ("docs/orgmode/guide.org", "use two of those words"),
+    ("docs/orgmode/guide.org", "at byte 4 of one data word"),
+    ("docs/orgmode/guide.org", "adds defaults and a union"),
+    ("docs/orgmode/parity.org", "StructBuilder::setDataField"),
+    ("docs/orgmode/guide.org", "000000000000020000000000000000000100000018000000"),
+    ("docs/orgmode/guide.org", "Trailing null pointer slots are truncated"),
+    ("docs/orgmode/reference.org", "000000000000020000000000000000000100000018000000"),
+    ("docs/orgmode/reference.org", "Trailing null pointer slots are truncated"),
+    ("docs/orgmode/reference.org", "A chain of 64 objects with that leaf"),
+    ("docs/orgmode/parity.org", "000000000100010000000000000000000100000007000000f0ffff0100000000"),
+    ("docs/orgmode/parity.org", "2752 elements"),
+    ("docs/orgmode/parity.org", "near zero-size composite of 45 elements"),
+    ("docs/orgmode/guide.org", "00000000000001000100000007000000f0ffff0100000000"),
+    ("docs/orgmode/wire.org", "whole number of words"),
+    ("README.md", "capnp_message_t message = {0}"),
+    ("README.md", "`List(Void)` upgrades to empty structs"),
+)
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+# Janet names are hyphenated, so a regex word boundary splits
+# capnp/init-struct from capnp/init-struct-list in the wrong place.
+# The name ends where the next character is outside this set.
+def janet_mentioned(doc, name):
+    return (
+        re.search(
+            r"(?<![A-Za-z0-9-])capnp/%s(?![A-Za-z0-9-])" % re.escape(name),
+            doc,
+        )
+        is not None
+    )
+
+
+def c_strings(data):
+    found = []
+    cur = bytearray()
+    for byte in data:
+        if 32 <= byte < 127:
+            cur.append(byte)
+            continue
+        if len(cur) >= 4:
+            found.append(bytes(cur))
+        cur.clear()
+    if len(cur) >= 4:
+        found.append(bytes(cur))
+    return found
+
+
+def fixture_problems():
+    path = ROOT / "test" / "fixtures" / "doc-bounds" / "node-request.bin"
+    problems = []
+    if not path.is_file():
+        return ["missing %s" % path]
+    data = path.read_bytes()
+    relative = b"test/fixtures/doc-bounds/node.capnp"
+    if relative not in data:
+        problems.append("fixture display name lost the relative path")
+    for item in c_strings(data):
+        if (
+            item.startswith(b"/")
+            or b"agent/" in item
+            or b"/home" in item
+            or b"/workspace" in item
+        ):
+            problems.append(
+                "fixture display name contains an absolute path: %s" % item.decode()
+            )
+    return problems
+
+
+def readme_goal_problems(text):
+    problems = []
+    start = text.find("**Explicit non-goals")
+    if start < 0:
+        return ["README.md is missing the non-goals heading"]
+    end = text.find("\nTests:", start)
+    section = text[start:] if end < 0 else text[start:end]
+    if "List(Void)" in section:
+        problems.append(
+            "README non-goals list includes List(Void), which does not refuse"
+        )
+    if "CAPNP_ERR_KIND" not in section:
+        problems.append("README non-goals list has no CAPNP_ERR_KIND refusal")
+    return problems
+
+
+# The peer's member declarations name the vat-network type and the RPC
+# system type. A 1.4.0 include tree, when one is present, is where the
+# class spellings are read. The docs have to carry both names.
+PEER_TYPE_PAGES = (
+    "docs/orgmode/parity.org",
+    "docs/orgmode/guide.org",
+    "interop/README.md",
+    "docs/source/llms-full.txt",
+)
+
+CAPNP_14_INCLUDES = (
+    "/tmp/capnp-1.4.0/include",
+    "/tmp/capnproto-1.4.0/c++/src",
+    "/opt/capnp-1.4.0/include",
+    "/usr/local/include",
+)
+
+
+def peer_type_names():
+    path = ROOT / "interop" / "rpc_peer_server.c++"
+    text = path.read_text()
+    network = None
+    rpc = None
+    for line in text.splitlines():
+        match = re.search(
+            r"\bcapnp::([A-Za-z_][A-Za-z0-9_]*)\s+network\s*;", line
+        )
+        if match:
+            network = match.group(1)
+        if re.search(r"\brpc\s*;", line):
+            match = re.search(
+                r"\bcapnp::([A-Za-z_][A-Za-z0-9_]*)\s*<", line
+            )
+            if match:
+                rpc = match.group(1)
+    if not network or not rpc:
+        raise SystemExit("could not read peer types from %s" % path)
+    return network, rpc
+
+
+def capnp_14_include():
+    roots = []
+    env = os.environ.get("CAPNP_1_4_INCLUDE", "")
+    if env:
+        roots.append(pathlib.Path(env))
+    roots.extend(pathlib.Path(item) for item in CAPNP_14_INCLUDES)
+    for root in roots:
+        for common in (root / "capnp" / "common.h", root / "common.h"):
+            if not common.is_file():
+                continue
+            text = common.read_text(errors="replace")
+            major = re.search(r"#define\s+CAPNP_VERSION_MAJOR\s+1\b", text)
+            minor = re.search(r"#define\s+CAPNP_VERSION_MINOR\s+4\b", text)
+            if major and minor:
+                return common.parent
+    return None
+
+
+def header_class_spellings(names):
+    include = capnp_14_include()
+    if include is None:
+        return None
+    spellings = {}
+    for path in sorted(include.glob("*.h")):
+        text = path.read_text(errors="replace")
+        for match in re.finditer(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b", text):
+            spellings.setdefault(match.group(1), match.group(1))
+    resolved = []
+    for name in names:
+        spelling = spellings.get(name)
+        if spelling is None:
+            raise SystemExit(
+                "Cap'n Proto 1.4.0 headers do not declare class %s" % name
+            )
+        resolved.append(spelling)
+    return tuple(resolved)
+
+
+def documented_peer_types():
+    peer = peer_type_names()
+    headers = header_class_spellings(peer)
+    if headers is not None:
+        return headers
+    return peer
+
+
+def peer_claim_problems(texts):
+    problems = []
+    names = documented_peer_types()
+    for path in PEER_TYPE_PAGES:
+        text = flat(texts.get(path, ""))
+        for name in names:
+            if name not in text:
+                problems.append("%s is missing %r" % (path, name))
+    return problems
+
+
+def example_paths():
+    if len(sys.argv) == 1:
+        build = ROOT / "build"
+        return build / "hello", build / "wire_tour"
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: check_doc_api.py [hello wire_tour]")
+    return pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+
+
+def run_example(path):
+    if not path.is_file():
+        return "", "missing example program %s" % path
+    proc = subprocess.run(
+        [str(path)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return proc.stdout, "%s exited %d" % (path.name, proc.returncode)
+    return proc.stdout, None
+
+
+def number_word(token):
+    names = {
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+        "nine": 9,
+    }
+    if token.isdigit():
+        return int(token)
+    return names.get(token.lower())
+
+
+def printed_number(text, key):
+    match = re.search(r"(?<![A-Za-z0-9-])%s=(\d+)\b" % re.escape(key), text)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def compare_print(problems, label, text, key, token):
+    want = number_word(token)
+    got = printed_number(text, key)
+    if want is None:
+        problems.append("%s guide token %r has no word count" % (label, token))
+    elif got is None:
+        problems.append("%s printed no %s" % (label, key))
+    elif got != want:
+        problems.append(
+            "%s guide %s is %d and the example printed %d" % (label, key, want, got)
+        )
+
+
+def layout_problems(texts):
+    problems = []
+    guide = flat(texts.get("docs/orgmode/guide.org", ""))
+    hello = re.search(
+        r"examples/hello\.c\b.*?struct has (\w+) data word and (\w+) pointer word",
+        guide,
+    )
+    wire = re.search(
+        r"examples/wire_tour\.c\b.*?starts with a (\w+)-word first segment\."
+        r".*?use (\w+) of those words\."
+        r".*?child is (\w+) data words",
+        guide,
+    )
+    hello_bin, wire_bin = example_paths()
+    hello_out, hello_err = run_example(hello_bin)
+    wire_out, wire_err = run_example(wire_bin)
+    if hello_err:
+        problems.append(hello_err)
+    if wire_err:
+        problems.append(wire_err)
+    if hello is None:
+        problems.append("guide has no hello.c word counts")
+    elif hello_err is None:
+        compare_print(problems, "hello", hello_out, "data-words", hello.group(1))
+        compare_print(problems, "hello", hello_out, "pointer-words", hello.group(2))
+    if wire is None:
+        problems.append("guide has no wire_tour.c word counts")
+    elif wire_err is None:
+        compare_print(
+            problems, "wire_tour", wire_out, "first-segment-words", wire.group(1)
+        )
+        compare_print(problems, "wire_tour", wire_out, "used-words", wire.group(2))
+        compare_print(problems, "wire_tour", wire_out, "child-data-words", wire.group(3))
+    return problems
+
+
+def claim_problems(texts):
+    problems = []
+    for path, text in texts.items():
+        for phrase in FORBIDDEN:
+            if phrase in text:
+                problems.append("%s still says %r" % (path, phrase))
+    for path, phrase in REQUIRED:
+        text = flat(texts.get(path, ""))
+        if flat(phrase) not in text:
+            problems.append("%s is missing %r" % (path, phrase))
+    problems.extend(peer_claim_problems(texts))
+    return problems
+
+
+def main():
+    if not REFERENCE.is_file():
+        print("missing", REFERENCE, file=sys.stderr)
+        return 1
+    texts = {}
+    for rel in CLAIM_FILES:
+        path = ROOT / rel
+        if path.is_file():
+            texts[rel] = path.read_text()
+    problems = claim_problems(texts)
+    problems.extend(layout_problems(texts))
+    problems.extend(fixture_problems())
+    problems.extend(readme_goal_problems(texts.get("README.md", "")))
+    if problems:
+        print("doc claims failed:")
+        for problem in problems:
+            print(" ", problem)
+        return 1
+    doc = REFERENCE.read_text()
+    missing = []
+    for name in c_names():
+        if not re.search(r"\b%s\b" % re.escape(name), doc):
+            missing.append(name)
+    for name in janet_names():
+        if not janet_mentioned(doc, name):
+            missing.append("capnp/" + name)
+    # Removing the exact capnp/init-struct mentions must fail this check.
+    # capnp/init-struct-list still contains that string as a prefix.
+    stripped = re.sub(
+        r"(?<![A-Za-z0-9-])capnp/init-struct(?![A-Za-z0-9-])",
+        "capnp/removed-name",
+        doc,
+    )
+    if janet_mentioned(stripped, "init-struct"):
+        print(
+            "capnp/init-struct still matches after its own mentions are removed"
+        )
+        return 1
+    for name in method_names():
+        if "=%s=" % name not in doc:
+            missing.append("method %s" % name)
+    if missing:
+        print("API reference is missing %d names:" % len(missing))
+        for name in missing:
+            print(" ", name)
+        return 1
+    print(
+        "doc api: %d C names, %d Janet names, %d methods"
+        % (len(c_names()), len(janet_names()), len(method_names()))
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

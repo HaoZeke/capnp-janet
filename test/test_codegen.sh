@@ -226,6 +226,12 @@ if command -v janet >/dev/null 2>&1 && [[ -f "$MODULE" ]]; then
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_builder_smoke.janet"
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_consts.janet"
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_iface.janet"
+  cp "$ROOT/examples/note.capnp" "$ROOT/examples/item.capnp" "$TMP/"
+  capnp compile "-o$PLUGIN" note.capnp item.capnp
+  "${RUNTIME_ENV[@]}" janet "$ROOT/examples/arena.janet"
+  "${RUNTIME_ENV[@]}" janet "$ROOT/examples/write_note.janet"
+  "${RUNTIME_ENV[@]}" janet "$ROOT/examples/features.janet"
+  (cd "$ROOT" && "${RUNTIME_ENV[@]}" janet "$ROOT/examples/read_addressbook.janet")
 elif [[ "${CAPNP_JANET_NEED_MODULE:-}" == 1 ]]; then
   echo "FAIL: janet or $MODULE missing" >&2
   exit 1

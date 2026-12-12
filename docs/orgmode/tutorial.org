@@ -87,20 +87,10 @@ union). Packed and canonical goldens sit next to the unpacked =.bin=.
 
 * C embed
 
-#+begin_src c
-#include <capnp-janet/capnp_message.h>
-#include <capnp-janet/capnp_janet.h>
+=examples/hello.c= is a complete write and read. Embedders that
+amalgamate Janet call =capnp_janet_register(env)= after =janet_init=.
+Compiled =.jimage= packs cannot store the native =capnp/*= cfunctions.
+The host re-registers them, then unmarshals. See
+[[file:architecture.org][architecture]] and [[file:guide.org][the guide]].
 
-/* after janet_init(env): */
-capnp_janet_register(env);
-
-capnp_message_t msg = {0};
-capnp_message_view_flat(&msg, bytes, len);
-capnp_ptr_t root;
-capnp_root(&msg, &root);
-uint32_t id = capnp_get_u32(&root, 0, 0);
-#+end_src
-
-Link =libcapnp_janet= (pkg-config: =capnp-janet=). Compiled =.jimage=
-packs cannot store the native =capnp/*= CFUNS; the host re-registers
-them, then unmarshals. See [[file:architecture.org][architecture]].
+#+INCLUDE: "../../examples/hello.c" src c
