@@ -122,7 +122,8 @@ connection goes away or is passed to =capnp_rpc_init= again.
   Writes a new stream frame of the segments currently viewed. Returns
   =CAPNP_ERR_ARG= when =m= has no segments.
 - =capnp_root= :: =int capnp_root(capnp_message_t *m, capnp_ptr_t *out)=.
-  Resolves the pointer at word 0 of segment 0. A bad root returns
+  Resolves the pointer at word 0 of segment 0. A message with no
+  segments returns =CAPNP_ERR_ARG=. A bad root returns
   =CAPNP_ERR_DEPTH= or =CAPNP_ERR_TRAVERSAL=. It can also return
   =CAPNP_ERR_BOUNDS= or =CAPNP_ERR_SEGMENT=. It can also return
   =CAPNP_ERR_KIND=.
