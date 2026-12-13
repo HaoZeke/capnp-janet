@@ -187,6 +187,10 @@ static int get_data_comp(capnp::MessageReader& r) {
 static int get_struct_at(capnp::MessageReader& r, int index) {
   auto root = r.getRoot<capnp::AnyStruct>();
   auto list = as_structs(root.getPointerSection()[0]);
+  /* operator[] requires index < size() through KJ_IREQUIRE, which only
+   * KJ_DEBUG builds keep. A release build reads past the list instead.
+   * The C reader keeps the check, so it is made here before nesting. */
+  KJ_REQUIRE((unsigned)index < list.size(), "index out-of-bounds");
   auto el = list[index];
   (void)el.getDataSection().size();
   return 0;

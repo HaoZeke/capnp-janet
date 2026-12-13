@@ -1604,22 +1604,17 @@ uint32_t capnp_list_len(const capnp_ptr_t *list) {
 }
 
 /* ListReader::getStructElement requires the list's nestingLimit above
- * zero and stores one less. getPointerElement does not. An in-range
- * composite element is filled here, one level down. Nesting already
- * zero returns CAPNP_ERR_DEPTH before the step check. Past the end,
- * capnp_list_get_composite checks a pointer word outside the segment
- * before the nesting failure. The pointer-element path below is
- * getPointerElement. */
+ * zero and stores one less. getPointerElement does not. An index past
+ * the end is CAPNP_ERR_BOUNDS for every element size, the check
+ * List::Reader::operator[] makes before either call. A composite
+ * element is filled here, one level down. Nesting already zero returns
+ * CAPNP_ERR_DEPTH before the step check. The pointer-element path
+ * below is getPointerElement. */
 int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
   if (!list || !out || list->kind != CAPNP_PK_LIST)
     return CAPNP_ERR_KIND;
-  /* Past the end of a composite list the pointer-word check runs before
-   * nesting. Every other element size is a plain bounds failure. */
-  if (index >= list->count) {
-    if (list->esize == CAPNP_SZ_COMPOSITE)
-      return capnp_list_get_composite(list, index, out);
+  if (index >= list->count)
     return CAPNP_ERR_BOUNDS;
-  }
   if (list->esize == CAPNP_SZ_PTR) {
     size_t word;
     if (index > SIZE_MAX - list->word)
@@ -1634,12 +1629,12 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
      * pointer word fits, so that product needs no second overflow
      * walk. Nesting already zero returns before the step check on a
      * list whose span check has not run. */
-    if (list->body_byte != 0 && index < list->count)
+    if (list->body_byte != 0)
       start = list->word + (size_t)index * list->step_words;
     else {
       size_t delta;
       if (list->depth_left <= 0)
-        return capnp_list_get_composite(list, index, out);
+        return nest_struct_fail(list);
       if (list->step_words != 0 &&
           (size_t)index > SIZE_MAX / list->step_words)
         return CAPNP_ERR_BOUNDS;
@@ -1649,7 +1644,7 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
       start = list->word + delta;
     }
     if (list->depth_left <= 0)
-      return capnp_list_get_composite(list, index, out);
+      return nest_struct_fail(list);
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT,
              list->depth_left - 1);
     out->dwords = list->dwords;
@@ -1838,18 +1833,21 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
 
   if (!list || !out || list->kind != CAPNP_PK_LIST)
     return CAPNP_ERR_KIND;
-  /* A pointer word that does not fit in the segment returns
+  /* List::Reader::operator[] requires index < size() before it calls
+   * getStructElement, which has no bounds check of its own. Release
+   * C++ builds compile that check out and read past the list, so an
+   * index past the end is CAPNP_ERR_BOUNDS here, before nesting.
+   * A pointer word that does not fit in the segment returns
    * CAPNP_ERR_BOUNDS before the nesting check and before that word is
    * read. A data or bit element whose byte sits past the segment is
    * still returned. The later read uses the caller default.
    * getStructElement requires nestingLimit above zero through
-   * KJ_REQUIRE. The function has no index bounds check. KJ_DASSERT
-   * checks that the element bit offset is byte aligned, and that
-   * assert is active only in KJ_DEBUG builds. An in-segment index
-   * past the end is still returned. Bit element i starts at byte i/8
-   * of the list body. The section is one bit, so offset 0 is the low
-   * bit of that byte. Indices that share a byte share that bit. The
-   * failure returns through nest_struct_fail and does not resume. */
+   * KJ_REQUIRE. Bit element i starts at byte i/8 of the list body.
+   * The section is one bit, so offset 0 is the low bit of that byte.
+   * Indices that share a byte share that bit. The failure returns
+   * through nest_struct_fail and does not resume. */
+  if (index >= list->count)
+    return CAPNP_ERR_BOUNDS;
   /* A composite element's pointer section is checked here. A pointer
    * word outside the segment returns CAPNP_ERR_BOUNDS before nesting
    * and before that word is read. */
@@ -1858,10 +1856,10 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
     uint16_t pwords = list->pwords;
     /* ListReader::getStructElement: index * step, then nestingLimit - 1.
      * readListPointer already bounds-checked the span, recorded in
-     * body_byte. An in-range element of that list skips the segment
-     * walk. Any other element still checks the pointer word before
+     * body_byte, so an element of that list skips the segment walk.
+     * A list without that record still checks the pointer word before
      * nesting, and a word outside the segment is BOUNDS. */
-    if (list->body_byte != 0 && index < list->count) {
+    if (list->body_byte != 0) {
       start = list->word + (size_t)index * list->step_words;
     } else {
       size_t nwords, step, delta, ptr_at;

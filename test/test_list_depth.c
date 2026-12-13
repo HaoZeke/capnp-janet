@@ -976,8 +976,8 @@ static void test_depth_left_and_data(void) {
   CHECK(capnp_load_fault(&m).what == CAPNP_FAULT_DEPTH, "depth fault");
   CHECK(capnp_list_getp(&list, 0, &el) == oracle_col("data_comp", 2, 2),
         "composite getp at 0");
-  CHECK(oracle_col("data_comp_i1", 2, 2) == CAPNP_ERR_DEPTH,
-        "index 1 oracle is depth");
+  CHECK(oracle_col("data_comp_i1", 2, 2) == CAPNP_ERR_BOUNDS,
+        "index 1 oracle is bounds");
   CHECK(capnp_list_get_struct(&list, 1, &el) == oracle_col("data_comp_i1", 2, 2),
         "index 1 at nesting 0");
   CHECK(capnp_list_getp(&list, 1, &el) == oracle_col("data_comp_i1", 2, 2),
@@ -996,9 +996,16 @@ static void test_depth_left_and_data(void) {
   CHECK(capnp_list_getp(&list, 0, &el) == CAPNP_OK, "getp at 3");
   CHECK(el.depth_left == 0, "getp element depth_left 0");
   CHECK(capnp_get_u64(&el, 0, 0) == 1, "element data");
-  CHECK(oracle_col("data_comp_i1", 3, 2) == CAPNP_OK, "index 1 oracle succeeds");
+  CHECK(oracle_col("data_comp_i1", 3, 2) == CAPNP_ERR_BOUNDS,
+        "index 1 oracle is bounds with nesting left");
   CHECK(capnp_list_get_struct(&list, 1, &el) == oracle_col("data_comp_i1", 3, 2),
         "index 1 with nesting left");
+  CHECK(capnp_list_getp(&list, 1, &el) == oracle_col("data_comp_i1", 3, 2),
+        "composite getp index 1 with nesting left");
+  CHECK(capnp_list_get_struct(&list, 0xfffffffeu, &el) == CAPNP_ERR_BOUNDS,
+        "data-only composite index far past the end");
+  CHECK(capnp_list_getp(&list, 0xfffffffeu, &el) == CAPNP_ERR_BOUNDS,
+        "data-only composite getp far past the end");
   capnp_message_free(&m);
 
   CHECK(canon_of(s, 3, &out, &n) == oracle_col("data_comp", 3, 0), "canon at 3");
@@ -1033,8 +1040,8 @@ static void test_depth_left_and_data(void) {
   CHECK(capnp_root(&m, &root) == CAPNP_OK, "empty root");
   CHECK(capnp_getp(&root, 0, &list) == CAPNP_OK, "empty list");
   CHECK(capnp_list_len(&list) == 0, "empty count");
-  CHECK(oracle_col("empty_comp", 2, 2) == CAPNP_ERR_DEPTH,
-        "empty element oracle is depth");
+  CHECK(oracle_col("empty_comp", 2, 2) == CAPNP_ERR_BOUNDS,
+        "empty element oracle is bounds");
   CHECK(capnp_list_get_struct(&list, 0, &el) == oracle_col("empty_comp", 2, 2),
         "empty element at nesting 0");
   CHECK(capnp_list_getp(&list, 0, &el) == oracle_col("empty_comp", 2, 2),
@@ -1043,7 +1050,8 @@ static void test_depth_left_and_data(void) {
   open_msg(s, 3, &m);
   CHECK(capnp_root(&m, &root) == CAPNP_OK && capnp_getp(&root, 0, &list) == CAPNP_OK,
         "empty list at 3");
-  CHECK(oracle_col("empty_comp", 3, 2) == CAPNP_OK, "empty element oracle succeeds");
+  CHECK(oracle_col("empty_comp", 3, 2) == CAPNP_ERR_BOUNDS,
+        "empty element oracle is bounds with nesting left");
   CHECK(capnp_list_get_struct(&list, 0, &el) == oracle_col("empty_comp", 3, 2),
         "empty element with nesting left");
   capnp_message_free(&m);
@@ -1102,13 +1110,19 @@ static void test_depth_left_and_data(void) {
   CHECK(capnp_list_get_struct(&list, 0, &el) == oracle_col("bit_list", 3, 2),
         "bit element with nesting left");
   CHECK(el.kind == CAPNP_PK_STRUCT && el.data_bits == 1, "one-bit struct");
-  /* Index 64 addresses a byte past this three-word segment. The struct
-   * is still returned. The bit read uses the caller default and does
-   * not touch that byte. */
-  CHECK(capnp_list_get_struct(&list, 64, &el) == CAPNP_OK,
-        "bit index past the segment still returns");
+  CHECK(capnp_list_get_struct(&list, 1, &el) == CAPNP_ERR_BOUNDS,
+        "bit index past the end");
+  CHECK(capnp_list_get_struct(&list, 64, &el) == CAPNP_ERR_BOUNDS,
+        "bit index past the end and the segment");
+  /* With the count widened by hand, index 64 is in range but addresses
+   * a byte past this three-word segment. The struct is still returned.
+   * The bit read uses the caller default and does not touch that byte. */
   {
+    capnp_ptr_t wide = list;
     int d;
+    wide.count = 65;
+    CHECK(capnp_list_get_struct(&wide, 64, &el) == CAPNP_OK,
+          "bit element past the segment still returns");
     for (d = 0; d < 2; d++)
       CHECK(capnp_get_bool(&el, 0, d) == d, "unreadable bit returns the caller default");
   }

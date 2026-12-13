@@ -146,29 +146,31 @@ CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t ind
  * low bit of that byte. Indices that share a byte share that bit.
  * Caller default 0 and caller default 1 both return that wire bit.
  *
+ * An index past the end returns CAPNP_ERR_BOUNDS from
+ * capnp_list_get_struct and capnp_list_getp for every element size,
+ * before the nesting check. Cap'n Proto 1.4.0 List::Reader::operator[]
+ * makes that check through KJ_IREQUIRE, which release builds compile
+ * out, and getStructElement itself has no index bounds check.
+ *
  * capnp_list_get_struct of a composite element returns CAPNP_ERR_BOUNDS
  * when that element's pointer word sits outside the segment, before the
  * nesting check and before the word is read. An in-range composite
  * capnp_list_getp checks nesting first and returns the struct. On a
  * one-word segment whose composite element has one data word and one
  * pointer word, depth_left 5 returns 0 and depth_left 0 returns
- * CAPNP_ERR_DEPTH. An index past the end of that composite returns
- * CAPNP_ERR_BOUNDS from both calls. A data or bit element whose byte
- * sits past the segment is still returned. The later read uses the
- * caller default. When the pointer word sits inside the segment,
- * capnp_list_get_struct checks nesting before the index and before the
- * element size. capnp_list_get_struct returns CAPNP_ERR_DEPTH when the
- * list's depth_left is already zero, including a bit list and an
- * in-segment index past the end. When nesting remains, the struct's
- * depth_left is one less than the list's, and an in-segment index past
- * the end still returns that struct. Cap'n Proto 1.4.0 getStructElement
- * requires nestingLimit above zero through KJ_REQUIRE and has no index
- * bounds check. KJ_DASSERT checks that the element bit offset is byte
- * aligned, and that assert is active only in KJ_DEBUG builds. A bit
- * list checks nesting before the byte address. depth_left already zero
- * returns CAPNP_ERR_DEPTH, including a list whose word is SIZE_MAX.
- * With nesting left, a byte address that overflows size_t returns
- * CAPNP_ERR_BOUNDS.
+ * CAPNP_ERR_DEPTH. A data or bit element whose byte sits past the
+ * segment is still returned. The later read uses the caller default.
+ * When the pointer word sits inside the segment, capnp_list_get_struct
+ * checks nesting before the element size. capnp_list_get_struct returns
+ * CAPNP_ERR_DEPTH when the list's depth_left is already zero, including
+ * a bit list. When nesting remains, the struct's depth_left is one less
+ * than the list's. Cap'n Proto 1.4.0 getStructElement requires
+ * nestingLimit above zero through KJ_REQUIRE. KJ_DASSERT checks that the
+ * element bit offset is byte aligned, and that assert is active only in
+ * KJ_DEBUG builds. A bit list checks nesting before the byte address.
+ * depth_left already zero returns CAPNP_ERR_DEPTH, including a list
+ * whose word is SIZE_MAX. With nesting left, a byte address that
+ * overflows size_t returns CAPNP_ERR_BOUNDS.
  *
  * The depth_limit numbers below are for a list stored in a struct field.
  * A pointer list of one struct in that field returns CAPNP_ERR_DEPTH at

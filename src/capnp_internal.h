@@ -270,13 +270,6 @@ CAPNP_JANET_HIDDEN int capnp_list_get_elem_data(const capnp_ptr_t *list,
  * getStructElement, which would spend a level. */
 CAPNP_JANET_HIDDEN int capnp_composite_elem(const capnp_ptr_t *list,
                                             uint32_t index, capnp_ptr_t *out);
-/* Composite capnp_list_getp past the end, and the in-range nesting
- * failure. Past the end, a pointer word outside the segment is BOUNDS
- * before nesting. In range the caller fills the struct when nesting
- * remains. Defined in src/capnp_canonical.c. */
-CAPNP_JANET_HIDDEN int capnp_list_get_composite(const capnp_ptr_t *list,
-                                                uint32_t index,
-                                                capnp_ptr_t *out);
 /* Struct-element read with no nesting left. Defined in src/capnp_builder.c. */
 CAPNP_JANET_HIDDEN int nest_struct_fail(const capnp_ptr_t *list);
 /* List or AnyPointer element, followed once at the list's nesting limit.
