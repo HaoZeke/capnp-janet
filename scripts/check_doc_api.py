@@ -136,8 +136,19 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "8388605"),
     ("docs/orgmode/parity.org", "8388603"),
     ("docs/orgmode/parity.org", "8388601"),
-    ("docs/orgmode/parity.org", "000000000000010001000000d8ffff03"),
-    ("docs/orgmode/parity.org", "00000000000001000100000007000000e8ffff0100000000"),
+    ("docs/orgmode/parity.org", "Length 8388603 returns =CAPNP_ERR_TRAVERSAL="),
+    (
+        "docs/orgmode/parity.org",
+        "A double-far zero-size composite of 8388602 elements returns =CAPNP_ERR_TRAVERSAL=",
+    ),
+    (
+        "docs/orgmode/parity.org",
+        "A double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL=",
+    ),
+    (
+        "docs/orgmode/parity.org",
+        "Length 46 returns 0 from =capnp_canonicalize=. The bytes are =00000000000001000100000070010000=",
+    ),
     ("docs/orgmode/parity.org", "360 elements"),
     ("docs/orgmode/parity.org", "368 elements"),
     ("docs/orgmode/parity.org", "344 elements"),

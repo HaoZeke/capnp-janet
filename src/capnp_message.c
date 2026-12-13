@@ -1084,6 +1084,246 @@ capnp_struct_pads(const capnp_ptr_t *node) {
   return 0;
 }
 
+static void acc_add(uint64_t *dst, uint64_t n) {
+  if (n > UINT64_MAX - *dst)
+    *dst = UINT64_MAX;
+  else
+    *dst += n;
+}
+
+/* followFars for the canonicalize size walk. The pad is charged and is
+ * not added to the word count totalSize later unreads. */
+static int canon_follow(capnp_message_t *m, uint32_t seg, size_t pword,
+                        uint64_t w, uint64_t *tag, uint32_t *oseg,
+                        size_t *oword) {
+  uint32_t tseg, toff, cseg;
+  int two;
+  size_t pad;
+  uint64_t landing, tg;
+  if (capnp_wp_kind(w) != CAPNP_WK_FAR) {
+    if (seg >= m->nsegs)
+      return CAPNP_ERR_SEGMENT;
+    *oword = check_off(m, seg, (int64_t)pword + 1, capnp_wp_offset(w));
+    *tag = w;
+    *oseg = seg;
+    return CAPNP_OK;
+  }
+  tseg = capnp_wp_far_seg(w);
+  toff = capnp_wp_far_off(w);
+  two = capnp_wp_far_two(w);
+  pad = two ? 2u : 1u;
+  if (seg_unread(m, tseg))
+    return CAPNP_ERR_IO;
+  if (tseg >= m->nsegs || m->segs[tseg].words == 0) {
+    fault_set(m, CAPNP_FAULT_SEGMENT, 0, 0, 0);
+    return CAPNP_ERR_BOUNDS;
+  }
+  if ((size_t)toff > m->segs[tseg].words ||
+      pad > m->segs[tseg].words - (size_t)toff) {
+    fault_set(m, CAPNP_FAULT_FAR, 0, 0, 0);
+    return CAPNP_ERR_BOUNDS;
+  }
+  if (charge(m, pad))
+    return CAPNP_ERR_TRAVERSAL;
+  landing = read_word(m, tseg, toff);
+  if (!two) {
+    if (capnp_wp_kind(landing) == CAPNP_WK_FAR) {
+      fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, CAPNP_WK_FAR);
+      return CAPNP_ERR_KIND;
+    }
+    *oword = check_off(m, tseg, (int64_t)toff + 1, capnp_wp_offset(landing));
+    *tag = landing;
+    *oseg = tseg;
+    return CAPNP_OK;
+  }
+  tg = read_word(m, tseg, (size_t)toff + 1u);
+  cseg = capnp_wp_far_seg(landing);
+  if (seg_unread(m, cseg))
+    return CAPNP_ERR_IO;
+  if (cseg >= m->nsegs || m->segs[cseg].words == 0) {
+    fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
+    return cseg >= m->nsegs ? CAPNP_ERR_SEGMENT : CAPNP_ERR_BOUNDS;
+  }
+  if (capnp_wp_kind(landing) != CAPNP_WK_FAR) {
+    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, capnp_wp_kind(landing));
+    return CAPNP_ERR_KIND;
+  }
+  *tag = tg;
+  *oseg = cseg;
+  *oword = check_off(m, cseg, 0, (int64_t)capnp_wp_far_off(landing));
+  return CAPNP_OK;
+}
+
+/* checkObject: an object past the segment spends nothing. A traversal
+ * miss spends nothing for the failing amount. */
+static int canon_span(capnp_message_t *m, uint32_t seg, size_t word, size_t n,
+                      int what, int k) {
+  if (seg >= m->nsegs)
+    return CAPNP_ERR_SEGMENT;
+  if (n == 0 ? word > m->segs[seg].words
+             : word >= m->segs[seg].words || n > m->segs[seg].words - word) {
+    fault_set(m, what, 0, 0, k);
+    return CAPNP_ERR_BOUNDS;
+  }
+  return charge(m, n);
+}
+
+/* WireHelpers::totalSize of one pointer word. `depth` is the nesting
+ * limit still available, the value StructReader stores. A null pointer
+ * returns before that check. The word count written to `out` is what
+ * unread gives back. It does not include a far pad. */
+static int canon_from_word(capnp_message_t *m, uint32_t seg, size_t pword,
+                           uint64_t w, int depth, uint64_t *out) {
+  uint64_t tag, tword, actual, sum, sub;
+  uint32_t oseg, count, elems, step, i;
+  size_t oword, words = 0;
+  int kind, es, rc;
+  uint16_t dw, pw, j;
+  *out = 0;
+  if (w == 0)
+    return CAPNP_OK;
+  if (depth <= 0) {
+    fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+    return CAPNP_ERR_DEPTH;
+  }
+  depth--;
+  if ((rc = canon_follow(m, seg, pword, w, &tag, &oseg, &oword)))
+    return rc;
+  kind = capnp_wp_kind(tag);
+  if (kind == CAPNP_WK_STRUCT) {
+    dw = capnp_wp_struct_dwords(tag);
+    pw = capnp_wp_struct_pwords(tag);
+    words = (size_t)dw + (size_t)pw;
+    if ((rc = canon_span(m, oseg, oword, words, CAPNP_FAULT_STRUCT_OOB, 0)))
+      return rc;
+    sum = words;
+    if (pw && oword > SIZE_MAX - (size_t)dw)
+      return CAPNP_ERR_BOUNDS;
+    for (j = 0; j < pw; j++) {
+      size_t cw = oword + (size_t)dw + (size_t)j;
+      uint64_t child = read_word(m, oseg, cw);
+      sub = 0;
+      if ((rc = canon_from_word(m, oseg, cw, child, depth, &sub)))
+        return rc;
+      acc_add(&sum, sub);
+    }
+    *out = sum;
+    return CAPNP_OK;
+  }
+  if (kind == CAPNP_WK_CAP) {
+    if ((uint32_t)tag == CAPNP_WK_CAP)
+      return CAPNP_OK;
+    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, kind);
+    return CAPNP_ERR_KIND;
+  }
+  if (kind != CAPNP_WK_LIST) {
+    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, kind);
+    return CAPNP_ERR_KIND;
+  }
+  es = capnp_wp_list_esize(tag);
+  count = capnp_wp_list_count(tag);
+  /* Void has no body. amplifiedRead of the element count happens in
+   * copyPointer, not in totalSize. */
+  if (es == CAPNP_SZ_VOID)
+    return CAPNP_OK;
+  if (es == CAPNP_SZ_PTR) {
+    if ((rc = canon_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es)))
+      return rc;
+    sum = count;
+    for (i = 0; i < count; i++) {
+      size_t cw = oword + (size_t)i;
+      uint64_t child = read_word(m, oseg, cw);
+      if (child == 0)
+        continue;
+      sub = 0;
+      if ((rc = canon_from_word(m, oseg, cw, child, depth, &sub)))
+        return rc;
+      acc_add(&sum, sub);
+    }
+    *out = sum;
+    return CAPNP_OK;
+  }
+  if (es != CAPNP_SZ_COMPOSITE) {
+    if (list_body_words(es, count, &words))
+      return CAPNP_ERR_KIND;
+    if ((rc = canon_span(m, oseg, oword, words, CAPNP_FAULT_LIST_OOB, es)))
+      return rc;
+    *out = words;
+    return CAPNP_OK;
+  }
+  if ((uint64_t)count + 1u > SIZE_MAX)
+    return CAPNP_ERR_BOUNDS;
+  if ((rc = canon_span(m, oseg, oword, (size_t)count + 1u, CAPNP_FAULT_LIST_OOB,
+                       es)))
+    return rc;
+  tword = read_word(m, oseg, oword);
+  if (capnp_wp_kind(tword) != CAPNP_WK_STRUCT) {
+    fault_set(m, CAPNP_FAULT_TAG, 0, 0, capnp_wp_kind(tword));
+    return CAPNP_ERR_KIND;
+  }
+  elems = ((uint32_t)tword >> 2) & 0x1fffffffu;
+  dw = capnp_wp_struct_dwords(tword);
+  pw = capnp_wp_struct_pwords(tword);
+  step = (uint32_t)dw + (uint32_t)pw;
+  if (step != 0 && (uint64_t)elems > UINT64_MAX / step) {
+    fault_set(m, CAPNP_FAULT_OVERRUN, UINT64_MAX, count, 0);
+    return CAPNP_ERR_BOUNDS;
+  }
+  actual = (uint64_t)step * (uint64_t)elems;
+  if (actual > (uint64_t)count) {
+    fault_set(m, CAPNP_FAULT_OVERRUN, actual, count, 0);
+    return CAPNP_ERR_BOUNDS;
+  }
+  /* The claimed word count was charged. The count given back is the
+   * tag plus the elements a copy keeps. Slack stays spent. A zero-size
+   * element does not walk the element count. */
+  sum = actual + 1u;
+  if (pw && elems) {
+    if (oword > SIZE_MAX - 1u - (size_t)dw)
+      return CAPNP_ERR_BOUNDS;
+    for (i = 0; i < elems; i++) {
+      size_t base = oword + 1u + (size_t)i * (size_t)step + (size_t)dw;
+      for (j = 0; j < pw; j++) {
+        size_t cw = base + (size_t)j;
+        uint64_t child = read_word(m, oseg, cw);
+        if (child == 0)
+          continue;
+        sub = 0;
+        if ((rc = canon_from_word(m, oseg, cw, child, depth, &sub)))
+          return rc;
+        acc_add(&sum, sub);
+      }
+    }
+  }
+  *out = sum;
+  return CAPNP_OK;
+}
+
+int capnp_canon_account(const capnp_ptr_t *node) {
+  capnp_message_t *m;
+  uint64_t give, sub;
+  uint16_t i;
+  int rc;
+  if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
+    return CAPNP_OK;
+  m = node->msg;
+  give = (uint64_t)node->dwords + (uint64_t)node->pwords;
+  for (i = 0; i < node->pwords; i++) {
+    size_t pword = node->word + (size_t)node->dwords + (size_t)i;
+    uint64_t w;
+    if (bounds_word(m, node->seg, pword))
+      return CAPNP_ERR_BOUNDS;
+    w = read_word(m, node->seg, pword);
+    sub = 0;
+    rc = canon_from_word(m, node->seg, pword, w, node->depth_left, &sub);
+    if (rc)
+      return rc;
+    acc_add(&give, sub);
+  }
+  pads_add(m, give);
+  return CAPNP_OK;
+}
+
 /* True when the root pointer is a byte list, the wire form of Text and
  * Data. readTextPointer and readDataPointer do not consult nestingLimit,
  * and followFars does not add a check. Near, far, and double-far

@@ -11,11 +11,11 @@ Canonical form (=capnp_canonicalize=) matches
 =capnp convert binary:canonical= on AddressBook when
 =capnp_canonicalize= returns 0 and C++ 1.4.0 =AnyStruct::canonicalize=
 returns. At the default limit of 8388608 words, a near zero-size composite of
-8388604 elements with one trailing zero data word returns
-=CAPNP_ERR_TRAVERSAL=. C++ 1.4.0 =AnyStruct::canonicalize= returns
-=00000000000001000100000007000000f0ffff0100000000=. With
-=traversal_left= set to 48, a double-far body of 43 words returns 0
-here for every element size whose body is a whole number of words.
+8388604 elements with one trailing zero data word returns 0. The bytes
+are =00000000000001000100000007000000f0ffff0100000000=. C++ 1.4.0
+=AnyStruct::canonicalize= returns those bytes. With
+=traversal_left= set to 48, a double-far body of 43 words returns
+=CAPNP_ERR_TRAVERSAL= for every element size whose body is a whole number of words.
 C++ 1.4.0 =AnyStruct::canonicalize= throws =Exceeded message traversal
 limit= for that body.
 

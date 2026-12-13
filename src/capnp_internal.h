@@ -248,4 +248,13 @@ CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
  * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
 
+/* StructReader::totalSize, then unread, for capnp_canonicalize of a
+ * struct root. The struct body is counted and given back, including a
+ * trailing zero data word. Far landing pads are charged and are not
+ * part of that count, so they stay spent. A void list and a zero-size
+ * composite are not amplified here. copyPointer does that on the copy.
+ * A failure leaves every charge spent and skips the unread. A list
+ * root is not passed here. */
+CAPNP_JANET_HIDDEN int capnp_canon_account(const capnp_ptr_t *node);
+
 #endif

@@ -438,6 +438,14 @@ int capnp_canonicalize(const capnp_message_t *m, uint8_t **out,
     int rc = capnp_root(&mut, &root);
     if (rc)
       return rc;
+    /* AnyStruct::canonicalize calls totalSize before setStruct. A list
+     * root is MessageBuilder::setRoot of an AnyPointer, which does not
+     * take that path. */
+    if (root.kind == CAPNP_PK_STRUCT) {
+      rc = capnp_canon_account(&root);
+      if (rc)
+        return rc;
+    }
   }
   return canonicalize_root(&root, out, out_len);
 }

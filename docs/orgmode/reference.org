@@ -298,13 +298,13 @@ A struct with zero data words and two pointer slots, the first null
 and the second a =List(Void)= of length 3, canonicalizes to
 =000000000000020000000000000000000100000018000000=.
 =capnp_canonicalize= returns 0. C++ 1.4.0 =AnyStruct::canonicalize=
-returns those bytes. The read still charges a trailing zero data word.
-=capnp_root= charges the struct data words. C++ 1.4.0
-=StructReader::totalSize= unreads that struct body.
+returns those bytes. =capnp_root= charges the struct data words.
+=capnp_canonicalize= then follows =StructReader::totalSize=, which
+counts that struct body and unreads it.
 =setStructPointer= drops the trailing zeros before the child read. At the default limit of 8388608 words, a near zero-size composite of
-8388604 elements with one trailing zero data word returns
-=CAPNP_ERR_TRAVERSAL=. C++ 1.4.0 =AnyStruct::canonicalize= returns
-=00000000000001000100000007000000f0ffff0100000000=. Zero-size structs sit at offset -1.
+8388604 elements with one trailing zero data word returns 0. The bytes
+are =00000000000001000100000007000000f0ffff0100000000=. C++ 1.4.0
+=AnyStruct::canonicalize= returns those bytes. Zero-size structs sit at offset -1.
 =capnp_canonicalize= returns the raw segment bytes.
 =capnp_canonicalize_framed= adds the stream table.
 

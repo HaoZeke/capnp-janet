@@ -1,5 +1,7 @@
 /* Documented limits: framing, scalar stores, host length, JSON depth,
- * and canonical traversal by pointer shape.
+ * and canonical traversal by pointer shape. The canonical bytes and
+ * traversal results were produced by scripts/gen-canon-charge.sh
+ * against Cap'n Proto 1.4.0.
  */
 #include "harness.h"
 
@@ -314,25 +316,28 @@ static void test_canon(void) {
   static const uint8_t near_void_ok[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                           0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
                                           0xe8, 0xff, 0xff, 0x03};
+  static const uint8_t near_void_8388606[16] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0xf0, 0xff, 0xff, 0x03};
   static const uint8_t near_z_ok[24] = {
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
       0x07, 0x00, 0x00, 0x00, 0xf0, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
+  static const uint8_t near_z_8388605[24] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0x07, 0x00, 0x00, 0x00, 0xf4, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
   static const uint8_t dfar_8388602[16] = {
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
       0x01, 0x00, 0x00, 0x00, 0xd0, 0xff, 0xff, 0x03};
-  static const uint8_t dfar_8388603[16] = {
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
-      0x01, 0x00, 0x00, 0x00, 0xd8, 0xff, 0xff, 0x03};
   root_void(8388606u, CAPNP_OK, root_void_ok, sizeof root_void_ok);
   root_void(8388607u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   root_zcomp(8388605u, CAPNP_OK, root_z_ok, sizeof root_z_ok);
   root_zcomp(8388606u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   near_void(8388605u, CAPNP_OK, near_void_ok, sizeof near_void_ok);
-  near_void(8388606u, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  near_void(8388606u, CAPNP_OK, near_void_8388606, sizeof near_void_8388606);
   near_zcomp(8388604u, CAPNP_OK, near_z_ok, sizeof near_z_ok);
-  near_zcomp(8388605u, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  near_zcomp(8388605u, CAPNP_OK, near_z_8388605, sizeof near_z_8388605);
   dfar_void(8388602u, CAPNP_OK, dfar_8388602, sizeof dfar_8388602);
-  dfar_void(8388603u, CAPNP_OK, dfar_8388603, sizeof dfar_8388603);
+  dfar_void(8388603u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   dfar_void(8388604u, CAPNP_ERR_TRAVERSAL, NULL, 0);
 }
 
@@ -493,44 +498,53 @@ static void test_shapes(void) {
   static const uint8_t void45[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                     0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
                                     0x68, 0x01, 0x00, 0x00};
+  static const uint8_t void46[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                    0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                    0x70, 0x01, 0x00, 0x00};
   static const uint8_t data1_ok[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                       0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
                                       0xe0, 0xff, 0xff, 0x03};
+  static const uint8_t data1_8388605[16] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0xe8, 0xff, 0xff, 0x03};
+  static const uint8_t data1_8388606[16] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0xf0, 0xff, 0xff, 0x03};
   static const uint8_t z_8388601[24] = {
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
       0x07, 0x00, 0x00, 0x00, 0xe4, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
-  static const uint8_t z_8388602[24] = {
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-      0x07, 0x00, 0x00, 0x00, 0xe8, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
   static const uint8_t far336[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                     0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
                                     0x82, 0x0a, 0x00, 0x00};
-  static const uint8_t far344[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                    0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-                                    0xc2, 0x0a, 0x00, 0x00};
   static const uint8_t z44[24] = {
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
       0x07, 0x00, 0x00, 0x00, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  static const uint8_t z45[24] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0x07, 0x00, 0x00, 0x00, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  static const uint8_t trail_ok[24] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0x07, 0x00, 0x00, 0x00, 0xf0, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
   /* One trailing zero data word, then a zero-size composite of 8388604. */
   static const uint8_t trail[32] = {
       0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00,
       0xf0, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00};
-  static const uint8_t farbit[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                    0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-                                    0x01, 0x56, 0x00, 0x00};
-  static const uint8_t fartwo[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                    0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-                                    0x63, 0x05, 0x00, 0x00};
-  static const uint8_t farfour[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                     0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-                                     0xb4, 0x02, 0x00, 0x00};
-  static const uint8_t fareight[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  static const uint8_t farbit42[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                       0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-                                      0x5d, 0x01, 0x00, 0x00};
-  static const uint8_t farptr[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                    0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
-                                    0x5e, 0x01, 0x00, 0x00};
+                                      0x01, 0x54, 0x00, 0x00};
+  static const uint8_t fartwo42[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                      0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                      0x43, 0x05, 0x00, 0x00};
+  static const uint8_t farfour42[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                       0xa4, 0x02, 0x00, 0x00};
+  static const uint8_t fareight42[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                        0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                        0x55, 0x01, 0x00, 0x00};
+  static const uint8_t farptr42[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                      0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                      0x56, 0x01, 0x00, 0x00};
   capnp_segment_t trail_seg;
   near_sized("near byte 360", CAPNP_SZ_BYTE, 360, 45, 48, CAPNP_OK, byte360,
              sizeof byte360, 376);
@@ -550,38 +564,84 @@ static void test_shapes(void) {
              NULL, 0, 0);
   near_sized("near void 45", CAPNP_SZ_VOID, 45, 0, 48, CAPNP_OK, void45,
              sizeof void45, 16);
-  near_sized("near void 46", CAPNP_SZ_VOID, 46, 0, 48, CAPNP_ERR_TRAVERSAL,
-             NULL, 0, 0);
+  near_sized("near void 46", CAPNP_SZ_VOID, 46, 0, 48, CAPNP_OK, void46,
+             sizeof void46, 16);
   near_sized("near void 47", CAPNP_SZ_VOID, 47, 0, 48, CAPNP_ERR_TRAVERSAL,
              NULL, 0, 0);
   data1_void(8388604u, CAPNP_OK, data1_ok, sizeof data1_ok);
-  data1_void(8388605u, CAPNP_ERR_TRAVERSAL, NULL, 0);
-  data1_void(8388606u, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  data1_void(8388605u, CAPNP_OK, data1_8388605, sizeof data1_8388605);
+  data1_void(8388606u, CAPNP_OK, data1_8388606, sizeof data1_8388606);
   data1_void(8388607u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   dfar_zcomp(8388601u, CAPNP_OK, z_8388601, sizeof z_8388601);
-  dfar_zcomp(8388602u, CAPNP_OK, z_8388602, sizeof z_8388602);
+  dfar_zcomp(8388602u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   dfar_zcomp(8388603u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   dfar_bytes(336, 42, 48, CAPNP_OK, far336, sizeof far336, 352);
-  dfar_bytes(344, 43, 48, CAPNP_OK, far344, sizeof far344, 360);
+  dfar_bytes(344, 43, 48, CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
   dfar_bytes(352, 44, 48, CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
-  /* Each of these is 43 body words at traversal_left 48.
-   * One extra charged word on any element size returns traversal. */
-  dfar_body("double-far bit 2752", CAPNP_SZ_BIT, 2752, 43, 48, CAPNP_OK,
-            farbit, sizeof farbit, 360);
-  dfar_body("double-far two 172", CAPNP_SZ_TWO, 172, 43, 48, CAPNP_OK,
-            fartwo, sizeof fartwo, 360);
-  dfar_body("double-far four 86", CAPNP_SZ_FOUR, 86, 43, 48, CAPNP_OK,
-            farfour, sizeof farfour, 360);
-  dfar_body("double-far eight 43", CAPNP_SZ_EIGHT, 43, 43, 48, CAPNP_OK,
-            fareight, sizeof fareight, 360);
-  dfar_body("double-far ptr 43", CAPNP_SZ_PTR, 43, 43, 48, CAPNP_OK, farptr,
-            sizeof farptr, 360);
+  /* 42 body words succeed. 43 and 44 return traversal for every
+   * element size whose body is a whole number of words. */
+  dfar_body("double-far bit 2688", CAPNP_SZ_BIT, 2688, 42, 48, CAPNP_OK,
+            farbit42, sizeof farbit42, 352);
+  dfar_body("double-far bit 2752", CAPNP_SZ_BIT, 2752, 43, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far bit 2816", CAPNP_SZ_BIT, 2816, 44, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far two 168", CAPNP_SZ_TWO, 168, 42, 48, CAPNP_OK,
+            fartwo42, sizeof fartwo42, 352);
+  dfar_body("double-far two 172", CAPNP_SZ_TWO, 172, 43, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far two 176", CAPNP_SZ_TWO, 176, 44, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far four 84", CAPNP_SZ_FOUR, 84, 42, 48, CAPNP_OK,
+            farfour42, sizeof farfour42, 352);
+  dfar_body("double-far four 86", CAPNP_SZ_FOUR, 86, 43, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far four 88", CAPNP_SZ_FOUR, 88, 44, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far eight 42", CAPNP_SZ_EIGHT, 42, 42, 48, CAPNP_OK,
+            fareight42, sizeof fareight42, 352);
+  dfar_body("double-far eight 43", CAPNP_SZ_EIGHT, 43, 43, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far eight 44", CAPNP_SZ_EIGHT, 44, 44, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  dfar_body("double-far ptr 42", CAPNP_SZ_PTR, 42, 42, 48, CAPNP_OK, farptr42,
+            sizeof farptr42, 352);
+  dfar_body("double-far ptr 43", CAPNP_SZ_PTR, 43, 43, 48, CAPNP_ERR_TRAVERSAL,
+            NULL, 0, 0);
+  dfar_body("double-far ptr 44", CAPNP_SZ_PTR, 44, 44, 48, CAPNP_ERR_TRAVERSAL,
+            NULL, 0, 0);
   near_zcomp_lim(44, 48, CAPNP_OK, z44, sizeof z44);
-  near_zcomp_lim(45, 48, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  near_zcomp_lim(45, 48, CAPNP_OK, z45, sizeof z45);
+  {
+    /* Zero-size composites 40 through 50 at traversal_left 48.
+     * 40 through 45 return 0. 46 through 50 return traversal.
+     * The tag word is the element count shifted left by 2. */
+    static const uint8_t z40[24] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x07, 0x00, 0x00, 0x00, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    static const uint8_t z41[24] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x07, 0x00, 0x00, 0x00, 0xa4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    static const uint8_t z42[24] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x07, 0x00, 0x00, 0x00, 0xa8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    static const uint8_t z43[24] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x07, 0x00, 0x00, 0x00, 0xac, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    near_zcomp_lim(40, 48, CAPNP_OK, z40, sizeof z40);
+    near_zcomp_lim(41, 48, CAPNP_OK, z41, sizeof z41);
+    near_zcomp_lim(42, 48, CAPNP_OK, z42, sizeof z42);
+    near_zcomp_lim(43, 48, CAPNP_OK, z43, sizeof z43);
+    near_zcomp_lim(46, 48, CAPNP_ERR_TRAVERSAL, NULL, 0);
+    near_zcomp_lim(47, 48, CAPNP_ERR_TRAVERSAL, NULL, 0);
+    near_zcomp_lim(48, 48, CAPNP_ERR_TRAVERSAL, NULL, 0);
+    near_zcomp_lim(49, 48, CAPNP_ERR_TRAVERSAL, NULL, 0);
+    near_zcomp_lim(50, 48, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  }
   trail_seg.data = trail;
   trail_seg.words = 4;
   expect_lim("trailing zero data word composite 8388604", &trail_seg, 1,
-             8388608ull, CAPNP_ERR_TRAVERSAL, NULL, 0);
+             8388608ull, CAPNP_OK, trail_ok, sizeof trail_ok);
 }
 
 static int sink_send(void *ctx, const uint8_t *data, size_t len) {
