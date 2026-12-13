@@ -115,9 +115,9 @@ FORBIDDEN = (
 # Corrected claims. Each must stay in the named page.
 REQUIRED = (
     ("docs/orgmode/guide.org", "A void element becomes an empty struct"),
-    ("docs/orgmode/guide.org", "A bit list returns =CAPNP_ERR_KIND="),
+    ("docs/orgmode/guide.org", "A bit list returns =CAPNP_ERR_DEPTH="),
     ("docs/orgmode/wire.org", "A =List(Void)= upgrades to empty structs"),
-    ("docs/orgmode/wire.org", "=CAPNP_ERR_KIND= from =capnp_list_get_struct="),
+    ("docs/orgmode/wire.org", "byte i/8 of the list body"),
     ("docs/orgmode/parity.org", "Void upgrades to an empty struct"),
     ("docs/orgmode/reference.org", "capnp_builder_disown"),
     ("docs/orgmode/contributing.org", "=include/capnp-janet/="),

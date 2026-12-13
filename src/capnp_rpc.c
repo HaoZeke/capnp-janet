@@ -1291,7 +1291,7 @@ static int cx_abort(capnp_rpc_conn_t *c, const char *fmt, ...)
  * array the same way it sees a null one. */
 static int cx_segment(const capnp_message_t *m, uint32_t id)
 {
-  return id < m->nsegs && m->segs[id].words != 0;
+  return capnp_far_seg(m, id) == CAPNP_OK;
 }
 
 /* followFars for the pointer at word `at` of segment `seg`. 0 when `o`

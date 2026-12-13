@@ -10,6 +10,13 @@
 #include <string.h>
 #include <sys/mman.h>
 
+/* Zero nesting on a struct element. The success path of the struct
+ * read stays in the message file and this return stays here. */
+int nest_struct_fail(const capnp_ptr_t *list) {
+  capnp_load_set(list->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+  return CAPNP_ERR_DEPTH;
+}
+
 static size_t lim_words(const capnp_builder_t *b) {
   return b->max_seg_words ? b->max_seg_words : CAPNP_BUILDER_MAX_SEGMENT_WORDS;
 }

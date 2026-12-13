@@ -21,6 +21,18 @@
 #define CAPNP_JANET_HIDDEN
 #endif
 
+/* tryGetSegment. An id past the end and a zero-word segment are both
+ * nullptr. A single far throws expected segment != nullptr before the
+ * landing-pad bounds check. A double-far content segment throws
+ * expected newSegment != nullptr after that bounds check and before
+ * the pad kind check. The list-depth classifier maps both texts to
+ * CAPNP_ERR_KIND. Every far reader calls this one function. */
+static inline int capnp_far_seg(const capnp_message_t *m, uint32_t seg) {
+  if (!m || seg >= m->nsegs || m->segs[seg].words == 0)
+    return CAPNP_ERR_KIND;
+  return CAPNP_OK;
+}
+
 /* The params of a call whose content pointer rpc.c++ refuses: the method
  * is handed a null pointer into this message, and the first read through
  * it, whatever it asks for, sets `capnp_poison_read`. rpc.c++ throws from
@@ -143,13 +155,21 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
                                                      size_t len, uint8_t **out,
                                                      size_t *out_len,
                                                      int *soft);
-/* Canonical copy of @root, a struct or null, the way C++ `canonicalize`
- * copies: a corrupt pointer is written as null and sets *soft, and a
- * section is truncated by its raw words. The result may not be canonical
- * then; callers check. Fails with CAPNP_ERR_IO as above. */
+/* Canonical copy of @root, a struct, list, or null. A corrupt pointer is
+ * written as null and sets *soft, and a section is truncated by its raw
+ * words. The result may not be canonical then; callers check. A list root
+ * whose message depth_limit is zero returns CAPNP_ERR_DEPTH, as
+ * copyPointer does. Fails with CAPNP_ERR_IO as above. */
 CAPNP_JANET_HIDDEN int capnp_canonicalize_recover(const capnp_ptr_t *root,
                                                   uint8_t **out,
                                                   size_t *out_len, int *soft);
+
+/* Segment bytes of one pointer, with no segment table. keep_size 0
+ * trims like canonicalize. keep_size 1 keeps each struct's full size,
+ * which is the copy capnp_message_set_root_flat makes of a root. */
+CAPNP_JANET_HIDDEN int capnp_copy_ptr_segment(const capnp_ptr_t *src,
+                                              int keep_size, uint8_t **out,
+                                              size_t *out_len);
 
 /* Bytes read ahead of the frame being handled, as C++
  * BufferedMessageStream buffers them: `data[begin..end)` is unread. */
@@ -238,6 +258,32 @@ CAPNP_JANET_HIDDEN int capnp_get_struct_ptr(const capnp_ptr_t *s, uint16_t idx,
  * sizes are the upgrade readListPointer allows. */
 CAPNP_JANET_HIDDEN int capnp_get_struct_list(const capnp_ptr_t *s,
                                              uint16_t idx, capnp_ptr_t *out);
+
+/* List<Data> element. getPointerElement plus readDataPointer. A composite
+ * list is the upgrade of a pointer list and does not spend a struct
+ * nesting level. A null pointer yields a null address and length 0. */
+CAPNP_JANET_HIDDEN int capnp_list_get_elem_data(const capnp_ptr_t *list,
+                                                uint32_t index,
+                                                const uint8_t **out,
+                                                size_t *len);
+/* Composite element at the list's own nesting. Copy uses this instead of
+ * getStructElement, which would spend a level. */
+CAPNP_JANET_HIDDEN int capnp_composite_elem(const capnp_ptr_t *list,
+                                            uint32_t index, capnp_ptr_t *out);
+/* Composite capnp_list_getp past the end, and the in-range nesting
+ * failure. Past the end, a pointer word outside the segment is BOUNDS
+ * before nesting. In range the caller fills the struct when nesting
+ * remains. Defined in src/capnp_canonical.c. */
+CAPNP_JANET_HIDDEN int capnp_list_get_composite(const capnp_ptr_t *list,
+                                                uint32_t index,
+                                                capnp_ptr_t *out);
+/* Struct-element read with no nesting left. Defined in src/capnp_builder.c. */
+CAPNP_JANET_HIDDEN int nest_struct_fail(const capnp_ptr_t *list);
+/* List or AnyPointer element, followed once at the list's nesting limit.
+ * getPointerElement does not call getStructElement first. */
+CAPNP_JANET_HIDDEN int capnp_list_follow_elem(const capnp_ptr_t *list,
+                                              uint32_t index,
+                                              capnp_ptr_t *out);
 
 /* StructReader::totalSize, then the copy's amplification of pointers
  * the later read leaves closed. Bodies come back only when the size

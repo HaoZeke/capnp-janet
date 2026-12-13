@@ -508,6 +508,12 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
     out->pwords = pw;
     out->step_words = step;
     out->word = start + 1;
+    /* elems * step fits in the wire word count, and that count fits in
+     * the segment. Every in-range pointer word is inside this span.
+     * body_byte is the upgrade-view data offset, which a list leaves
+     * at zero. 1 records the span so getStructElement can skip the
+     * per-element segment walk. */
+    out->body_byte = 1;
     /* This span charge is copyPointer's boundsCheck of wordCount + 1.
      * A zero-size list then pays amplifiedRead of the element count. */
     if (copy_on(m))
@@ -620,16 +626,15 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
   if (kind == CAPNP_WK_FAR) {
     uint32_t tseg = capnp_wp_far_seg(w);
     uint32_t toff = capnp_wp_far_off(w);
-    int landing;
-    /* A segment of zero words is nullptr to tryGetSegment, the same as
-     * a segment id past the end. An unread segment stays an I/O miss. */
+    /* Single far. tryGetSegment yields nullptr for a missing id and for
+     * a zero-word segment. followFars throws expected segment != nullptr
+     * before the landing-pad bounds check. That text classifies as
+     * CAPNP_ERR_KIND. An unread segment stays an I/O miss. */
     if (seg_unread(m, tseg))
       return CAPNP_ERR_IO;
-    landing = (tseg >= m->nsegs || m->segs[tseg].words == 0);
-    if (landing) {
+    if ((rc = capnp_far_seg(m, tseg))) {
       fault_set(m, CAPNP_FAULT_SEGMENT, 0, 0, 0);
-      /* Unknown segment. tryGetSegment failed before any pad check. */
-      return CAPNP_ERR_BOUNDS;
+      return rc;
     }
     if (capnp_wp_far_two(w)) {
       uint64_t pad, tag;
@@ -648,9 +653,13 @@ static int resolve_word(capnp_message_t *m, uint32_t seg, size_t word,
       cseg = capnp_wp_far_seg(pad);
       if (seg_unread(m, cseg))
         return CAPNP_ERR_IO;
-      if (cseg >= m->nsegs || m->segs[cseg].words == 0)
-        { fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
-        return cseg >= m->nsegs ? CAPNP_ERR_SEGMENT : CAPNP_ERR_BOUNDS;
+      /* Double-far content segment. The pad bounds check has already
+       * passed. followFars throws expected newSegment != nullptr here,
+       * before the pad kind check. That text classifies as
+       * CAPNP_ERR_KIND. */
+      if ((rc = capnp_far_seg(m, cseg))) {
+        fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
+        return rc;
       }
       /* C++ ignores the pad's own double-far bit and the tag's offset.
        * The content word is checkOffset from the start of that segment. */
@@ -884,7 +893,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   pad = two ? 2u : 1u;
   if (seg_unread(m, tseg))
     return 1;
-  if (tseg >= m->nsegs || m->segs[tseg].words == 0)
+  if (capnp_far_seg(m, tseg))
     { fault_set(m, CAPNP_FAULT_SEGMENT, 0, 0, 0);
     return 1;
   }
@@ -913,7 +922,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   cseg = capnp_wp_far_seg(landing);
   if (seg_unread(m, cseg))
     return 1;
-  if (cseg >= m->nsegs || m->segs[cseg].words == 0)
+  if (capnp_far_seg(m, cseg))
     { fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
     return 1;
   }
@@ -1097,7 +1106,7 @@ static int canon_follow(capnp_message_t *m, uint32_t seg, size_t pword,
                         uint64_t w, uint64_t *tag, uint32_t *oseg,
                         size_t *oword) {
   uint32_t tseg, toff, cseg;
-  int two;
+  int two, rc;
   size_t pad;
   uint64_t landing, tg;
   if (capnp_wp_kind(w) != CAPNP_WK_FAR) {
@@ -1114,9 +1123,9 @@ static int canon_follow(capnp_message_t *m, uint32_t seg, size_t pword,
   pad = two ? 2u : 1u;
   if (seg_unread(m, tseg))
     return CAPNP_ERR_IO;
-  if (tseg >= m->nsegs || m->segs[tseg].words == 0) {
+  if ((rc = capnp_far_seg(m, tseg))) {
     fault_set(m, CAPNP_FAULT_SEGMENT, 0, 0, 0);
-    return CAPNP_ERR_BOUNDS;
+    return rc;
   }
   if ((size_t)toff > m->segs[tseg].words ||
       pad > m->segs[tseg].words - (size_t)toff) {
@@ -1140,9 +1149,9 @@ static int canon_follow(capnp_message_t *m, uint32_t seg, size_t pword,
   cseg = capnp_wp_far_seg(landing);
   if (seg_unread(m, cseg))
     return CAPNP_ERR_IO;
-  if (cseg >= m->nsegs || m->segs[cseg].words == 0) {
+  if ((rc = capnp_far_seg(m, cseg))) {
     fault_set(m, CAPNP_FAULT_SEGMENT2, 0, 0, 0);
-    return cseg >= m->nsegs ? CAPNP_ERR_SEGMENT : CAPNP_ERR_BOUNDS;
+    return rc;
   }
   if (capnp_wp_kind(landing) != CAPNP_WK_FAR) {
     fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, capnp_wp_kind(landing));
@@ -1454,6 +1463,25 @@ static int data_has_bytes(const capnp_ptr_t *s, uint32_t byte_offset,
   return abs + width <= seg_bytes;
 }
 
+/* An in-range bit still lives in a byte when the data section is shorter
+ * than that byte. The integer getters keep the short section unread.
+ * The byte has to sit in the segment, or the bit read returns the default. */
+static int bool_byte_in_seg(const capnp_ptr_t *s, uint32_t byte_offset) {
+  size_t abs, seg_bytes;
+  if (s && s->msg == &capnp_poison_msg)
+    capnp_poison_read = 1;
+  if (!s || !s->msg || s->kind != CAPNP_PK_STRUCT || s->seg >= s->msg->nsegs)
+    return 0;
+  if (s->word > SIZE_MAX / CAPNP_WORD_BYTES)
+    return 0;
+  abs = s->word * CAPNP_WORD_BYTES + (size_t)s->body_byte;
+  if (abs > SIZE_MAX - byte_offset)
+    return 0;
+  abs += byte_offset;
+  seg_bytes = s->msg->segs[s->seg].words * CAPNP_WORD_BYTES;
+  return abs < seg_bytes;
+}
+
 uint8_t capnp_get_u8(const capnp_ptr_t *s, uint32_t byte_offset, uint8_t dflt) {
   if (!data_has_bytes(s, byte_offset, 1))
     return dflt;
@@ -1512,7 +1540,7 @@ int capnp_get_bool(const capnp_ptr_t *s, uint32_t bit_offset, int dflt) {
   if (bit_offset >= data_bit_count(s))
     return dflt;
   byte_offset = bit_offset / 8u;
-  if (!data_has_bytes(s, byte_offset, 1))
+  if (!bool_byte_in_seg(s, byte_offset))
     return dflt;
   bit = (uint8_t)(1u << (bit_offset % 8u));
   return (data_bytes(s)[byte_offset] & bit) != 0;
@@ -1575,11 +1603,23 @@ uint32_t capnp_list_len(const capnp_ptr_t *list) {
   return list->count;
 }
 
+/* ListReader::getStructElement requires the list's nestingLimit above
+ * zero and stores one less. getPointerElement does not. An in-range
+ * composite element is filled here, one level down. Nesting already
+ * zero returns CAPNP_ERR_DEPTH before the step check. Past the end,
+ * capnp_list_get_composite checks a pointer word outside the segment
+ * before the nesting failure. The pointer-element path below is
+ * getPointerElement. */
 int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
   if (!list || !out || list->kind != CAPNP_PK_LIST)
     return CAPNP_ERR_KIND;
-  if (index >= list->count)
+  /* Past the end of a composite list the pointer-word check runs before
+   * nesting. Every other element size is a plain bounds failure. */
+  if (index >= list->count) {
+    if (list->esize == CAPNP_SZ_COMPOSITE)
+      return capnp_list_get_composite(list, index, out);
     return CAPNP_ERR_BOUNDS;
+  }
   if (list->esize == CAPNP_SZ_PTR) {
     size_t word;
     if (index > SIZE_MAX - list->word)
@@ -1588,15 +1628,30 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
     return resolve_ptr(list->msg, list->seg, word, list->depth_left, out);
   }
   if (list->esize == CAPNP_SZ_COMPOSITE) {
-    size_t delta;
-    if (list->step_words != 0 &&
-        (size_t)index > SIZE_MAX / list->step_words)
-      return CAPNP_ERR_BOUNDS;
-    delta = (size_t)index * list->step_words;
-    if (list->word > SIZE_MAX - delta)
-      return CAPNP_ERR_BOUNDS;
-    fill_obj(out, list->msg, list->seg, list->word + delta, CAPNP_PK_STRUCT,
-             list->depth_left);
+    size_t start;
+    /* ListReader::getStructElement multiplies the index by the step.
+     * A list whose span check passed already proved every in-range
+     * pointer word fits, so that product needs no second overflow
+     * walk. Nesting already zero returns before the step check on a
+     * list whose span check has not run. */
+    if (list->body_byte != 0 && index < list->count)
+      start = list->word + (size_t)index * list->step_words;
+    else {
+      size_t delta;
+      if (list->depth_left <= 0)
+        return capnp_list_get_composite(list, index, out);
+      if (list->step_words != 0 &&
+          (size_t)index > SIZE_MAX / list->step_words)
+        return CAPNP_ERR_BOUNDS;
+      delta = (size_t)index * list->step_words;
+      if (list->word > SIZE_MAX - delta)
+        return CAPNP_ERR_BOUNDS;
+      start = list->word + delta;
+    }
+    if (list->depth_left <= 0)
+      return capnp_list_get_composite(list, index, out);
+    fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT,
+             list->depth_left - 1);
     out->dwords = list->dwords;
     out->pwords = list->pwords;
     return CAPNP_OK;
@@ -1605,12 +1660,10 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
 }
 
 /*
- * List(Text) per https://capnproto.org/encoding.html:
- *   - Written as a pointer list (element size C=6); each element is a pointer
- *     to Text (List(UInt8) with trailing NUL counted on the wire).
- *   - A list of pointer values may also be *decoded* as a composite list of
- *     one-pointer, zero-data structs (schema evolution upgrade). Accept both
- *     when reading (same rule as Cap'n C++ / capnp-fortran).
+ * List(Text). A pointer list is getPointerElement, and the trailing
+ * NUL is checked here beside capnp_get_text. A composite list is the
+ * upgrade of that pointer list: the struct keeps the list's nesting,
+ * and the text is pointer 0.
  */
 int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index,
                         const char **out, size_t *len) {
@@ -1619,13 +1672,19 @@ int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index,
 
   if (!list || list->kind != CAPNP_PK_LIST)
     return CAPNP_ERR_KIND;
-
-  /* C=6 pointer list: resolve element pointer to the Text blob. */
   if (list->esize == CAPNP_SZ_PTR) {
     capnp_ptr_t holder = *list;
+    size_t word;
+    int depth;
     if (holder.depth_left < 1)
       holder.depth_left = 1;
-    rc = capnp_list_getp(&holder, index, &elem);
+    if (index >= holder.count)
+      return CAPNP_ERR_BOUNDS;
+    if (index > SIZE_MAX - holder.word)
+      return CAPNP_ERR_BOUNDS;
+    word = holder.word + index;
+    depth = holder.depth_left;
+    rc = resolve_ptr(holder.msg, holder.seg, word, depth, &elem);
     if (rc)
       return rc;
     if (elem.kind == CAPNP_PK_NULL) {
@@ -1639,19 +1698,26 @@ int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index,
       return text_from_bytes(&elem, out, len);
     return CAPNP_ERR_KIND;
   }
-
-  /* C=7 composite upgrade view: element is a struct; Text at pointer 0. */
+  /* Composite upgrade of a pointer list. The element keeps the list
+   * nesting. The struct-element level stays unused. */
   if (list->esize == CAPNP_SZ_COMPOSITE) {
-    rc = capnp_list_getp(list, index, &elem);
-    if (rc)
-      return rc;
-    if (elem.kind != CAPNP_PK_STRUCT)
-      return CAPNP_ERR_KIND;
+    size_t delta;
+    if (index >= list->count)
+      return CAPNP_ERR_BOUNDS;
+    if (list->step_words != 0 &&
+        (size_t)index > SIZE_MAX / list->step_words)
+      return CAPNP_ERR_BOUNDS;
+    delta = (size_t)index * list->step_words;
+    if (list->word > SIZE_MAX - delta)
+      return CAPNP_ERR_BOUNDS;
+    fill_obj(&elem, list->msg, list->seg, list->word + delta, CAPNP_PK_STRUCT,
+             list->depth_left);
+    elem.dwords = list->dwords;
+    elem.pwords = list->pwords;
     if (elem.pwords == 0)
       return CAPNP_ERR_KIND;
     return capnp_get_text(&elem, 0, out, len);
   }
-
   return CAPNP_ERR_KIND;
 }
 
@@ -1768,25 +1834,92 @@ int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t index, int dflt) {
 int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                           capnp_ptr_t *out) {
   size_t elem_bytes, abs_byte;
+  int depth;
 
   if (!list || !out || list->kind != CAPNP_PK_LIST)
     return CAPNP_ERR_KIND;
-  if (index >= list->count)
-    return CAPNP_ERR_BOUNDS;
+  /* A pointer word that does not fit in the segment returns
+   * CAPNP_ERR_BOUNDS before the nesting check and before that word is
+   * read. A data or bit element whose byte sits past the segment is
+   * still returned. The later read uses the caller default.
+   * getStructElement requires nestingLimit above zero through
+   * KJ_REQUIRE. The function has no index bounds check. KJ_DASSERT
+   * checks that the element bit offset is byte aligned, and that
+   * assert is active only in KJ_DEBUG builds. An in-segment index
+   * past the end is still returned. Bit element i starts at byte i/8
+   * of the list body. The section is one bit, so offset 0 is the low
+   * bit of that byte. Indices that share a byte share that bit. The
+   * failure returns through nest_struct_fail and does not resume. */
+  /* A composite element's pointer section is checked here. A pointer
+   * word outside the segment returns CAPNP_ERR_BOUNDS before nesting
+   * and before that word is read. */
+  if (list->esize == CAPNP_SZ_COMPOSITE) {
+    size_t start;
+    uint16_t pwords = list->pwords;
+    /* ListReader::getStructElement: index * step, then nestingLimit - 1.
+     * readListPointer already bounds-checked the span, recorded in
+     * body_byte. An in-range element of that list skips the segment
+     * walk. Any other element still checks the pointer word before
+     * nesting, and a word outside the segment is BOUNDS. */
+    if (list->body_byte != 0 && index < list->count) {
+      start = list->word + (size_t)index * list->step_words;
+    } else {
+      size_t nwords, step, delta, ptr_at;
+      if (!list->msg || list->seg >= list->msg->nsegs)
+        return CAPNP_ERR_BOUNDS;
+      nwords = list->msg->segs[list->seg].words;
+      step = list->step_words;
+      if (step != 0 && (size_t)index > SIZE_MAX / step)
+        return CAPNP_ERR_BOUNDS;
+      delta = (size_t)index * step;
+      if (list->word > SIZE_MAX - delta)
+        return CAPNP_ERR_BOUNDS;
+      start = list->word + delta;
+      if (pwords != 0) {
+        if ((size_t)list->dwords > SIZE_MAX - start)
+          return CAPNP_ERR_BOUNDS;
+        ptr_at = start + (size_t)list->dwords;
+        if (ptr_at > nwords || pwords > nwords - ptr_at)
+          return CAPNP_ERR_BOUNDS;
+      }
+    }
+    if (list->depth_left <= 0)
+      return nest_struct_fail(list);
+    depth = list->depth_left - 1;
+    fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT, depth);
+    out->dwords = list->dwords;
+    out->pwords = pwords;
+    return CAPNP_OK;
+  }
+  /* A pointer-list element is one word. That word has to sit in the
+   * segment before the nesting check. The word is not read here. */
+  if (list->esize == CAPNP_SZ_PTR) {
+    size_t nwords;
+    if (!list->msg || list->seg >= list->msg->nsegs)
+      return CAPNP_ERR_BOUNDS;
+    nwords = list->msg->segs[list->seg].words;
+    if (index > SIZE_MAX - list->word)
+      return CAPNP_ERR_BOUNDS;
+    if (list->word + (size_t)index >= nwords)
+      return CAPNP_ERR_BOUNDS;
+  }
+  if (list->depth_left <= 0)
+    return nest_struct_fail(list);
+  depth = list->depth_left - 1;
 
   switch (list->esize) {
-  case CAPNP_SZ_COMPOSITE: {
-    size_t delta;
-    if (list->step_words != 0 &&
-        (size_t)index > SIZE_MAX / list->step_words)
+  case CAPNP_SZ_BIT: {
+    size_t byte_off, abs_byte;
+    if (list->word > SIZE_MAX / CAPNP_WORD_BYTES)
       return CAPNP_ERR_BOUNDS;
-    delta = (size_t)index * list->step_words;
-    if (list->word > SIZE_MAX - delta)
+    byte_off = (size_t)index / 8u;
+    if (byte_off > SIZE_MAX - list->word * CAPNP_WORD_BYTES)
       return CAPNP_ERR_BOUNDS;
-    fill_obj(out, list->msg, list->seg, list->word + delta, CAPNP_PK_STRUCT,
-             list->depth_left);
-    out->dwords = list->dwords;
-    out->pwords = list->pwords;
+    abs_byte = list->word * CAPNP_WORD_BYTES + byte_off;
+    fill_obj(out, list->msg, list->seg, abs_byte / CAPNP_WORD_BYTES,
+             CAPNP_PK_STRUCT, depth);
+    out->body_byte = (uint8_t)(abs_byte % CAPNP_WORD_BYTES);
+    out->data_bits = 1;
     return CAPNP_OK;
   }
 
@@ -1804,21 +1937,19 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
     break;
 
   case CAPNP_SZ_PTR:
-    /* Upgrade: pointer list element is a 0-data / 1-pointer struct. */
-    if (index > SIZE_MAX - list->word)
-      return CAPNP_ERR_BOUNDS;
+    /* Upgrade: pointer list element is a 0-data / 1-pointer struct.
+     * The segment check above already returned when this word does not
+     * fit. */
     fill_obj(out, list->msg, list->seg, list->word + index, CAPNP_PK_STRUCT,
-             list->depth_left);
+             depth);
     out->pwords = 1;
     return CAPNP_OK;
 
   case CAPNP_SZ_VOID:
-    fill_obj(out, list->msg, list->seg, list->word, CAPNP_PK_STRUCT,
-             list->depth_left);
+    fill_obj(out, list->msg, list->seg, list->word, CAPNP_PK_STRUCT, depth);
     return CAPNP_OK;
 
   default:
-    /* BIT cannot upgrade (encoding.html list-upgrade rules). */
     return CAPNP_ERR_KIND;
   }
 
@@ -1832,7 +1963,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
     return CAPNP_ERR_BOUNDS;
   abs_byte = list->word * CAPNP_WORD_BYTES + (size_t)index * elem_bytes;
   fill_obj(out, list->msg, list->seg, abs_byte / CAPNP_WORD_BYTES,
-           CAPNP_PK_STRUCT, list->depth_left);
+           CAPNP_PK_STRUCT, depth);
   out->body_byte = (uint8_t)(abs_byte % CAPNP_WORD_BYTES);
   out->dwords = 1;
   out->data_bits = (uint16_t)(elem_bytes * 8u);

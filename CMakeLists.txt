@@ -64,6 +64,7 @@ add_library(capnp_janet
   src/capnp_rpc.c
   src/capnp_transport.c
   src/capnp_dyn.c
+  src/capnp_elem.c
 )
 add_library(capnp_janet::capnp_janet ALIAS capnp_janet)
 

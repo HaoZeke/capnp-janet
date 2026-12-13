@@ -1187,9 +1187,15 @@ static void place_outcome(const char *obj, const char *pos, const char *kind,
   *a = NULL;
   *b = NULL;
   if (strcmp(pos, "zseg") == 0) {
-    *a = "[0 != nullptr]";
-    *b = strcmp(kind, "dfar") == 0 ? "double-far pointer to unknown segment"
-                                   : "far pointer to unknown segment";
+    /* A single far and a double-far content segment use different
+     * followFars phrases. Each phrase has to be the one for that case. */
+    if (strcmp(kind, "dfar") == 0) {
+      *a = "expected newSegment != nullptr";
+      *b = "double-far pointer to unknown segment";
+    } else {
+      *a = "expected segment != nullptr";
+      *b = "far pointer to unknown segment";
+    }
     return;
   }
   if (strcmp(pos, "inside") == 0 || strcmp(pos, "max") == 0)

@@ -76,11 +76,16 @@ element width: reading a wider field (e.g. `u64` on a `u32` element view)
 returns the caller default and never spills into the next element.
 
 `List(Void)` upgrades to empty structs (`capnp_list_get_struct`).
+`capnp_list_get_struct` on `List(Bool)` returns a struct whose data
+begins at byte i/8 of the list body when nesting remains. The data
+section is one bit, so `capnp_get_bool` at offset 0 reads the low bit
+of that byte for either caller default. The call returns
+`CAPNP_ERR_DEPTH` when nesting does not remain.
+`capnp_get_struct_list` still returns `CAPNP_ERR_KIND` for a bit list.
 
 **Explicit non-goals (refuse with `CAPNP_ERR_KIND` or default, no silent
 partial).** Matching C++/fortran:
 
-- `List(Bool)` returns `CAPNP_ERR_KIND` from `capnp_list_get_struct`.
 - Cross-width primitive demotion without a composite (e.g. treat `List(u8)` as
   `List(u32)`) is not supported; only exact-width prim lists or composite
   field-`@0` downgrade.

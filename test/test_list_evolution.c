@@ -177,8 +177,8 @@ static void test_list_upgrade_bit_refused(void) {
   free(flat);
   capnp_root(&m, &r);
   capnp_getp(&r, 0, &list);
-  CHECK(capnp_list_get_struct(&list, 0, &el) == CAPNP_ERR_KIND,
-        "bit list no upgrade");
+  CHECK(capnp_list_get_struct(&list, 0, &el) == CAPNP_OK, "bit element");
+  CHECK(el.kind == CAPNP_PK_STRUCT && el.data_bits == 1, "one-bit struct");
   capnp_message_free(&m);
 }
 

@@ -167,7 +167,10 @@ static int tour_fields(void) {
       capnp_getp(&decoded, 0, &list) != CAPNP_OK ||
       capnp_list_get_bool(&list, 0, 0) != 1 ||
       capnp_list_get_bool(&list, 1, 1) != 0 ||
-      capnp_list_get_struct(&list, 0, &element) == CAPNP_OK)
+      capnp_list_get_struct(&list, 0, &element) != CAPNP_OK ||
+      element.kind != CAPNP_PK_STRUCT || element.data_bits != 1 ||
+      capnp_get_bool(&element, 0, 0) != 1 ||
+      capnp_get_bool(&element, 0, 1) != 1)
     return fail("bool list");
   capnp_message_free(&message);
   free(flat);

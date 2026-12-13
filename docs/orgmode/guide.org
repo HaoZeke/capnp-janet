@@ -54,12 +54,50 @@ requested width. A wider element yields its low bytes. A composite element
 yields field =@0= for a primitive read and pointer 0 for
 =capnp_list_get_text=.
 
-=capnp_list_get_struct= returns a composite element unchanged. A byte
-element becomes a one-field struct. A two-byte element does too. A
+=capnp_list_get_struct= returns a composite element with one less nesting
+level. The call returns =CAPNP_ERR_DEPTH= when the list has none left.
+=capnp_list_getp= of that element does too. A byte element becomes a
+one-field struct and consumes that level. A two-byte element does too. A
 four-byte element does too. An eight-byte element does too. A pointer
-element does too. A void element becomes an empty struct. A bit list returns
-=CAPNP_ERR_KIND=. =test/test_list_evolution.c= (meson target
-=list_evolution=) covers those cases.
+element does too. A void element becomes an empty struct and consumes that
+level. =capnp_list_get_struct= returns =CAPNP_ERR_BOUNDS= when a composite
+element's pointer word sits outside the segment, before the nesting
+check and before that word is read. An in-range composite
+=capnp_list_getp= checks nesting first and returns the struct, including
+when that pointer word sits past the segment. On a one-word segment with
+one data word and one pointer word, =depth_left= 5 returns 0 and
+=depth_left= 0 returns =CAPNP_ERR_DEPTH=. An index past the end returns
+=CAPNP_ERR_BOUNDS= from both calls. A data or bit element whose byte sits
+past the segment is still returned. When the pointer word sits inside
+the segment, =capnp_list_get_struct= checks nesting before the index and
+before the element size. A bit list checks nesting before the byte
+address. =depth_left= already zero returns =CAPNP_ERR_DEPTH=, including a
+list whose word is =SIZE_MAX=. With nesting left, a byte address that
+overflows =size_t= returns =CAPNP_ERR_BOUNDS=. A bit
+list returns =CAPNP_ERR_DEPTH= when none is left.
+When nesting remains, element i starts at byte i/8 of the list body.
+The data section is one bit, so =capnp_get_bool= at offset 0 reads the
+low bit of that byte for caller default 0 and for caller default 1.
+An in-segment index past the end does the same: =CAPNP_ERR_DEPTH= at
+zero, and the element when nesting remains. A pointer-list element is
+not that struct
+read. Following it stores one less than the list's =depth_left=.
+The =depth_limit= figures that follow are for a list stored in a struct field.
+A pointer list of one struct in that field returns =CAPNP_ERR_DEPTH= at
+=depth_limit= 2. The oracle =ptr_struct= row at depth 2 has get column 3.
+At =depth_limit= 4 that list's =depth_left= is 2 and the element's
+=depth_left= is 1. The oracle nrow =field= row at depth 4 records those
+two numbers. A pointer-list root is a different case. =ptr_root= at
+=depth_limit= 2 returns 0. The list's =depth_left= is 1 and the element's
+=depth_left= is 0. The oracle nrow =root= row at depth 2 records that.
+Cap'n Proto 1.4.0 fails the struct-field nesting check at the same limit.
+A =List(List)= or =List(AnyPointer)= follow is rejected one level sooner
+than =List(Text)=.
+Text and Data reads still succeed when =depth_left= is already zero.
+=List(Text)=, =List(Data)=, =List(List)=, and =List(AnyPointer)= use
+=getPointerElement= and do not call =getStructElement=.
+=test/test_list_evolution.c= (meson target =list_evolution=) covers the
+upgrade shapes. =test/test_list_depth.c= covers the nesting.
 
 Janet list pointers implement =length= and indexing. They also implement
 iteration. Indexing

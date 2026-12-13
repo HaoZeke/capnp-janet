@@ -44,6 +44,7 @@ lib_sources = files(
   'src/capnp_rpc.c',
   'src/capnp_transport.c',
   'src/capnp_dyn.c',
+  'src/capnp_elem.c',
 )
 
 # MSVC writes an import library only when something is dllexport, so a
@@ -293,6 +294,15 @@ test(
   env: {'CAPNP_JANET_SOURCE_ROOT': meson.project_source_root()},
 )
 
+test_list_depth = executable(
+  'test_list_depth',
+  'test/test_list_depth.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads, libdl],
+)
+test('list_depth', test_list_depth)
+
 # Documented programs. They exercise the public headers and exit non-zero
 # when a read-back disagrees with the value just written, or when the
 # segment sizes disagree with the usage guide.
@@ -404,6 +414,12 @@ test(
 )
 
 if bash.found()
+  test(
+    'list_depth_oracle',
+    bash,
+    args: [meson.project_source_root() / 'scripts/check-list-depth-oracle.sh'],
+    workdir: meson.project_source_root(),
+  )
   test(
     'example_dyn_note',
     bash,
@@ -734,6 +750,7 @@ if bash.found()
     test_list_evolution,
     test_multiseg,
     test_canonical,
+    test_list_depth,
     test_copy,
     test_rpc_join,
     test_rpc_client,

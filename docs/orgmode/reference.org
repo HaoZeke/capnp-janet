@@ -16,7 +16,45 @@ remainder returns =CAPNP_ERR_TRAVERSAL=. The root starts with
 A follow past that returns =CAPNP_ERR_DEPTH=. =capnp_message_from_flat=
 calls =capnp_message_init= first, so a new parse starts from the defaults.
 =capnp_message_view_flat= and =capnp_message_from_segments= do too.
-Text and Data reads still succeed when =depth_left= is already zero.
+A struct read from a list element consumes one more level. That is
+=capnp_list_get_struct=, and =capnp_list_getp= of a composite element.
+The call returns =CAPNP_ERR_DEPTH= when the list's =depth_left= is already
+zero. A byte element is that struct. A two-byte element is too. A
+four-byte element is too. An eight-byte element is too. A pointer element
+is too. A void element is too. A bit list element i starts at byte
+i/8 of the list body once nesting remains. The data section is one bit,
+so =capnp_get_bool= at offset 0 reads the low bit of that byte for
+either caller default, and the call returns =CAPNP_ERR_DEPTH= when none
+remains. =capnp_list_get_struct= returns =CAPNP_ERR_BOUNDS= when a composite
+element's pointer word sits outside the segment, before the nesting
+check. An in-range composite =capnp_list_getp= checks nesting first and
+returns the struct, including when that pointer word sits past the
+segment. On a one-word segment with one data word and one pointer word,
+=depth_left= 5 returns 0 and =depth_left= 0 returns =CAPNP_ERR_DEPTH=.
+An index past the end returns =CAPNP_ERR_BOUNDS= from both calls. A
+data or bit element whose byte sits past the segment is still returned.
+An in-segment index past the end follows the nesting check. A bit list
+checks nesting before the byte address. =depth_left= already zero
+returns =CAPNP_ERR_DEPTH=, including a list whose word is =SIZE_MAX=.
+With nesting left, a byte address that overflows =size_t= returns
+=CAPNP_ERR_BOUNDS=. A single far whose target segment is missing or has zero words
+returns =CAPNP_ERR_KIND=. =followFars= throws =expected segment !=
+nullptr= for that far. A double-far whose content segment is missing
+or has zero words returns the same code, and =followFars= throws
+=expected newSegment != nullptr= for that content segment. The 1.4.0
+oracle classifies both texts as 2. A bit list that
+is a field of a struct returns =CAPNP_ERR_DEPTH= at =depth_limit= 2.
+The oracle =bit_list= row at depth 2 has get column 3.
+A pointer-list element is not that extra struct read. Following it
+consumes one level. A pointer list of one struct stored in a struct
+field returns =CAPNP_ERR_DEPTH= at =depth_limit= 2 (oracle =ptr_struct=,
+get column 3). At =depth_limit= 4 that list's =depth_left= is 2 and the
+element's =depth_left= is 1 (oracle nrow =field=). A pointer-list root
+at =depth_limit= 2 returns 0, with the list's =depth_left= at 1 and the
+element's =depth_left= at 0 (oracle nrow =root=). Text and Data reads
+still succeed when =depth_left= is already zero. A composite list upgraded from a pointer list is the
+same read: =List(Text)=, =List(Data)=, =List(List)=, and =List(AnyPointer)=
+use =getPointerElement= and do not call =getStructElement=.
 
 =CAPNP_MAX_STREAM_SEGMENTS= is 511. =capnp_read_frame= and
 =capnp_read_frame_alloc= reject a wider segment table with
@@ -148,6 +186,8 @@ integer readers when the bytes are absent.
 - =capnp_get_bool= :: =int capnp_get_bool(const capnp_ptr_t *s, uint32_t bit_offset, int dflt)=.
   Returns the wire bit, or =dflt= when =bit_offset= is past the data
   section. Bit 0 is the least significant bit of the first data byte.
+  A data section shorter than a byte still returns an in-range bit when
+  that byte sits in the segment.
 - =capnp_get_text= :: =int capnp_get_text(const capnp_ptr_t *s, uint16_t ptr_index, const char **out, size_t *len)=.
   =len= excludes the trailing NUL. A null pointer yields an empty string.
 - =capnp_get_data= :: =int capnp_get_data(const capnp_ptr_t *s, uint16_t ptr_index, const uint8_t **out, size_t *len)=.
@@ -155,10 +195,25 @@ integer readers when the bytes are absent.
 - =capnp_list_len= :: =uint32_t capnp_list_len(const capnp_ptr_t *list)=.
   Element count, or 0 when =list= is not a list.
 - =capnp_list_getp= :: =int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out)=.
-  Pointer-list element. Returns =CAPNP_ERR_BOUNDS= past the end and
-  =CAPNP_ERR_KIND= for a list that has no pointer elements.
+  Pointer-list element, or the struct at a composite index. A pointer
+  list returns =CAPNP_ERR_BOUNDS= past the end.   An in-range composite element checks nesting first and returns the
+  struct, including when its pointer word sits past the segment. On a
+  one-word segment with one data word and one pointer word, =depth_left=
+  5 returns 0 and =depth_left= 0 returns =CAPNP_ERR_DEPTH=. An index past
+  the end returns =CAPNP_ERR_BOUNDS= before the nesting check. An
+  in-segment index past the end returns the
+  element when nesting remains, and =CAPNP_ERR_DEPTH= when it does not.
+  A list that has neither pointer nor composite elements returns
+  =CAPNP_ERR_BOUNDS= past the end and =CAPNP_ERR_KIND= for an index in
+  range. A
+  composite element's =depth_left= is one less than the list's. A
+  pointer element follows once at the list's =depth_left=.
 - =capnp_list_get_text= :: =int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index, const char **out, size_t *len)=.
   =List(Text)= element, or the text at pointer 0 of a composite element.
+  The composite form is the upgrade of a pointer list. The read is
+  =getPointerElement= and does not call =getStructElement=, so it
+  succeeds when the list's =depth_left= is already zero. A composite
+  element with no pointer section returns =CAPNP_ERR_KIND=.
 - =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
 - =capnp_list_get_u16= :: =uint16_t capnp_list_get_u16(const capnp_ptr_t *list, uint32_t index, uint16_t dflt)=.
 - =capnp_list_get_u32= :: =uint32_t capnp_list_get_u32(const capnp_ptr_t *list, uint32_t index, uint32_t dflt)=.
@@ -175,7 +230,20 @@ integer readers when the bytes are absent.
   field-=@0= view. A two-byte element does too. A four-byte element does
   too. An eight-byte element does too. A pointer element does too. The
   view's =data_bits= stops a wider read from spilling. A void element returns
-  an empty struct. A bit list returns =CAPNP_ERR_KIND=.
+  an empty struct. Each of those reads consumes one nesting level, and
+  the call returns =CAPNP_ERR_DEPTH= when the list's =depth_left= is
+  already zero, including a bit list and an in-segment index past the
+  end. A composite element's pointer word that sits outside the segment
+  returns =CAPNP_ERR_BOUNDS= before that nesting check and before the
+  word is read. A data or bit element whose byte sits past the segment
+  is still returned. A bit list checks nesting before the byte address.
+  A list whose word is =SIZE_MAX= returns =CAPNP_ERR_DEPTH= when
+  =depth_left= is already zero, and =CAPNP_ERR_BOUNDS= when nesting
+  remains and the byte address overflows =size_t=. A bit
+  list element i with nesting left starts at byte i/8 of the list body.
+  The data section is one bit, so =capnp_get_bool= at offset 0 reads the
+  low bit of that byte. An in-segment index past the end still returns
+  the element when nesting remains.
 
 * Builder
 

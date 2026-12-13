@@ -42,8 +42,15 @@ Same cases as Cap'n C++ and capnp-fortran:
 | =List(Struct)= with data word 0 | =List(UInt*)= field =@0= | =capnp_list_get_u8= / =u16= / =u32= / =u64= / =f32= / =f64= |
 | =List(Struct)= with pointer 0 | =List(Text)= / pointer list | =capnp_list_get_text= |
 
-A =List(Void)= upgrades to empty structs. A =List(Bool)= returns
-=CAPNP_ERR_KIND= from =capnp_list_get_struct=.
+A =List(Void)= upgrades to empty structs. A =List(Bool)= element i read
+with =capnp_list_get_struct= begins at byte i/8 of the list body. The
+data section is one bit, so =capnp_get_bool= at offset 0 reads the low
+bit of that byte when nesting remains, and the call returns
+=CAPNP_ERR_DEPTH= when none remains. =capnp_get_struct_list= still
+returns =CAPNP_ERR_KIND= for a bit list. Reading a pointer list's
+composite upgrade as =List(Text)=, =List(Data)=, =List(List)=, or
+=List(AnyPointer)= uses =getPointerElement= and does not spend a struct
+nesting level.
 Tests: =test/test_list_evolution.c=.
 
 * Samples
