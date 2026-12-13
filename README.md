@@ -133,8 +133,7 @@ or `-Djanet=enabled`.
 ### C embed
 
 `examples/hello.c` builds a struct with one data word and one pointer
-word. It writes a `u32` and a text pointer. It reads them back. Link it
-with `libcapnp_janet`.
+word. It writes a `u32` and a text pointer. It reads them back.
 
 Link `libcapnp_janet` (pkg-config: `capnp-janet`).
 
