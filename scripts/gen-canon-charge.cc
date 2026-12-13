@@ -86,12 +86,6 @@ static Seg words_from(const uint8_t *bytes, size_t nbytes) {
   return s;
 }
 
-static Seg one(uint64_t w) {
-  uint8_t b[8];
-  store64(b, w);
-  return words_from(b, 8);
-}
-
 static void near_list(const char *name, int esize, uint32_t count, int body, uint64_t limit) {
   size_t n = (size_t)body + 2;
   std::vector<uint8_t> raw(n * 8, 0);
