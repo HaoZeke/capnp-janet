@@ -1634,7 +1634,7 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
     else {
       size_t delta;
       if (list->depth_left <= 0)
-        return nest_struct_fail(list);
+        return capnp_nest_struct_fail(list);
       if (list->step_words != 0 &&
           (size_t)index > SIZE_MAX / list->step_words)
         return CAPNP_ERR_BOUNDS;
@@ -1644,7 +1644,7 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
       start = list->word + delta;
     }
     if (list->depth_left <= 0)
-      return nest_struct_fail(list);
+      return capnp_nest_struct_fail(list);
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT,
              list->depth_left - 1);
     out->dwords = list->dwords;
@@ -1845,7 +1845,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
    * KJ_REQUIRE. Bit element i starts at byte i/8 of the list body.
    * The section is one bit, so offset 0 is the low bit of that byte.
    * Indices that share a byte share that bit. The failure returns
-   * through nest_struct_fail and does not resume. */
+   * through capnp_nest_struct_fail and does not resume. */
   if (index >= list->count)
     return CAPNP_ERR_BOUNDS;
   /* A composite element's pointer section is checked here. A pointer
@@ -1882,7 +1882,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
       }
     }
     if (list->depth_left <= 0)
-      return nest_struct_fail(list);
+      return capnp_nest_struct_fail(list);
     depth = list->depth_left - 1;
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT, depth);
     out->dwords = list->dwords;
@@ -1902,7 +1902,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
       return CAPNP_ERR_BOUNDS;
   }
   if (list->depth_left <= 0)
-    return nest_struct_fail(list);
+    return capnp_nest_struct_fail(list);
   depth = list->depth_left - 1;
 
   switch (list->esize) {

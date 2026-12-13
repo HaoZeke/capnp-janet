@@ -699,7 +699,7 @@ int capnp_canonicalize_recover(const capnp_ptr_t *root, uint8_t **out,
   /* A resolved list root at zero nesting fails before the copy.
    * The fault return is the same tail the element readers use. */
   if (root->kind == CAPNP_PK_LIST && root->msg && root->msg->depth_limit <= 0)
-    return nest_struct_fail(root);
+    return capnp_nest_struct_fail(root);
   canon_soft = soft;
   rc = canonicalize_root(root, out, out_len);
   canon_soft = NULL;

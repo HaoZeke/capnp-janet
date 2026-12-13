@@ -271,7 +271,7 @@ CAPNP_JANET_HIDDEN int capnp_list_get_elem_data(const capnp_ptr_t *list,
 CAPNP_JANET_HIDDEN int capnp_composite_elem(const capnp_ptr_t *list,
                                             uint32_t index, capnp_ptr_t *out);
 /* Struct-element read with no nesting left. Defined in src/capnp_builder.c. */
-CAPNP_JANET_HIDDEN int nest_struct_fail(const capnp_ptr_t *list);
+CAPNP_JANET_HIDDEN int capnp_nest_struct_fail(const capnp_ptr_t *list);
 /* List or AnyPointer element, followed once at the list's nesting limit.
  * getPointerElement does not call getStructElement first. */
 CAPNP_JANET_HIDDEN int capnp_list_follow_elem(const capnp_ptr_t *list,
