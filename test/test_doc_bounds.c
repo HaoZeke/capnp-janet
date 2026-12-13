@@ -334,8 +334,10 @@ static void test_canon(void) {
   root_zcomp(8388606u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   near_void(8388605u, CAPNP_OK, near_void_ok, sizeof near_void_ok);
   near_void(8388606u, CAPNP_OK, near_void_8388606, sizeof near_void_8388606);
+  near_void(8388607u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   near_zcomp(8388604u, CAPNP_OK, near_z_ok, sizeof near_z_ok);
   near_zcomp(8388605u, CAPNP_OK, near_z_8388605, sizeof near_z_8388605);
+  near_zcomp(8388606u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   dfar_void(8388602u, CAPNP_OK, dfar_8388602, sizeof dfar_8388602);
   dfar_void(8388603u, CAPNP_ERR_TRAVERSAL, NULL, 0);
   dfar_void(8388604u, CAPNP_ERR_TRAVERSAL, NULL, 0);
@@ -457,6 +459,34 @@ static void dfar_body(const char *label, int esize, uint32_t count, int body,
   free(s2);
 }
 
+/* Struct with zero data words and one pointer. That pointer is a
+ * single-far list whose one-word landing pad starts segment 1, with
+ * the list body after it.
+ */
+static void sfar_body(const char *label, int esize, uint32_t count, int body,
+                     uint64_t limit, int want, const uint8_t *head,
+                     size_t head_n, size_t total) {
+  uint8_t s0[16];
+  uint8_t *s1 = (uint8_t *)calloc((size_t)body + 1u, 8);
+  capnp_segment_t segs[2];
+  CHECK(s1 != NULL, label);
+  if (!s1)
+    return;
+  memset(s0, 0, sizeof s0);
+  store64(s0, capnp_wp_make_struct(0, 0, 1));
+  store64(s0 + 8, capnp_wp_make_far(0, 0, 1));
+  store64(s1, capnp_wp_make_list(0, esize, count));
+  segs[0].data = s0;
+  segs[0].words = 2;
+  segs[1].data = s1;
+  segs[1].words = (size_t)body + 1u;
+  if (want == CAPNP_OK)
+    expect_zero_tail(label, segs, 2, limit, head, head_n, total);
+  else
+    expect_lim(label, segs, 2, limit, want, NULL, 0);
+  free(s1);
+}
+
 static void dfar_bytes(uint32_t nbytes, int body, uint64_t limit, int want,
                       const uint8_t *head, size_t head_n, size_t total) {
   char label[64];
@@ -545,6 +575,12 @@ static void test_shapes(void) {
   static const uint8_t farptr42[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                       0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
                                       0x56, 0x01, 0x00, 0x00};
+  static const uint8_t sfar352[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                     0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                     0x02, 0x0b, 0x00, 0x00};
+  static const uint8_t sfar_void_ok[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                          0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                          0xe0, 0xff, 0xff, 0x03};
   capnp_segment_t trail_seg;
   near_sized("near byte 360", CAPNP_SZ_BYTE, 360, 45, 48, CAPNP_OK, byte360,
              sizeof byte360, 376);
@@ -610,6 +646,15 @@ static void test_shapes(void) {
             NULL, 0, 0);
   dfar_body("double-far ptr 44", CAPNP_SZ_PTR, 44, 44, 48, CAPNP_ERR_TRAVERSAL,
             NULL, 0, 0);
+  /* The one-word pad is charged by totalSize and again by the copy. */
+  sfar_body("single-far byte 352", CAPNP_SZ_BYTE, 352, 44, 48, CAPNP_OK,
+            sfar352, sizeof sfar352, 368);
+  sfar_body("single-far byte 360", CAPNP_SZ_BYTE, 360, 45, 48,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
+  sfar_body("single-far void 8388604", CAPNP_SZ_VOID, 8388604, 0, 8388608ull,
+            CAPNP_OK, sfar_void_ok, sizeof sfar_void_ok, 16);
+  sfar_body("single-far void 8388605", CAPNP_SZ_VOID, 8388605, 0, 8388608ull,
+            CAPNP_ERR_TRAVERSAL, NULL, 0, 0);
   near_zcomp_lim(44, 48, CAPNP_OK, z44, sizeof z44);
   near_zcomp_lim(45, 48, CAPNP_OK, z45, sizeof z45);
   {

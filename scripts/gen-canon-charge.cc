@@ -172,6 +172,19 @@ static void dfar_body(const char *name, int esize, uint32_t count, int body, uin
   run_struct(name, limit, segs);
 }
 
+static void sfar_body(const char *name, int esize, uint32_t count, int body, uint64_t limit) {
+  uint8_t s0[16];
+  std::vector<uint8_t> s1(((size_t)body + 1) * 8, 0);
+  memset(s0, 0, sizeof s0);
+  store64(s0, make_struct(0, 0, 1));
+  store64(s0 + 8, make_far(0, 0, 1));
+  store64(s1.data(), make_list(0, esize, count));
+  std::vector<Seg> segs;
+  segs.push_back(words_from(s0, 16));
+  segs.push_back(words_from(s1.data(), s1.size()));
+  run_struct(name, limit, segs);
+}
+
 static void trail(void) {
   uint8_t raw[32] = {
       0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -276,6 +289,10 @@ int main() {
     snprintf(buf, sizeof buf, "dfar %s %u body %d", it.name, it.count, it.body);
     dfar_body(buf, it.es, it.count, it.body, 48);
   }
+  sfar_body("sfar byte 352 body 44", 2, 352, 44, 48);
+  sfar_body("sfar byte 360 body 45", 2, 360, 45, 48);
+  sfar_body("sfar void 8388604", 0, 8388604, 0, 8388608);
+  sfar_body("sfar void 8388605", 0, 8388605, 0, 8388608);
 
   {
     uint8_t b[8];
