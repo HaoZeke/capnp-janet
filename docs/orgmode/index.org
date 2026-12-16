@@ -59,20 +59,9 @@ functions: =:kind=, =:ptr=, every signed and unsigned scalar width,
 =:f32=, =:f64=, =:bool=, =:text=, and typed =:*-at= list readers. A
 message answers to =:root=.
 
-C embed (no Janet VM):
-
-#+begin_src c
-#include <capnp-janet/capnp_message.h>
-
-capnp_message_t msg = {0};
-capnp_message_view_flat(&msg, bytes, len);
-capnp_ptr_t root;
-capnp_root(&msg, &root);
-const char *s; size_t n;
-capnp_get_text(&root, 0, &s, &n);
-#+end_src
-
-Zero the message, or call =capnp_message_init=, before parsing or
+The C program =examples/hello.c= writes a struct and reads it back. It
+is included from the [[file:install.org][install]] page. Zero a
+=capnp_message_t=, or call =capnp_message_init=, before parsing or
 freeing it. A second parse releases the previous buffer.
 
 JSON =\u= escapes decode one unit at a time, as in C++ 1.4.0: each
@@ -112,12 +101,40 @@ embed register path.
 
       Packed, canonical, list evolution.
 
+   .. grid-item-card:: Guide
+      :link: guide
+      :link-type: doc
+
+      Builders, lists, unions, RPC.
+
+   .. grid-item-card:: Reference
+      :link: reference
+      :link-type: doc
+
+      C functions and Janet functions.
+
+   .. grid-item-card:: Parity
+      :link: parity
+      :link-type: doc
+
+      Cap'n Proto 1.4.0 features and tests.
+
+   .. grid-item-card:: Contributing
+      :link: contributing
+      :link-type: doc
+
+      Layout, tests, codegen, releases.
+
 .. toctree::
    :maxdepth: 1
    :hidden:
 
    install
    tutorial
+   guide
+   reference
+   parity
+   contributing
    architecture
    wire
 #+end_export

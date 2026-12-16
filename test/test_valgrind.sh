@@ -14,12 +14,14 @@ EOF
   done
   rm -f "$out/p"
   [[ -n "$cc" ]] || { echo "SKIP: no -m32 toolchain"; exit 77; }
-  for s in capnp_message capnp_builder capnp_packed capnp_canonical capnp_rpc capnp_transport capnp_dyn; do
+  for s in capnp_message capnp_builder capnp_packed capnp_canonical capnp_rpc capnp_transport capnp_dyn capnp_elem; do
     "$cc" -m32 -std=c11 -Wall -Wextra -I"$ROOT/include" -DCAPNP_JANET_BUILDING -c "$ROOT/src/$s.c" -o "$out/$s.o"
     objs="$objs $out/$s.o"
   done
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/test" "$ROOT/test/test_clear_zero.c" $objs -o "$out/test_clear_zero"
-  exec "$out/test_clear_zero"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_list_depth.c" $objs -o "$out/test_list_depth"
+  "$out/test_clear_zero"
+  exec "$out/test_list_depth"
 fi
 if ! command -v valgrind >/dev/null 2>&1; then
   echo "SKIP: no valgrind" >&2
@@ -49,6 +51,7 @@ bins=(
   test_list_evolution
   test_multiseg
   test_canonical
+  test_list_depth
   test_copy
   test_rpc_join
   test_rpc_client

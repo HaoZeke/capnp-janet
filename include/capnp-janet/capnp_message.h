@@ -49,10 +49,13 @@ typedef struct capnp_ptr {
   uint32_t count; /* elements; for composite, element count after tag */
   size_t step_words; /* for composite lists: words per element */
   /* Schema-evolution upgrade views (primitive list element as struct): */
-  uint8_t body_byte; /* extra byte offset of data start within the body word */
+  uint8_t body_byte; /* extra byte offset of data start within the body word.
+                      * A composite list stores 1 after the span check so an
+                      * in-range element read can skip a second segment walk. */
   uint16_t data_bits; /* if non-zero, data-section size in bits (field @0 view) */
   /* Pointer follows still allowed below this object. The root starts at
-   * depth_limit - 1, and each followed pointer consumes one. */
+   * depth_limit - 1, and each followed pointer consumes one. A struct
+   * read from a list element consumes one as well. */
   int depth_left;
 } capnp_ptr_t;
 
@@ -136,9 +139,51 @@ CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t ind
 /*
  * Element i as a struct. Composite lists return the real element. Primitive
  * (byte/two/four/eight) and pointer lists return the schema-evolution
- * *upgrade* view: the element is field @0 of a synthetic struct (data_bits
+ * upgrade view: the element is field @0 of a synthetic struct (data_bits
  * limited so oversize reads yield defaults). A void list yields empty
- * structs. Bit lists cannot upgrade (CAPNP_ERR_KIND).
+ * structs. A bit list element i starts at byte i/8 of the list body.
+ * The data section is one bit, so capnp_get_bool at offset 0 reads the
+ * low bit of that byte. Indices that share a byte share that bit.
+ * Caller default 0 and caller default 1 both return that wire bit.
+ *
+ * An index past the end returns CAPNP_ERR_BOUNDS from
+ * capnp_list_get_struct and capnp_list_getp for every element size,
+ * before the nesting check. Cap'n Proto 1.4.0 List::Reader::operator[]
+ * makes that check through KJ_IREQUIRE, which release builds compile
+ * out, and getStructElement itself has no index bounds check.
+ *
+ * capnp_list_get_struct of a composite element returns CAPNP_ERR_BOUNDS
+ * when that element's pointer word sits outside the segment, before the
+ * nesting check and before the word is read. An in-range composite
+ * capnp_list_getp checks nesting first and returns the struct. On a
+ * one-word segment whose composite element has one data word and one
+ * pointer word, depth_left 5 returns 0 and depth_left 0 returns
+ * CAPNP_ERR_DEPTH. A data or bit element whose byte sits past the
+ * segment is still returned. The later read uses the caller default.
+ * When the pointer word sits inside the segment, capnp_list_get_struct
+ * checks nesting before the element size. capnp_list_get_struct returns
+ * CAPNP_ERR_DEPTH when the list's depth_left is already zero, including
+ * a bit list. When nesting remains, the struct's depth_left is one less
+ * than the list's. Cap'n Proto 1.4.0 getStructElement requires
+ * nestingLimit above zero through KJ_REQUIRE. KJ_DASSERT checks that the
+ * element bit offset is byte aligned, and that assert is active only in
+ * KJ_DEBUG builds. A bit list checks nesting before the byte address.
+ * depth_left already zero returns CAPNP_ERR_DEPTH, including a list
+ * whose word is SIZE_MAX. With nesting left, a byte address that
+ * overflows size_t returns CAPNP_ERR_BOUNDS.
+ *
+ * The depth_limit numbers below are for a list stored in a struct field.
+ * A pointer list of one struct in that field returns CAPNP_ERR_DEPTH at
+ * depth_limit 2 (oracle ptr_struct, get column). At depth_limit 4 that
+ * list's depth_left is 2 and the element's depth_left is 1 (oracle nrow
+ * field). A pointer-list root is a different case. ptr_root at
+ * depth_limit 2 returns 0. The list's depth_left is 1 and the element's
+ * depth_left is 0 (oracle nrow root). capnp_list_getp of a pointer-list
+ * element follows that word and stores one less than the list's
+ * depth_left. A List or AnyPointer follow is rejected one level sooner
+ * than List(Text). capnp_list_get_text and Data use getPointerElement
+ * and do not call getStructElement, so those bytes are still read when
+ * depth_left is already zero.
  */
 CAPNP_JANET_EXPORT int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                           capnp_ptr_t *out);

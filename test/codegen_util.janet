@@ -42,7 +42,7 @@
 (def- lib-sources
   ["src/capnp_message.c" "src/capnp_builder.c" "src/capnp_packed.c"
    "src/capnp_canonical.c" "src/capnp_rpc.c" "src/capnp_transport.c"
-   "src/capnp_dyn.c"])
+   "src/capnp_dyn.c" "src/capnp_elem.c"])
 
 (defn- built-plugin []
   (var hit nil)

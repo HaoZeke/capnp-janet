@@ -28,11 +28,11 @@ Assertions:
 When the C++ toolchain, `capnp-rpc`, and compiler tools are present, Meson
 generates C++ bindings for `schema/adder.capnp` and builds two processes:
 
-- `rpc_peer_server`: an official `capnp::EzRpcServer` implementation.
+- `rpc_peer_server`: serves `Adder` with `capnp::TwoPartyVatNetwork` and `capnp::RpcSystem`.
 - `rpc_client_c`: the C vat from this runtime.
 
-The client bootstraps the remote capability, calls `add(-20, 22)`, and requires
-the C++ peer to return `2`. Run the isolated gate with:
+The client bootstraps the remote capability and calls `add(20, 22)`. It requires
+the C++ peer to return `42`. Run the isolated gate with:
 
 ```console
 meson test -C build rpc_interop_cpp --print-errorlogs

@@ -7,8 +7,17 @@ Packed is byte-identical to Cap'n C++ =PackedOutputStream= /
 =capnp convert binary:packed= (AddressBook golden), including the C++
 =0xFF= extra-word heuristic.
 
-Canonical form (=capnp_canonicalize=) is byte-identical to
-=capnp convert binary:canonical= on AddressBook.
+Canonical form (=capnp_canonicalize=) matches
+=capnp convert binary:canonical= on AddressBook when
+=capnp_canonicalize= returns 0 and C++ 1.4.0 =AnyStruct::canonicalize=
+returns. At the default limit of 8388608 words, a near zero-size composite of
+8388604 elements with one trailing zero data word returns 0. The bytes
+are =00000000000001000100000007000000f0ffff0100000000=. C++ 1.4.0
+=AnyStruct::canonicalize= returns those bytes. With
+=traversal_left= set to 48, a double-far body of 43 words returns
+=CAPNP_ERR_TRAVERSAL= for every element size whose body is a whole number of words.
+C++ 1.4.0 =AnyStruct::canonicalize= throws =Exceeded message traversal
+limit= for that body.
 
 Empty struct writes B=-1 (=0xFFFFFFFC=), same as
 [[https://c-capnproto.rgoswami.me][c-capnproto]] and
@@ -33,7 +42,15 @@ Same cases as Cap'n C++ and capnp-fortran:
 | =List(Struct)= with data word 0 | =List(UInt*)= field =@0= | =capnp_list_get_u8= / =u16= / =u32= / =u64= / =f32= / =f64= |
 | =List(Struct)= with pointer 0 | =List(Text)= / pointer list | =capnp_list_get_text= |
 
-=List(Bool)= and =List(Void)= do not upgrade to struct views.
+A =List(Void)= upgrades to empty structs. A =List(Bool)= element i read
+with =capnp_list_get_struct= begins at byte i/8 of the list body. The
+data section is one bit, so =capnp_get_bool= at offset 0 reads the low
+bit of that byte when nesting remains, and the call returns
+=CAPNP_ERR_DEPTH= when none remains. =capnp_get_struct_list= still
+returns =CAPNP_ERR_KIND= for a bit list. Reading a pointer list's
+composite upgrade as =List(Text)=, =List(Data)=, =List(List)=, or
+=List(AnyPointer)= uses =getPointerElement= and does not spend a struct
+nesting level.
 Tests: =test/test_list_evolution.c=.
 
 * Samples

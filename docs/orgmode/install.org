@@ -43,18 +43,20 @@ visible, or =-Djanet=enabled=.
 
 * C embed
 
-#+begin_src c
-#include <capnp-janet/capnp_message.h>
+=examples/hello.c= builds a struct and reads it back. Link
+=libcapnp_janet= (pkg-config name =capnp-janet=).
 
-capnp_message_t msg = {0};
-capnp_message_view_flat(&msg, bytes, len);
-capnp_ptr_t root;
-capnp_root(&msg, &root);
-const char *s; size_t n;
-capnp_get_text(&root, /*ptr*/0, &s, &n);
-#+end_src
+#+INCLUDE: "../../examples/hello.c" src c
 
-Link =libcapnp_janet= (pkg-config: =capnp-janet=).
+* Downstream C consumers
+
+=scripts/packaging-smoke.sh= links one consumer four ways. Continuous
+integration runs that script.
+
+1. CMake =add_subdirectory= on this tree.
+2. CMake =find_package(capnp_janet)= after =cmake --install=.
+3. =pkg-config --cflags --libs capnp-janet= after the same install.
+4. A Meson subproject that falls back to =capnp_janet_dep=.
 
 * Janet
 

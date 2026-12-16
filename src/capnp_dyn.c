@@ -3449,19 +3449,14 @@ static void enc_get_text(const capnp_ptr_t *s, uint16_t idx, const char **t,
   }
 }
 
-/* Pointer element of a list. A struct list reads its first pointer. */
+/* Pointer element of a list. List(List) and List(AnyPointer) use
+ * getPointerElement, including when the wire list is a composite upgrade
+ * of a pointer list. That read does not call getStructElement. */
 static void enc_list_ptr(const capnp_ptr_t *list, uint32_t i,
                          capnp_ptr_t *out) {
-  capnp_ptr_t el;
   int rc;
   null_ptr(out);
-  if (list->esize == CAPNP_SZ_COMPOSITE) {
-    rc = capnp_list_get_struct(list, i, &el);
-    if (rc == CAPNP_OK)
-      rc = capnp_getp(&el, 0, out);
-  } else {
-    rc = capnp_list_getp(list, i, out);
-  }
+  rc = capnp_list_follow_elem(list, i, out);
   if (rc != CAPNP_OK) {
     note_wire(rc);
     null_ptr(out);
@@ -3489,12 +3484,7 @@ static void enc_list_text(const capnp_ptr_t *list, uint32_t i, const char **t,
 
 static void enc_list_data(const capnp_ptr_t *list, uint32_t i,
                           const uint8_t **p, size_t *pn) {
-  capnp_ptr_t el;
-  int rc = capnp_list_get_struct(list, i, &el);
-  *p = NULL;
-  *pn = 0;
-  if (rc == CAPNP_OK)
-    rc = capnp_get_data(&el, 0, p, pn);
+  int rc = capnp_list_get_elem_data(list, i, p, pn);
   if (rc != CAPNP_OK) {
     note_wire(rc);
     *p = NULL;
@@ -3532,9 +3522,9 @@ static int far_segment_ok(const capnp_message_t *m, uint32_t seg) {
     note_wire(CAPNP_ERR_IO);
     return 0;
   }
-  /* tryGetSegment knows no segment of zero words. */
-  if (seg >= m->nsegs || m->segs[seg].words == 0) {
-    note_wire(CAPNP_ERR_SEGMENT);
+  /* tryGetSegment: zero words and an id past the end are both nullptr. */
+  if (capnp_far_seg(m, seg)) {
+    note_wire(CAPNP_ERR_KIND);
     return 0;
   }
   return 1;
@@ -8828,7 +8818,7 @@ static int ev_step_index(ev_t *ev, uint32_t index) {
   ev->rt.list_depth--;
   if (ev->rt.list_depth > 0) {
     capnp_ptr_t sub;
-    if (capnp_list_getp(&ev->ptr, index, &sub) != CAPNP_OK)
+    if (capnp_list_follow_elem(&ev->ptr, index, &sub) != CAPNP_OK)
       return CAPNP_ERR_KIND;
     ev->ptr = sub;
     return CAPNP_OK;
@@ -8844,11 +8834,9 @@ static int ev_step_index(ev_t *ev, uint32_t index) {
     return CAPNP_OK;
   }
   if (ev->rt.which == TY_DATA) {
-    capnp_ptr_t el;
     const uint8_t *p = NULL;
     size_t pn = 0;
-    if (capnp_list_get_struct(&ev->ptr, index, &el) != CAPNP_OK ||
-        capnp_get_data(&el, 0, &p, &pn) != CAPNP_OK)
+    if (capnp_list_get_elem_data(&ev->ptr, index, &p, &pn) != CAPNP_OK)
       return CAPNP_ERR_KIND;
     ev->kind = EV_DATA_SLICE;
     ev->slice_ptr = (const char *)p;
@@ -8864,7 +8852,7 @@ static int ev_step_index(ev_t *ev, uint32_t index) {
   }
   if (ev->rt.which == TY_ANY || ev->rt.which == TY_IFACE) {
     capnp_ptr_t el;
-    if (capnp_list_getp(&ev->ptr, index, &el) != CAPNP_OK)
+    if (capnp_list_follow_elem(&ev->ptr, index, &el) != CAPNP_OK)
       return CAPNP_ERR_KIND;
     ev->ptr = el;
     return CAPNP_OK;

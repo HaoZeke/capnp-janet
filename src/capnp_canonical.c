@@ -9,6 +9,7 @@
 
 #include "capnp_internal.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -67,23 +68,83 @@ static _Thread_local int *canon_soft;
 /* A reader error met while copying. Under recovery the slot is left null
  * and the copy goes on, except for a segment that is not there. */
 static int copy_failed(int rc) {
-  if (!canon_soft || rc == CAPNP_ERR_IO)
+  /* A corrupt pointer becomes null. A nesting failure is the same throw
+   * copyPointer and totalSize make, so it is not rewritten. */
+  if (!canon_soft || rc == CAPNP_ERR_IO || rc == CAPNP_ERR_DEPTH)
     return rc ? rc : CAPNP_ERR_KIND;
   *canon_soft = 1;
   return CAPNP_OK;
 }
 
-static uint64_t raw_ptr_word(const capnp_ptr_t *p, int k) {
-  return capnp_load_le64(p->msg->segs[p->seg].data +
-                         (p->word + (size_t)p->dwords + (size_t)k) *
-                             CAPNP_WORD_BYTES);
-}
+/* 1 when pointer `k` of `p` is a word inside the segment. */
+#define ptr_word_fits(p, k)                                                    \
+  __extension__({                                                              \
+    const capnp_ptr_t *_fp = (p);                                              \
+    int _fk = (k);                                                             \
+    int _fok = 0;                                                              \
+    if (_fp && _fp->msg && _fk >= 0 && _fp->seg < _fp->msg->nsegs &&           \
+        (size_t)_fp->dwords <= SIZE_MAX - _fp->word &&                         \
+        (size_t)_fk <= SIZE_MAX - (_fp->word + (size_t)_fp->dwords)) {         \
+      size_t _fword = _fp->word + (size_t)_fp->dwords + (size_t)_fk;           \
+      _fok = _fword < _fp->msg->segs[_fp->seg].words;                          \
+    }                                                                          \
+    _fok;                                                                      \
+  })
+
+/* The load happens only after ptr_word_fits. A word outside the
+ * segment reads as zero so a trim does not walk off the allocation. */
+#define raw_ptr_word(p, k)                                                     \
+  __extension__({                                                              \
+    const capnp_ptr_t *_rp = (p);                                              \
+    int _rk = (k);                                                             \
+    uint64_t _rw = 0;                                                          \
+    if (ptr_word_fits(_rp, _rk)) {                                             \
+      size_t _rword = _rp->word + (size_t)_rp->dwords + (size_t)_rk;           \
+      _rw = capnp_load_le64(_rp->msg->segs[_rp->seg].data +                    \
+                            _rword * CAPNP_WORD_BYTES);                        \
+    }                                                                          \
+    _rw;                                                                       \
+  })
 
 /* setRoot keeps each struct's full size. Canonical form truncates it. */
 static _Thread_local int copy_keep_size;
 
-static int trimmed_dwords(const capnp_ptr_t *p) {
-  int nd = p->dwords;
+/* 1, 8, 16, or 32 bits. A full word still uses capnp_get_u64.
+ * A 1-bit section is capnp_get_bool at offset 0. Wider short sections
+ * are capnp_get_u8, which already rejects a byte past the segment. */
+static inline int short_section(const capnp_ptr_t *p) {
+  return p->data_bits != 0 && p->data_bits < 64;
+}
+
+/* Word count of a short section. A 1-bit section is that bit alone:
+ * canonical form drops a zero bit, and either copy writes 0 or 1.
+ * Other widths copy that many bytes. Canonical form then drops
+ * trailing zero bytes. A non-canonical copy keeps the rounded size,
+ * including a zero word. */
+static inline int short_data_words(const capnp_ptr_t *p) {
+  uint32_t bits = p->data_bits;
+  uint32_t nbytes, i;
+  if (copy_keep_size) {
+    if (bits == 1)
+      return 1;
+    nbytes = bits / 8u;
+    return nbytes ? (int)((nbytes + 7u) / 8u) : 0;
+  }
+  if (bits == 1)
+    return capnp_get_bool(p, 0, 0) ? 1 : 0;
+  nbytes = bits / 8u;
+  for (i = nbytes; i > 0; i--) {
+    if (capnp_get_u8(p, i - 1, 0) != 0)
+      return (int)((i + 7u) / 8u);
+  }
+  return 0;
+}
+
+static inline int trimmed_dwords(const capnp_ptr_t *p) {
+  int nd;
+  if (short_section(p))
+    return short_data_words(p);
+  nd = p->dwords;
   if (copy_keep_size)
     return nd;
   while (nd > 0) {
@@ -94,7 +155,7 @@ static int trimmed_dwords(const capnp_ptr_t *p) {
   return nd;
 }
 
-static int trimmed_pwords(const capnp_ptr_t *p) {
+static inline int trimmed_pwords(const capnp_ptr_t *p) {
   int np = p->pwords;
   if (copy_keep_size)
     return np;
@@ -122,6 +183,35 @@ static int trimmed_pwords(const capnp_ptr_t *p) {
   return np;
 }
 
+/* Composite element at the list's own nesting. The copy and the trim
+ * both call this, so the body sits in this file with them. */
+int capnp_composite_elem(const capnp_ptr_t *list, uint32_t index,
+                         capnp_ptr_t *out) {
+  size_t delta;
+  if (!list || !out || list->kind != CAPNP_PK_LIST)
+    return CAPNP_ERR_KIND;
+  if (index >= list->count)
+    return CAPNP_ERR_BOUNDS;
+  if (list->step_words != 0 && (size_t)index > SIZE_MAX / list->step_words)
+    return CAPNP_ERR_BOUNDS;
+  delta = (size_t)index * list->step_words;
+  if (list->word > SIZE_MAX - delta)
+    return CAPNP_ERR_BOUNDS;
+  out->msg = list->msg;
+  out->seg = list->seg;
+  out->word = list->word + delta;
+  out->kind = CAPNP_PK_STRUCT;
+  out->dwords = list->dwords;
+  out->pwords = list->pwords;
+  out->esize = 0;
+  out->count = 0;
+  out->step_words = 0;
+  out->body_byte = 0;
+  out->data_bits = 0;
+  out->depth_left = list->depth_left;
+  return CAPNP_OK;
+}
+
 static void composite_trim(const capnp_ptr_t *list, int *nd, int *np) {
   uint32_t i;
   if (copy_keep_size) {
@@ -134,7 +224,7 @@ static void composite_trim(const capnp_ptr_t *list, int *nd, int *np) {
   for (i = 0; i < list->count; i++) {
     capnp_ptr_t el;
     int td, tp;
-    if (capnp_list_getp(list, i, &el) != CAPNP_OK)
+    if (capnp_composite_elem(list, i, &el) != CAPNP_OK)
       continue;
     td = trimmed_dwords(&el);
     tp = trimmed_pwords(&el);
@@ -148,9 +238,33 @@ static void composite_trim(const capnp_ptr_t *list, int *nd, int *np) {
 int capnp_copy_ptr_to_word(capnp_builder_t *b, uint32_t slot_seg,
                            size_t slot_word, const capnp_ptr_t *src, int depth);
 
+static int write_short_data(capnp_builder_t *b, uint32_t seg, size_t body,
+                            int nd, const capnp_ptr_t *src) {
+  uint8_t *dest;
+  uint32_t bits, n, i;
+  if (nd <= 0)
+    return CAPNP_OK;
+  dest = wptr(b, seg, body);
+  memset(dest, 0, (size_t)nd * CAPNP_WORD_BYTES);
+  bits = src->data_bits;
+  if (bits == 1) {
+    if (capnp_get_bool(src, 0, 0))
+      dest[0] = 1;
+    return CAPNP_OK;
+  }
+  n = bits / 8u;
+  if (n > (uint32_t)nd * 8u)
+    n = (uint32_t)nd * 8u;
+  for (i = 0; i < n; i++)
+    dest[i] = capnp_get_u8(src, i, 0);
+  return CAPNP_OK;
+}
+
 static int write_struct_body_data(capnp_builder_t *b, uint32_t seg, size_t body,
                                   int nd, const capnp_ptr_t *src) {
   int i;
+  if (short_section(src))
+    return write_short_data(b, seg, body, nd, src);
   for (i = 0; i < nd; i++) {
     uint64_t w = 0;
     if (i < src->dwords)
@@ -172,7 +286,24 @@ static int write_list_to_slot(capnp_builder_t *b, uint32_t slot_seg,
     uint32_t tag_seg, i;
     int32_t off;
     uint64_t lw, tag;
-    composite_trim(list, &nd, &np);
+    /* setListPointer(canonical) calls getStructElement once per element.
+     * An empty list does not. The root object of this copy is exempt:
+     * a list root is setRoot of an AnyPointer, and that copy is not
+     * canonical. A nested list arrives here with depth > 0. Child
+     * pointers are then copied at the list's nesting level. */
+    if (!copy_keep_size && depth > 0 && n > 0 && list->depth_left <= 0) {
+      if (list->msg)
+        capnp_load_set(list->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+      return CAPNP_ERR_DEPTH;
+    }
+    /* A list root is setRoot of an AnyPointer. That copy keeps every
+     * data word, including a trailing zero. A nested list still trims. */
+    if (depth == 0) {
+      nd = list->dwords;
+      np = list->pwords;
+    } else {
+      composite_trim(list, &nd, &np);
+    }
     step = (size_t)nd + (size_t)np;
     content = (size_t)n * step;
     if (alloc_local(b, 1 + content, &tag_seg, &tag_word))
@@ -200,7 +331,7 @@ static int write_list_to_slot(capnp_builder_t *b, uint32_t slot_seg,
     for (i = 0; i < n; i++) {
       capnp_ptr_t el;
       int k;
-      if (capnp_list_getp(list, i, &el) != CAPNP_OK)
+      if (capnp_composite_elem(list, i, &el) != CAPNP_OK)
         return CAPNP_ERR_KIND;
       write_struct_body_data(b, tag_seg, first + i * step, nd, &el);
       for (k = 0; k < np; k++) {
@@ -315,8 +446,11 @@ static int write_list_to_slot(capnp_builder_t *b, uint32_t slot_seg,
 
 int capnp_copy_ptr_to_word(capnp_builder_t *b, uint32_t slot_seg,
                            size_t slot_word, const capnp_ptr_t *src, int depth) {
-  /* The reader's depth_left already bounds recursion, as the message's
-   * nesting limit bounds a C++ copy. */
+  /* depth counts nested copies. Zero is the root object, which the
+   * reader already accepted. A composite list below that fails when
+   * its own depth_left is already zero, as getStructElement does.
+   * Pointer words inside an element are still copied at the list's
+   * depth_left. */
   if (!src || src->kind == CAPNP_PK_NULL) {
     capnp_store_le64(wptr(b, slot_seg, slot_word), 0);
     return CAPNP_OK;
@@ -363,7 +497,21 @@ int capnp_copy_ptr_to_word(capnp_builder_t *b, uint32_t slot_seg,
       capnp_ptr_t child;
       size_t cslot = body + (size_t)nd + (size_t)k;
       if (k < src->pwords) {
-        int rc = capnp_getp(src, (uint16_t)k, &child);
+        int rc;
+        /* The pointer word is bounds-checked before it is read and
+         * before the nesting check. totalSize requires nestingLimit
+         * above zero before it classifies a capability. A canonical
+         * copy of this struct with no nesting left returns DEPTH when
+         * that word is non-zero. setRoot still reports the capability. */
+        if (!ptr_word_fits(src, k))
+          return CAPNP_ERR_BOUNDS;
+        if (!copy_keep_size && src->depth_left <= 0 &&
+            raw_ptr_word(src, k) != 0) {
+          if (src->msg)
+            capnp_load_set(src->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
+          return CAPNP_ERR_DEPTH;
+        }
+        rc = capnp_getp(src, (uint16_t)k, &child);
         if (rc != CAPNP_OK) {
           capnp_store_le64(wptr(b, body_seg, cslot), 0);
           if ((rc = copy_failed(rc)) != CAPNP_OK)
@@ -381,6 +529,77 @@ int capnp_copy_ptr_to_word(capnp_builder_t *b, uint32_t slot_seg,
   }
   return CAPNP_ERR_KIND;
 }
+
+/* copyPointer of a root list checks ReaderOptions.nestingLimit, which
+ * getRoot stores without decrementing. Zero fails for every element
+ * size, including bytes, and it fails before the list body's bounds
+ * check. readTextPointer and readDataPointer still land an in-bounds
+ * byte list, and they still report bounds when that body does not fit.
+ * A list read under a struct is not this check: its own depth_left is
+ * the limit copyPointer sees. */
+/* Word `word` of segment `seg`, or 0 when that word is absent. The
+ * caller tells a missing word from a zero word with seg_has. */
+static int seg_has(const capnp_message_t *m, uint32_t seg, size_t word) {
+  return m && seg < m->nsegs && word < m->segs[seg].words &&
+         m->segs[seg].data != NULL;
+}
+
+static uint64_t seg_load(const capnp_message_t *m, uint32_t seg, size_t word) {
+  return capnp_load_le64(m->segs[seg].data + word * CAPNP_WORD_BYTES);
+}
+
+/* 1 when the root resolves to a list pointer. A double-far counts only
+ * when its landing word is a far pointer, that far names a segment
+ * with words, and the tag is a list. A null landing word is not a list,
+ * so capnp_root returns CAPNP_ERR_KIND before any depth check. A
+ * zero-word content segment and an id past the end are unknown
+ * segments, so capnp_root returns CAPNP_ERR_KIND before any depth
+ * check. The list body is not read. copyPointer checks nestingLimit
+ * before that body's bounds check. followFars requires a double-far
+ * landing word to be a far pointer, and that check runs before
+ * nestingLimit. */
+static inline int capnp_root_is_list(const capnp_message_t *m) {
+  uint64_t w, pad;
+  uint32_t seg, off, cseg;
+
+  if (!seg_has(m, 0, 0))
+    return 0;
+  w = seg_load(m, 0, 0);
+  if (capnp_wp_kind(w) == CAPNP_WK_LIST)
+    return 1;
+  if (capnp_wp_kind(w) != CAPNP_WK_FAR)
+    return 0;
+  seg = capnp_wp_far_seg(w);
+  off = capnp_wp_far_off(w);
+  if (capnp_wp_far_two(w)) {
+    if (off > UINT32_MAX - 1u || !seg_has(m, seg, off) ||
+        !seg_has(m, seg, (size_t)off + 1u))
+      return 0;
+    pad = seg_load(m, seg, off);
+    w = seg_load(m, seg, (size_t)off + 1u);
+    if (capnp_wp_kind(pad) != CAPNP_WK_FAR)
+      return 0;
+    cseg = capnp_wp_far_seg(pad);
+    if (capnp_far_seg(m, cseg))
+      return 0;
+  } else if (!seg_has(m, seg, off)) {
+    return 0;
+  } else {
+    w = seg_load(m, seg, off);
+  }
+  return capnp_wp_kind(w) == CAPNP_WK_LIST;
+}
+
+/* Same nesting check before capnp_root. Nesting is checked before the
+ * body bounds check when the root is a list, so canonicalize, the framed
+ * form, and set_root_flat of an out-of-bounds byte list at depth_limit 0
+ * return CAPNP_ERR_DEPTH. A double-far whose landing word is null is not
+ * a list: followFars fails pad->kind() == FAR first, and those copies
+ * return CAPNP_ERR_KIND. The read of an out-of-bounds byte list still
+ * returns CAPNP_ERR_BOUNDS, because those copies return before capnp_root.
+ * copyPointer has already required nestingLimit > 0. A second nesting
+ * check after a successful read cannot fail: the limit is already above
+ * zero, or the root is not a list. */
 
 static int canonicalize_root(const capnp_ptr_t *root, uint8_t **out,
                              size_t *out_len) {
@@ -434,22 +653,53 @@ int capnp_canonicalize(const capnp_message_t *m, uint8_t **out,
   /* A copy is a view. Leaving the magic set would make a later free
    * of this stack slot release the source message. */
   mut.ready = 0;
+  if (mut.depth_limit <= 0 && capnp_root_is_list(&mut)) {
+    capnp_load_set(&mut, CAPNP_FAULT_DEPTH, 0, 0, 0);
+    return CAPNP_ERR_DEPTH;
+  }
   {
     int rc = capnp_root(&mut, &root);
     if (rc)
       return rc;
+    /* AnyStruct::canonicalize calls totalSize before setStruct. A list
+     * root is MessageBuilder::setRoot of an AnyPointer, which does not
+     * take that path. copyPointer still requires nestingLimit > 0. */
+    if (root.kind == CAPNP_PK_STRUCT) {
+      rc = capnp_canon_account(&root);
+      if (rc)
+        return rc;
+    }
   }
   return canonicalize_root(&root, out, out_len);
+}
+
+int capnp_copy_ptr_segment(const capnp_ptr_t *src, int keep_size,
+                           uint8_t **out, size_t *out_len) {
+  int rc;
+  if (!src || !out || !out_len)
+    return CAPNP_ERR_ARG;
+  *out = NULL;
+  *out_len = 0;
+  /* Callers enter with the flag clear and do not nest this copy. */
+  copy_keep_size = keep_size ? 1 : 0;
+  rc = canonicalize_root(src, out, out_len);
+  copy_keep_size = 0;
+  return rc;
 }
 
 int capnp_canonicalize_recover(const capnp_ptr_t *root, uint8_t **out,
                                size_t *out_len, int *soft) {
   int rc;
   if (!root || !out || !out_len || !soft ||
-      (root->kind != CAPNP_PK_NULL && root->kind != CAPNP_PK_STRUCT))
+      (root->kind != CAPNP_PK_NULL && root->kind != CAPNP_PK_STRUCT &&
+       root->kind != CAPNP_PK_LIST))
     return CAPNP_ERR_ARG;
   *out = NULL;
   *out_len = 0;
+  /* A resolved list root at zero nesting fails before the copy.
+   * The fault return is the same tail the element readers use. */
+  if (root->kind == CAPNP_PK_LIST && root->msg && root->msg->depth_limit <= 0)
+    return capnp_nest_struct_fail(root);
   canon_soft = soft;
   rc = canonicalize_root(root, out, out_len);
   canon_soft = NULL;
@@ -475,12 +725,14 @@ int capnp_message_set_root_flat(const capnp_message_t *m, uint8_t **out,
   mut = *m;
   mut.owned = NULL;
   mut.ready = 0;
+  if (mut.depth_limit <= 0 && capnp_root_is_list(&mut)) {
+    capnp_load_set(&mut, CAPNP_FAULT_DEPTH, 0, 0, 0);
+    return CAPNP_ERR_DEPTH;
+  }
   rc = capnp_root(&mut, &root);
   if (rc)
     return rc;
-  copy_keep_size = 1;
-  rc = canonicalize_root(&root, &raw, &raw_len);
-  copy_keep_size = 0;
+  rc = capnp_copy_ptr_segment(&root, 1, &raw, &raw_len);
   if (rc)
     return rc;
   total = 8 + raw_len;

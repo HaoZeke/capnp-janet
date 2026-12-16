@@ -44,6 +44,7 @@ lib_sources = files(
   'src/capnp_rpc.c',
   'src/capnp_transport.c',
   'src/capnp_dyn.c',
+  'src/capnp_elem.c',
 )
 
 # MSVC writes an import library only when something is dllexport, so a
@@ -168,6 +169,19 @@ test(
   args: [meson.project_source_root() / 'test/fixtures/flat-root/request.bin'],
 )
 
+test_doc_bounds = executable(
+  'test_doc_bounds',
+  'test/test_doc_bounds.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+  c_args: robust_c_args,
+)
+test(
+  'doc_bounds',
+  test_doc_bounds,
+  args: [meson.project_source_root() / 'test/fixtures/doc-bounds/node-request.bin'],
+)
+
 # Linked from the objects because the test replaces malloc.
 test_segment_table = executable(
   'test_segment_table',
@@ -280,6 +294,53 @@ test(
   env: {'CAPNP_JANET_SOURCE_ROOT': meson.project_source_root()},
 )
 
+test_list_depth = executable(
+  'test_list_depth',
+  'test/test_list_depth.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads, libdl],
+)
+test('list_depth', test_list_depth)
+
+# Documented programs. They exercise the public headers and exit non-zero
+# when a read-back disagrees with the value just written, or when the
+# segment sizes disagree with the usage guide.
+example_hello = executable(
+  'hello',
+  'examples/hello.c',
+  dependencies: capnp_janet_dep,
+)
+test('example_hello', example_hello)
+
+example_wire_tour = executable(
+  'wire_tour',
+  'examples/wire_tour.c',
+  dependencies: capnp_janet_dep,
+)
+test('example_wire_tour', example_wire_tour)
+
+example_dyn_note = executable(
+  'dyn_note',
+  'examples/dyn_note.c',
+  dependencies: capnp_janet_dep,
+)
+
+python3 = find_program('python3', required: false)
+if python3.found()
+  test(
+    'doc_api',
+    python3,
+    args: [
+      meson.project_source_root() / 'scripts/check_doc_api.py',
+      example_hello,
+      example_wire_tour,
+    ],
+    depends: [example_hello, example_wire_tour],
+    workdir: meson.project_source_root(),
+  )
+endif
+
 # capnpc-janet smoke (needs bash and the system `capnp` CLI; the script
 # skips itself without capnp). Optional: a musl host has no bash, and a
 # consumer pulling this in as a subproject should not be told to install
@@ -353,6 +414,20 @@ test(
 )
 
 if bash.found()
+  test(
+    'list_depth_oracle',
+    bash,
+    args: [meson.project_source_root() / 'scripts/check-list-depth-oracle.sh'],
+    workdir: meson.project_source_root(),
+  )
+  test(
+    'example_dyn_note',
+    bash,
+    args: [meson.project_source_root() / 'examples/run_dyn_note.sh'],
+    depends: [example_dyn_note],
+    workdir: meson.project_source_root(),
+    env: {'CAPNP_JANET_BUILD': meson.project_build_root()},
+  )
   test(
     'codegen',
     bash,
@@ -675,6 +750,7 @@ if bash.found()
     test_list_evolution,
     test_multiseg,
     test_canonical,
+    test_list_depth,
     test_copy,
     test_rpc_join,
     test_rpc_client,

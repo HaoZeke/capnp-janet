@@ -81,8 +81,17 @@ values, unions, groups, nested structs, and primitive/struct lists.
 Supported schema-evolution list views match =capnp-fortran= parity tests
 (=t_list_upgrade_views= / =t_list_downgrade_views=):
 
-- Upgrade: prim (byte/two/four/eight) and pointer lists via =capnp_list_get_struct=
-  (synthetic struct; =data_bits= limited; bit/void refuse =CAPNP_ERR_KIND=).
+- Upgrade via =capnp_list_get_struct= (synthetic struct; =data_bits= limited).
+  This covers byte and two-byte lists. It covers four-byte and eight-byte lists.
+  Pointer lists upgrade the same way. A void
+  element is an empty struct. A bit list element i read with
+  =capnp_list_get_struct= starts at byte i/8 of the list body. The data
+  section is one bit, so =capnp_get_bool= at offset 0 reads the low bit
+  of that byte for either caller default. A bit list that is a field of
+  a struct returns =CAPNP_ERR_DEPTH= at =depth_limit= 2, as 1.4.0 does.
+  The oracle =bit_list= row at depth 2 has get column 3.
+  =capnp_get_struct_list= still returns =CAPNP_ERR_KIND=
+  for a bit list.
 - Downgrade: composite =List(Struct)= as =List(u*)= field @0 via =capnp_list_get_u*=;
   composite as =List(Text)= via =capnp_list_get_text=.
 

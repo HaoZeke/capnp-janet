@@ -17,7 +17,8 @@
             "src/capnp_canonical.c"
             "src/capnp_rpc.c"
             "src/capnp_transport.c"
-            "src/capnp_dyn.c"]
+            "src/capnp_dyn.c"
+            "src/capnp_elem.c"]
   :headers @["include/capnp-janet/capnp_builder.h"
              "include/capnp-janet/capnp_canonical.h"
              "include/capnp-janet/capnp_copy.h"

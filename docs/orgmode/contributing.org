@@ -1,0 +1,113 @@
+#+title: Contributing
+#+options: toc:2 num:nil
+
+* Layout
+
+=include/capnp-janet/= holds the public headers. =src/= holds the C
+runtime and the Janet module =src/janet_mod.c=. =app/capnpc_janet.c= is
+the schema compiler plugin. =app/capnp_eval.c= is the =eval= / =convert=
+/ =decode= / =encode= program. =schema/= holds the schemas the tests
+compile. =test/= holds C and Janet tests. =test/fixtures/= holds frames
+produced by the =capnp= CLI. =examples/= holds the programs the guide
+runs. =interop/= builds a C++ peer. =docs/orgmode/= is the documentation
+source. =docs/source/= receives generated reStructuredText and holds the
+Sphinx configuration. =docs/newsfragments/= holds changelog fragments.
+
+* Build and test
+
+Pixi is the path used in continuous integration. The default environment
+has a C compiler and Meson 1.4 or newer. It has Ninja and CMake. It has
+pkg-config and the =capnp= CLI.
+
+#+begin_src console
+$ pixi install
+$ pixi run configure
+$ pixi run build
+$ pixi run test
+#+end_src
+
+=pixi run test= is =meson test -C build -v=. A Janet interpreter is not
+in that environment. The =janet= environment is Janet 1.36 or newer and
+is what the Janet jobs use.
+
+#+begin_src console
+$ pixi run -e janet -- bash scripts/janet-bundle-smoke.sh
+$ pixi run -e janet -- meson setup build-janet -Djanet=enabled
+$ pixi run -e janet -- meson compile -C build-janet
+$ CAPNP_JANET_BUILD="$PWD/build-janet" CAPNP_JANET_MODULE="$PWD/build-janet/capnp.so" pixi run -e janet -- bash test/test_codegen.sh
+#+end_src
+
+=scripts/packaging-smoke.sh= installs the library and links a consumer
+four ways. One is CMake =add_subdirectory=. Another is CMake =find_package=.
+Another is pkg-config. Another is a Meson subproject. =interop/run_rpc_interop.sh= is the live C++
+peer, run as =meson test -C build rpc_interop_cpp= after a build that
+found =capnp-rpc=.
+
+Bare Meson works when the version is 1.2 or newer. =meson.build= states
+that requirement. Debian bookworm's Meson 1.0.1 stops at =meson setup=.
+
+#+begin_src console
+$ meson setup build
+$ meson compile -C build
+$ meson test -C build
+#+end_src
+
+Configure with a =janet= pkg-config package visible, or pass
+=-Djanet=enabled=, to build =capnp.so=. The option defaults to =auto=.
+
+The big-endian workflow runs the suite under qemu-user on s390x. It
+builds Cap'n Proto 1.4.0 from the release archive because the distro
+package is older than the peers in =interop/=.
+
+C is C11. Public names use the =capnp_= prefix. The sanitizer notes for
+the Janet module are in =CONTRIBUTING.md=.
+
+* Generated files
+
+=capnpc-janet= output is not committed. =test/test_codegen.sh= compiles
+the schemas under =schema/= and =examples/= and runs the Janet programs.
+=scripts/gen-sample-fixtures.sh= rewrites the AddressBook and calculator
+frames in =test/fixtures/= with =capnp encode= and =capnp convert=.
+=scripts/gen-rpc-frames.sh= rewrites the Provide and Accept frames. It also
+rewrites the introduction frames. Both scripts take =--check=, which regenerates into
+a scratch directory and compares. Continuous integration runs both checks.
+
+Documentation pages are authored in =docs/orgmode/*.org=. The docs
+environment exports them to =docs/source/*.rst= and then builds HTML.
+
+#+begin_src console
+$ pixi run -e docs docs
+#+end_src
+
+=docs/source/*.rst= is generated. Edit the org file. =pixi run -e docs docs-clean=
+removes the HTML tree and those reStructuredText files.
+
+* Versioning
+
+The version is =VERSION.txt=. =docs/source/conf.py= carries the same
+string in =release=. =towncrier.toml= carries it too. =cog bump --auto=
+on =main= runs the hooks in =cog.toml=. The hooks write =VERSION.txt=. They
+update =towncrier.toml= and =docs/source/conf.py=. They update the status
+line in =README.md= and the status line in =docs/orgmode/index.org=. They
+then run =towncrier build=. Cocogitto commits and tags =v<version>=. A tag push
+runs =.github/workflows/release.yml=, which extracts that version's
+changelog section with =scripts/release_notes.py= and publishes it. A
+tag that contains a hyphen is a prerelease.
+
+User-visible changes get one fragment in =docs/newsfragments/=, named
+=<issue>.<type>.md= or =+slug.<type>.md=. Types are listed below.
+
+- =breaking=
+- =security=
+- =removed=
+- =deprecated=
+- =added=
+- =dev=
+- =changed=
+- =fixed=. A documentation-only change uses =dev=. The towncrier workflow
+  compares the pull request with its base and fails when a change has no
+  fragment. =.github/workflows/release-prepare.yml= runs
+  =towncrier build --draft= when those files change.
+
+=test/test_bump_hooks.sh= (meson target =bump_hooks=) checks the version
+files that the bump rewrites.
