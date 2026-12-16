@@ -1,1 +1,0 @@
-The documentation adds a usage guide and an API reference. It also adds a Cap'n Proto 1.4.0 parity table and contributor notes. The programs under `examples/` are what those pages show. The test suite runs them.

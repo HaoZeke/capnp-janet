@@ -1,1 +1,0 @@
-`capnp_canonicalize` of a struct root charges the traversal limit the way Cap'n Proto 1.4.0 `AnyStruct::canonicalize` does. The struct body, including a trailing zero data word, is unread before the children are copied, and a double-far landing pad is charged twice.
