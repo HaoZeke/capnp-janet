@@ -1,6 +1,39 @@
 #+title: Wire format
 #+options: toc:2 num:nil
 
+* Byte order
+
+A framed message starts with a 32-bit segment count minus one, then a
+32-bit word count for each segment. Pad the table to a multiple of eight
+bytes. The words that follow are 64 bits each. Write both the counts
+and the words in little-endian order, including on a big-endian host.
+
+The smallest single-segment example with a root pointer has a table of
+eight bytes and one word. Here the root is null.
+
+#+begin_src c
+#include <capnp-janet/capnp_pointer.h>
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+  uint8_t frame[16];
+  const uint8_t expected[16] = {0, 0, 0, 0, 1, 0, 0, 0};
+  capnp_store_le32(frame, 0);
+  capnp_store_le32(frame + 4, 1);
+  capnp_store_le64(frame + 8, 0);
+  assert(memcmp(frame, expected, sizeof frame) == 0);
+  assert(capnp_load_le32(frame + 4) == 1);
+  assert(capnp_load_le64(frame + 8) == 0);
+  return 0;
+}
+#+end_src
+
+The fifth byte holds the word count. Comparing the bytes catches a
+mistake that a round trip on a single machine can miss. For a message
+built with =capnp_message_from_segments=, pass the segment data after
+the table and keep the backing bytes alive while reading the message.
+
 * Packed and canonical
 
 Packed is byte-identical to Cap'n C++ =PackedOutputStream= /
