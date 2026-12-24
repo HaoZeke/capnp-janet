@@ -10,6 +10,15 @@
   (package-install 'ox-rst))
 
 (require 'ox-rst)
+
+(defun capnp-janet-manual-link (text backend _info)
+  "Keep links between Org chapters on the published HTML pages."
+  (if (eq backend 'rst)
+      (replace-regexp-in-string
+       "<\\([[:alnum:]_./-]+\\)\\.rst\\(#[^>]+\\)?>" "<\\1.html\\2>" text)
+    text))
+
+(add-to-list 'org-export-filter-link-functions #'capnp-janet-manual-link)
 (require 'ox-publish)
 
 ;; ox-rst 2025-04 needs org-element-type-p (Org 9.7+). Ubuntu emacs-nox is 29/9.6.
