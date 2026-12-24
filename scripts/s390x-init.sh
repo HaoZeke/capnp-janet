@@ -1,6 +1,6 @@
 #!/bin/sh
-# PID 1 in the test image. Meson uses a 30 second timeout and an 8x
-# multiplier for each of these tests on the emulated target.
+# PID 1 in the test image. Full-system emulation also translates kernel
+# memory accounting. Allow 12 times the native 30 seconds for each command.
 set -eu
 export PATH=/bin LD_LIBRARY_PATH=/lib
 busybox mount -t devtmpfs devtmpfs /dev
@@ -14,7 +14,7 @@ run() {
     name="$1"
     shift
     status=0
-    busybox timeout 240 "$@" || status=$?
+    busybox timeout 360 "$@" || status=$?
     echo "$name exit $status"
     if [ "$status" -ne 0 ]; then bad=1; fi
 }
