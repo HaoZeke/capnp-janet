@@ -4,6 +4,7 @@
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on);
 #include <capnp-janet/capnp_pointer.h>
+#include "wire_words.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -705,11 +706,11 @@ static int patch_exact(uint8_t *b, size_t n, uint64_t from, uint64_t to) {
   int hits = 0;
   for (i = 0; i + 8 <= n; i += 8) {
     uint64_t w;
-    memcpy(&w, b + i, 8);
+    w = capnp_load_le64(b + i);
     if (w != from)
       continue;
     if (hits == 0)
-      memcpy(b + i, &to, 8);
+      capnp_store_le64(b + i, to);
     hits++;
   }
   return hits;
@@ -722,14 +723,14 @@ static int patch_void(uint8_t *b, size_t n, uint32_t from, uint32_t to) {
   int hits = 0;
   for (i = 0; i + 8 <= n; i += 8) {
     uint64_t w, nw;
-    memcpy(&w, b + i, 8);
+    w = capnp_load_le64(b + i);
     if ((w & 7ull) != 1ull || ((w >> 32) & 7ull) != 0ull)
       continue;
     if (((w >> 35) & 0x1fffffffull) != from)
       continue;
     nw = (w & ((1ull << 35) - 1ull)) | ((uint64_t)to << 35);
     if (hits == 0)
-      memcpy(b + i, &nw, 8);
+      capnp_store_le64(b + i, nw);
     hits++;
   }
   return hits;
@@ -1081,7 +1082,7 @@ static void check_kind(const char *dir) {
       free(orig);
       continue;
     }
-    memcpy(&was, orig + slots[s].at, 8);
+    was = capnp_load_le64(orig + slots[s].at);
     if (was != slots[s].was) {
       fail(slots[s].file, "slot word");
       free(orig);
@@ -1102,7 +1103,7 @@ static void check_kind(const char *dir) {
           continue;
         }
         memcpy(buf, orig, n);
-        memcpy(buf + slots[s].at, &w, 8);
+        capnp_store_le64(buf + slots[s].at, w);
         kind_outcome(slots[s].slot, es, count, &mode, &a, &b);
         expect_node(label, buf, n, mode, a, b);
         free(buf);
@@ -1122,7 +1123,7 @@ static void check_kind(const char *dir) {
         continue;
       }
       memcpy(buf, orig, n);
-      memcpy(buf + slots[s].at, &w, 8);
+      capnp_store_le64(buf + slots[s].at, w);
       kind_outcome(slots[s].slot, -1, 0, &mode, &a, &b);
       expect_node(label, buf, n, mode, a, b);
       free(buf);
@@ -1157,7 +1158,6 @@ static uint8_t *flat_segs(const uint8_t *one, uint32_t n0,
   unsigned nseg = 1u + nx, ntable = 1u + nseg, i;
   size_t body = n0, off;
   uint8_t *out;
-  uint32_t *table;
   if (ntable % 2u)
     ntable++;
   for (i = 0; i < nx; i++)
@@ -1165,17 +1165,16 @@ static uint8_t *flat_segs(const uint8_t *one, uint32_t n0,
   out = (uint8_t *)calloc(1, (size_t)ntable * 4u + body * 8u);
   if (!out)
     return NULL;
-  table = (uint32_t *)out;
-  table[0] = nseg - 1u;
-  table[1] = n0;
+  capnp_store_le32(out, nseg - 1u);
+  capnp_store_le32(out + 4, n0);
   for (i = 0; i < nx; i++)
-    table[2u + i] = en[i];
+    capnp_store_le32(out + (2u + i) * 4u, en[i]);
   off = (size_t)ntable * 4u;
   memcpy(out + off, one + 8, (size_t)n0 * 8u);
   off += (size_t)n0 * 8u;
   for (i = 0; i < nx; i++) {
     if (en[i])
-      memcpy(out + off, extra[i], (size_t)en[i] * 8u);
+      store_words(out + off, extra[i], en[i]);
     off += (size_t)en[i] * 8u;
   }
   *out_n = off;
@@ -1229,8 +1228,8 @@ static void check_place(const char *dir) {
     free(base);
     return;
   }
-  memcpy(&n0, base + 4, 4);
-  memcpy(&was, base + at, 8);
+  n0 = capnp_load_le32(base + 4);
+  was = capnp_load_le64(base + at);
   vp = (at - 8u) / 8u;
   if (was != 0x0001000200000004ull || n0 <= vp) {
     fail("kind-ann", "slot word");
@@ -1260,14 +1259,14 @@ static void check_place(const char *dir) {
           }
           mn = 8u + (size_t)seglen * 8u;
           memcpy(msg, base, mn < n ? mn : n);
-          memcpy(msg + 4, &seglen, 4);
+          capnp_store_le32(msg + 4, seglen);
           {
             uint64_t w = obj_at(objs[o], off);
-            memcpy(msg + at, &w, 8);
+            capnp_store_le64(msg + at, w);
           }
           if (zcomp && p == 0) {
             uint64_t z = 0;
-            memcpy(msg + 8u + ((size_t)vp + 1u) * 8u, &z, 8);
+            capnp_store_le64(msg + 8u + ((size_t)vp + 1u) * 8u, z);
           }
         } else if (strcmp(kinds[k], "far") == 0) {
           uint64_t seg[3];
@@ -1281,7 +1280,7 @@ static void check_place(const char *dir) {
             continue;
           }
           memcpy(patched, base, n);
-          memcpy(patched + at, &slot, 8);
+          capnp_store_le64(patched + at, slot);
           if (zcomp) {
             seg[0] = obj_at(objs[o], p == 2 ? 1 : 0);
             seg[1] = 0;
@@ -1310,7 +1309,7 @@ static void check_place(const char *dir) {
             continue;
           }
           memcpy(patched, base, n);
-          memcpy(patched + at, &slot, 8);
+          capnp_store_le64(patched + at, slot);
           pad[0] = capnp_wp_make_far(0, coff, 2);
           pad[1] = dfar_tag(objs[o]);
           ep[0] = pad;
@@ -1344,7 +1343,7 @@ static void check_place(const char *dir) {
         continue;
       }
       memcpy(patched, base, n);
-      memcpy(patched + at, &slot, 8);
+      capnp_store_le64(patched + at, slot);
       if (k == 1) {
         const uint64_t *ep[1];
         uint32_t en[1];
@@ -1394,7 +1393,7 @@ static void check_place(const char *dir) {
     memcpy(patched, base, n);
     {
       uint64_t slot = capnp_wp_make_far(1, 0, 1);
-      memcpy(patched + at, &slot, 8);
+      capnp_store_le64(patched + at, slot);
     }
     pad[0] = capnp_wp_make_far(0, 0x1fffffffu, 2);
     pad[1] = dfar_tag(objs[o]);
@@ -1442,14 +1441,14 @@ static int value_far(const uint8_t *buf, size_t n, uint64_t **seg0, uint32_t *n0
   *seg0 = NULL;
   if (n < 8)
     return -1;
-  memcpy(&nseg_m1, buf, 4);
+  nseg_m1 = capnp_load_le32(buf);
   nseg = nseg_m1 + 1u;
   if (nseg < 1u || nseg > 8u)
     return -1;
   for (i = 0; i < nseg; i++) {
     if (off + 4 > n)
       return -1;
-    memcpy(&sizes[i], buf + off, 4);
+    sizes[i] = capnp_load_le32(buf + off);
     off += 4;
   }
   if ((nseg % 2u) == 0)
@@ -1461,7 +1460,8 @@ static int value_far(const uint8_t *buf, size_t n, uint64_t **seg0, uint32_t *n0
   *seg0 = (uint64_t *)malloc((size_t)sizes[0] * 8u);
   if (!*seg0)
     return -1;
-  memcpy(*seg0, buf + data, (size_t)sizes[0] * 8u);
+  for (i = 0; i < sizes[0]; i++)
+    (*seg0)[i] = capnp_load_le64(buf + data + (size_t)i * 8u);
   for (i = 0; i < sizes[0]; i++) {
     uint64_t w = (*seg0)[i], land = 0, tag = 0;
     uint32_t id, woff, need;
@@ -1483,9 +1483,9 @@ static int value_far(const uint8_t *buf, size_t n, uint64_t **seg0, uint32_t *n0
     land_off += (size_t)woff * 8u;
     if (land_off + (two ? 16u : 8u) > n)
       continue;
-    memcpy(&land, buf + land_off, 8);
+    land = capnp_load_le64(buf + land_off);
     if (two)
-      memcpy(&tag, buf + land_off + 8, 8);
+      tag = capnp_load_le64(buf + land_off + 8);
     if (!two && (land & 3ull) == 1ull)
       return (int)i;
     if (two && (land & 3ull) == 2ull && (tag & 3ull) == 1ull)
@@ -1504,7 +1504,6 @@ static uint8_t *pack_body(uint64_t *seg0, uint32_t n0, int at, int mode, int es,
   uint32_t count = words, n1, n2 = 0, nseg, ntable;
   size_t bytes, off;
   uint8_t *out;
-  uint32_t *table;
   uint64_t slot, list;
   if (es == CAPNP_SZ_BYTE)
     count = words * 8u;
@@ -1530,22 +1529,21 @@ static uint8_t *pack_body(uint64_t *seg0, uint32_t n0, int at, int mode, int es,
   out = (uint8_t *)calloc(1, bytes);
   if (!out)
     return NULL;
-  table = (uint32_t *)out;
-  table[0] = nseg - 1u;
-  table[1] = n0;
-  table[2] = n1;
+  capnp_store_le32(out, nseg - 1u);
+  capnp_store_le32(out + 4, n0);
+  capnp_store_le32(out + 8, n1);
   if (nseg == 3)
-    table[3] = n2;
+    capnp_store_le32(out + 12, n2);
   off = (size_t)ntable * 4u;
-  memcpy(out + off, seg0, (size_t)n0 * 8u);
+  store_words(out + off, seg0, n0);
   off += (size_t)n0 * 8u;
   if (mode == 1) {
-    memcpy(out + off, &list, 8);
+    capnp_store_le64(out + off, list);
   } else {
     uint64_t pad[2];
     pad[0] = capnp_wp_make_far(0, 0, 2);
     pad[1] = list;
-    memcpy(out + off, pad, 16);
+    store_words(out + off, pad, 2);
   }
   *out_n = bytes;
   return out;
@@ -1617,7 +1615,6 @@ static uint8_t *pack_comp(uint64_t *seg0, uint32_t n0, int at, int mode,
   uint32_t nseg, n1 = 0, n2 = 0, ntable, seglen;
   size_t bytes, off;
   uint8_t *out;
-  uint32_t *table;
   uint64_t list = capnp_wp_make_list(0, CAPNP_SZ_COMPOSITE, words);
   uint64_t tag = capnp_wp_make_struct(1, 1, 0);
   if (mode == 0) {
@@ -1643,30 +1640,29 @@ static uint8_t *pack_comp(uint64_t *seg0, uint32_t n0, int at, int mode,
   out = (uint8_t *)calloc(1, bytes);
   if (!out)
     return NULL;
-  table = (uint32_t *)out;
-  table[0] = nseg - 1u;
-  table[1] = mode == 0 ? seglen : n0;
+  capnp_store_le32(out, nseg - 1u);
+  capnp_store_le32(out + 4, mode == 0 ? seglen : n0);
   if (nseg > 1)
-    table[2] = n1;
+    capnp_store_le32(out + 8, n1);
   if (nseg == 3)
-    table[3] = n2;
+    capnp_store_le32(out + 12, n2);
   off = (size_t)ntable * 4u;
-  memcpy(out + off, seg0, (size_t)n0 * 8u);
+  store_words(out + off, seg0, n0);
   off += (size_t)n0 * 8u;
   if (mode == 0) {
-    memcpy(out + off, &tag, 8);
+    capnp_store_le64(out + off, tag);
   } else if (mode == 1) {
     uint64_t head[2];
     head[0] = list;
     head[1] = tag;
-    memcpy(out + off, head, 16);
+    store_words(out + off, head, 2);
   } else {
     uint64_t pad[2];
     pad[0] = capnp_wp_make_far(0, 0, 2);
     pad[1] = list;
-    memcpy(out + off, pad, 16);
+    store_words(out + off, pad, 2);
     off += 16;
-    memcpy(out + off, &tag, 8);
+    capnp_store_le64(out + off, tag);
   }
   *out_n = bytes;
   return out;
@@ -1742,7 +1738,6 @@ static uint8_t *pack_zcomp(uint64_t *seg0, uint32_t n0, int at, int mode,
   uint32_t nseg, n1 = 0, n2 = 0, ntable, seglen;
   size_t bytes, off;
   uint8_t *out;
-  uint32_t *table;
   uint64_t list = capnp_wp_make_list(0, CAPNP_SZ_COMPOSITE, words);
   uint64_t tag = capnp_wp_make_struct((int32_t)elems, 0, 0);
   if (mode == 0) {
@@ -1768,30 +1763,29 @@ static uint8_t *pack_zcomp(uint64_t *seg0, uint32_t n0, int at, int mode,
   out = (uint8_t *)calloc(1, bytes);
   if (!out)
     return NULL;
-  table = (uint32_t *)out;
-  table[0] = nseg - 1u;
-  table[1] = mode == 0 ? seglen : n0;
+  capnp_store_le32(out, nseg - 1u);
+  capnp_store_le32(out + 4, mode == 0 ? seglen : n0);
   if (nseg > 1)
-    table[2] = n1;
+    capnp_store_le32(out + 8, n1);
   if (nseg == 3)
-    table[3] = n2;
+    capnp_store_le32(out + 12, n2);
   off = (size_t)ntable * 4u;
-  memcpy(out + off, seg0, (size_t)n0 * 8u);
+  store_words(out + off, seg0, n0);
   off += (size_t)n0 * 8u;
   if (mode == 0) {
-    memcpy(out + off, &tag, 8);
+    capnp_store_le64(out + off, tag);
   } else if (mode == 1) {
     uint64_t head[2];
     head[0] = list;
     head[1] = tag;
-    memcpy(out + off, head, 16);
+    store_words(out + off, head, 2);
   } else {
     uint64_t pad[2];
     pad[0] = capnp_wp_make_far(0, 0, 2);
     pad[1] = list;
-    memcpy(out + off, pad, 16);
+    store_words(out + off, pad, 2);
     off += 16;
-    memcpy(out + off, &tag, 8);
+    capnp_store_le64(out + off, tag);
   }
   *out_n = bytes;
   return out;

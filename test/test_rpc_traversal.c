@@ -101,7 +101,7 @@ static uint8_t *traversal_frame(size_t *n_out) {
   uint8_t *frame = (uint8_t *)calloc(1, n);
   if (frame == NULL)
     return NULL;
-  memcpy(frame + 4, &seg_words, 4);
+  capnp_store_le32(frame + 4, seg_words);
   frame[12] = 1;
   frame[14] = 1;
   frame[16] = 8;
@@ -173,7 +173,7 @@ static uint8_t *far_id_frame(int double_far, uint32_t nbytes, size_t *n_out) {
   uint8_t *seg;
   if (frame == NULL)
     return NULL;
-  memcpy(frame + 4, &seg_words, 4);
+  capnp_store_le32(frame + 4, seg_words);
   seg = frame + 8;
   capnp_store_le64(seg, capnp_wp_make_struct(0, 1, 1));
   capnp_store_le16(seg + 8, 8);
