@@ -114,5 +114,16 @@ def _ensure_sitemap(app, exception):
     )
     sm.write_text(xml, encoding="utf-8")
 
+
+def _link_org_chapter(app, pagename, templatename, context, doctree):
+    """Point the edit link at the chapter, omitting generated reference pages."""
+    from pathlib import Path
+
+    chapter = Path(app.srcdir).parent / "orgmode" / f"{pagename}.org"
+    if context.get("page_source_suffix"):
+        context["page_source_suffix"] = ".org" if chapter.is_file() else None
+
+
 def setup(app):
+    app.connect("html-page-context", _link_org_chapter)
     app.connect("build-finished", _ensure_sitemap)
