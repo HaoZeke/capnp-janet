@@ -155,9 +155,9 @@ int main(int argc, char **argv) {
     uint32_t hi=(uint32_t)(w>>32);
     uint32_t lo=(w&3u) | (0x100000u<<2);
     wr(oob.data()+lp*8, (uint64_t)lo | ((uint64_t)hi<<32));
-    auto fo=pack1(oob);
-    load_flat("brand-oob", fo);
-    writef((std::string(dir)+"/brand-oob.bin").c_str(), fo);
+    auto out_of_bounds_frame=pack1(oob);
+    load_flat("brand-oob", out_of_bounds_frame);
+    writef((std::string(dir)+"/brand-oob.bin").c_str(), out_of_bounds_frame);
     auto bit=seg;
     wr(bit.data()+lp*8, 1ull | (1ull<<32));
     auto fb=pack1(bit);
