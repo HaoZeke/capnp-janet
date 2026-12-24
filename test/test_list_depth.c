@@ -47,6 +47,7 @@
  * word. drow is the composite List(Data) element at depth 2.
  */
 #include "harness.h"
+#include "wire_words.h"
 
 #include <capnp-janet/capnp_canonical.h>
 #include <capnp-janet/capnp_message.h>
@@ -137,6 +138,7 @@ struct shape {
   int nseg;
   int nwords[MAXS];
   uint64_t w[MAXS][MAXW];
+  uint8_t encoded[MAXS][8 * MAXW];
   int kind;
   /* canonicalize, set_root_flat, get for depth_limit 0..6 */
   int exp[7][3];
@@ -145,7 +147,12 @@ struct shape {
 static struct shape shapes[64];
 static int nshapes;
 
-static void add(struct shape s) { shapes[nshapes++] = s; }
+static void add(struct shape s) {
+  int i;
+  for (i = 0; i < s.nseg; i++)
+    store_words(s.encoded[i], s.w[i], (size_t)s.nwords[i]);
+  shapes[nshapes++] = s;
+}
 
 static struct shape one(const char *name, int kind, int n, uint64_t a,
                         uint64_t b, uint64_t c, uint64_t d, uint64_t e,
@@ -192,7 +199,7 @@ static void open_msg(const struct shape *s, int depth, capnp_message_t *m) {
   int i;
   capnp_message_init(m);
   for (i = 0; i < s->nseg; i++) {
-    segs[i].data = (const uint8_t *)s->w[i];
+    segs[i].data = s->encoded[i];
     segs[i].words = (size_t)s->nwords[i];
   }
   CHECK(capnp_message_from_segments(m, segs, (uint32_t)s->nseg) == CAPNP_OK,
@@ -474,12 +481,10 @@ static int recover_of(const struct shape *s, int depth) {
 
 static void build_shapes(void) {
   uint64_t S = make_struct(0, 0, 1);
-  uint64_t hi = 0, A = 0;
+  const uint64_t hi = 'h' | ((uint64_t)'i' << 8), A = 'A';
   struct shape s;
   static const uint64_t k_min[4] = {0x0001000000000000ull, 0x0000000f00000001ull,
                                     0x0000000100000004ull, 0x0000000000000001ull};
-  memcpy(&hi, "hi", 2);
-  memcpy(&A, "A", 1);
 
   s = one("data_comp", G_STRUCT, 4, S, make_list(0, SZ_COMP, 1),
           make_struct(1, 1, 0), 1, 0, 0);
@@ -1185,15 +1190,24 @@ static void test_depth_left_and_data(void) {
   }
 }
 
-static int open_words(uint64_t *w, int nw, int depth, capnp_message_t *m,
-                      capnp_ptr_t *root) {
+/* The message borrows the caller's buffer until capnp_message_free. */
+static int message_at(uint8_t *encoded, const uint64_t *w, size_t nw, int depth,
+                      capnp_message_t *m) {
   capnp_segment_t seg;
+  store_words(encoded, w, nw);
+  seg.data = encoded;
+  seg.words = nw;
   capnp_message_init(m);
-  seg.data = (const uint8_t *)w;
-  seg.words = (size_t)nw;
   if (capnp_message_from_segments(m, &seg, 1) != CAPNP_OK)
     return -1;
   m->depth_limit = depth;
+  return 0;
+}
+
+static int open_words(uint8_t *encoded, const uint64_t *w, size_t nw, int depth,
+                      capnp_message_t *m, capnp_ptr_t *root) {
+  if (message_at(encoded, w, nw, depth, m) != 0)
+    return -1;
   if (capnp_root(m, root) != CAPNP_OK)
     return -1;
   return 0;
@@ -1214,6 +1228,7 @@ static void test_bit_oracle(void) {
   capnp_message_t m;
   capnp_ptr_t root, list;
   uint64_t w[4];
+  uint8_t encoded[sizeof w];
   int nw = 0;
   int have = 0;
   int list_rc = -1;
@@ -1233,7 +1248,7 @@ static void test_bit_oracle(void) {
       if (have)
         capnp_message_free(&m);
       nw = bit_words((uint32_t)r->count, r->p0, w);
-      CHECK(open_words(w, nw, r->depth, &m, &root) == 0, "bit message");
+      CHECK(open_words(encoded, w, nw, r->depth, &m, &root) == 0, "bit message");
       list_rc = capnp_getp(&root, 0, &list);
       have = 1;
       cur_depth = r->depth;
@@ -1345,6 +1360,7 @@ static void test_sweep_oracle(void) {
   capnp_message_t m;
   capnp_ptr_t root, list;
   uint64_t w[8];
+  uint8_t encoded[sizeof w];
   int have = 0;
   int cur = -1;
   char msg[128];
@@ -1357,7 +1373,8 @@ static void test_sweep_oracle(void) {
       if (have)
         capnp_message_free(&m);
       nw = sweep_words(r->esize, w);
-      CHECK(nw > 0 && open_words(w, nw, 64, &m, &root) == 0, "sweep message");
+      CHECK(nw > 0 && open_words(encoded, w, nw, 64, &m, &root) == 0,
+            "sweep message");
       CHECK(capnp_getp(&root, 0, &list) == CAPNP_OK, "sweep list");
       have = 1;
       cur = r->esize;
@@ -1407,6 +1424,7 @@ static void check_nest(const char *name, int depth, int root_list,
                        const char *shape) {
   const struct nest_row *row = find_nest(name, depth);
   uint64_t w[16];
+  uint8_t encoded[sizeof w];
   int n = 0, i, rc;
   capnp_message_t m;
   capnp_ptr_t root, list, el;
@@ -1419,7 +1437,7 @@ static void check_nest(const char *name, int depth, int root_list,
   w[n++] = make_list(0, SZ_PTR, 1);
   for (i = 0; i < 8; i++)
     w[n++] = make_struct(0, 0, i == 7 ? 0 : 1);
-  CHECK(open_words(w, n, depth, &m, &root) == 0, "nest message");
+  CHECK(open_words(encoded, w, n, depth, &m, &root) == 0, "nest message");
   if (root_list) {
     list = root;
   } else {
@@ -1461,6 +1479,7 @@ static void test_copy_oracle(void) {
   for (i = 0; i < n; i++) {
     const struct copy_row *r = &copy_oracle[i];
     uint64_t w[4];
+    uint8_t encoded[sizeof w];
     capnp_message_t m, view;
     capnp_ptr_t root, list, el;
     capnp_builder_t b;
@@ -1478,7 +1497,7 @@ static void test_copy_oracle(void) {
     w[0] = make_struct(0, 0, 1);
     w[1] = make_list(0, r->esize, (uint32_t)r->count);
     w[2] = r->pay;
-    CHECK(open_words(w, 3, 3, &m, &root) == 0, "copy message");
+    CHECK(open_words(encoded, w, 3, 3, &m, &root) == 0, "copy message");
     CHECK(capnp_getp(&root, 0, &list) == CAPNP_OK, "copy list");
     CHECK(capnp_list_get_struct(&list, 0, &el) == CAPNP_OK, "copy element");
     if (r->mode == 0) {
@@ -1557,6 +1576,7 @@ static void test_cap_oracle(void) {
   for (i = 0; i < n; i++) {
     const struct cap_row *r = &cap_oracle[i];
     uint64_t w[4];
+    uint8_t encoded[sizeof w];
     capnp_message_t m;
     capnp_ptr_t root, list, el;
     int got;
@@ -1568,7 +1588,7 @@ static void test_cap_oracle(void) {
     w[1] = make_list(0, SZ_COMP, 1);
     w[2] = make_struct(1, 0, 1);
     w[3] = make_cap(4);
-    CHECK(open_words(w, 4, r->depth, &m, &root) == 0, "cap message");
+    CHECK(open_words(encoded, w, 4, r->depth, &m, &root) == 0, "cap message");
     CHECK(capnp_getp(&root, 0, &list) == CAPNP_OK, "cap list");
     got = capnp_list_get_struct(&list, 0, &el);
     if (got != CAPNP_OK) {
@@ -1605,29 +1625,13 @@ static void test_cap_oracle(void) {
   }
 }
 
-static int message_at(const uint64_t *w, int nw, int depth, capnp_message_t *m) {
-  capnp_segment_t seg;
-  seg.data = (const uint8_t *)w;
-  seg.words = (size_t)nw;
-  capnp_message_init(m);
-  if (capnp_message_from_segments(m, &seg, 1) != CAPNP_OK)
-    return -1;
-  m->depth_limit = depth;
-  return 0;
-}
-
-static uint64_t word_at(const uint8_t *p) {
-  uint64_t w;
-  memcpy(&w, p, sizeof w);
-  return w;
-}
-
 /* 16-byte List(AnyPointer) and a 24-byte composite list. An element
  * whose word is outside the segment is BOUNDS before the nesting check.
  * Index 0 stays inside and the canonical copy is DEPTH. */
 static void test_oob_elem(void) {
   uint64_t ptrw[2];
   uint64_t comp[3];
+  uint8_t encoded[sizeof comp];
   capnp_message_t m;
   capnp_ptr_t root, el;
   capnp_builder_t b;
@@ -1637,7 +1641,7 @@ static void test_oob_elem(void) {
   ptrw[1] = 0x0000000400000003ull;
   CHECK(ptrw[0] == make_list(0, SZ_PTR, 1), "oob pointer list word");
   CHECK(ptrw[1] == make_cap(4), "oob capability word");
-  CHECK(message_at(ptrw, 2, 2, &m) == 0, "oob pointer message");
+  CHECK(message_at(encoded, ptrw, 2, 2, &m) == 0, "oob pointer message");
   CHECK(capnp_root(&m, &root) == CAPNP_OK, "oob pointer root");
   CHECK(capnp_list_get_struct(&root, 1, &el) == CAPNP_ERR_BOUNDS,
         "pointer index 1");
@@ -1668,7 +1672,7 @@ static void test_oob_elem(void) {
   comp[2] = make_cap(4);
   CHECK(comp[0] == 0x0000000f00000001ull, "oob composite list word");
   CHECK(comp[1] == 0x0001000000000004ull, "oob composite tag");
-  CHECK(message_at(comp, 3, 2, &m) == 0, "oob composite message");
+  CHECK(message_at(encoded, comp, 3, 2, &m) == 0, "oob composite message");
   CHECK(capnp_root(&m, &root) == CAPNP_OK, "oob composite root");
   CHECK(capnp_list_get_struct(&root, 1, &el) == CAPNP_ERR_BOUNDS,
         "composite index 1");
@@ -1690,6 +1694,7 @@ static void test_oob_elem(void) {
 static void test_zero_oracle(void) {
   size_t i, n = sizeof zero_oracle / sizeof zero_oracle[0];
   uint64_t w[4] = {0x0000001700000001ull, 0x0000000200000004ull, 0x41ull, 0ull};
+  uint8_t encoded[sizeof w];
   int saw[3];
   CHECK(n == 3, "zero oracle rows");
   memset(saw, 0, sizeof saw);
@@ -1703,7 +1708,7 @@ static void test_zero_oracle(void) {
     char msg[64];
     CHECK(r->depth >= 0 && r->depth <= 2, "zero depth");
     saw[r->depth] = 1;
-    CHECK(message_at(w, 4, r->depth, &m) == 0, "zero message");
+    CHECK(message_at(encoded, w, 4, r->depth, &m) == 0, "zero message");
     rc = capnp_canonicalize(&m, &canon, &canon_n);
     snprintf(msg, sizeof msg, "zero canon depth %d", r->depth);
     CHECK(rc == r->code, msg);
@@ -1713,12 +1718,12 @@ static void test_zero_oracle(void) {
       CHECK(canon_n == (size_t)r->nwords * 8u, "zero canon length");
       for (k = 0; k < (size_t)r->nwords && k < 4; k++) {
         snprintf(msg, sizeof msg, "zero canon word %zu depth %d", k, r->depth);
-        CHECK(word_at(canon + k * 8u) == expect[k], msg);
+        CHECK(capnp_load_le64(canon + k * 8u) == expect[k], msg);
       }
     }
     free(canon);
     capnp_message_free(&m);
-    CHECK(message_at(w, 4, r->depth, &m) == 0, "zero flat message");
+    CHECK(message_at(encoded, w, 4, r->depth, &m) == 0, "zero flat message");
     rc = capnp_message_set_root_flat(&m, &flat, &flat_n);
     snprintf(msg, sizeof msg, "zero flat depth %d", r->depth);
     CHECK(rc == r->code, msg);
@@ -1729,7 +1734,7 @@ static void test_zero_oracle(void) {
       CHECK(flat_n == 8u + (size_t)r->nwords * 8u, "zero flat length");
       for (k = 0; k < (size_t)r->nwords && k < 4; k++) {
         snprintf(msg, sizeof msg, "zero flat word %zu depth %d", k, r->depth);
-        CHECK(word_at(flat + 8u + k * 8u) == expect[k], msg);
+        CHECK(capnp_load_le64(flat + 8u + k * 8u) == expect[k], msg);
       }
     }
     free(flat);
@@ -1743,6 +1748,7 @@ static void test_data_oracle(void) {
   uint64_t w[5] = {0x0001000000000000ull, 0x0000000f00000001ull,
                    0x0001000000000004ull, 0x0000001a00000001ull,
                    0x0000000000006968ull};
+  uint8_t encoded[sizeof w];
   CHECK(n == 1, "data oracle rows");
   for (i = 0; i < n; i++) {
     const struct data_row *r = &data_oracle[i];
@@ -1751,7 +1757,7 @@ static void test_data_oracle(void) {
     const uint8_t *bytes = NULL;
     size_t len = 0;
     int rc;
-    CHECK(message_at(w, 5, r->depth, &m) == 0, "data message");
+    CHECK(message_at(encoded, w, 5, r->depth, &m) == 0, "data message");
     CHECK(capnp_root(&m, &root) == CAPNP_OK, "data root");
     CHECK(capnp_getp(&root, 0, &list) == CAPNP_OK, "data list");
     rc = capnp_list_get_elem_data(&list, 0, &bytes, &len);
@@ -1771,13 +1777,13 @@ static void test_data_oracle(void) {
  * An in-range capnp_list_getp checks nesting first. A bit list whose
  * word is SIZE_MAX checks nesting before the byte address. */
 static void test_ptr_word_order(void) {
-  uint64_t word = 0;
+  const uint8_t word[8] = {0};
   capnp_segment_t seg;
   capnp_message_t m;
   capnp_ptr_t list, out;
 
   capnp_message_init(&m);
-  seg.data = (const uint8_t *)&word;
+  seg.data = word;
   seg.words = 1;
   CHECK(capnp_message_from_segments(&m, &seg, 1) == CAPNP_OK, "one word");
   memset(&list, 0, sizeof list);

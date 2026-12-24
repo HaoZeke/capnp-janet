@@ -27,6 +27,21 @@
 
 using capnp::word;
 
+// Encode the fixture independently of the C reader under test.
+static void put_word(word& out, uint64_t value) {
+  auto bytes = reinterpret_cast<unsigned char*>(&out);
+  for (size_t i = 0; i < sizeof(word); i++)
+    bytes[i] = static_cast<unsigned char>(value >> (8 * i));
+}
+
+static uint64_t read_bytes(const void* data, size_t n = sizeof(word)) {
+  auto bytes = static_cast<const unsigned char*>(data);
+  uint64_t value = 0;
+  for (size_t i = 0; i < n; i++)
+    value |= static_cast<uint64_t>(bytes[i]) << (8 * i);
+  return value;
+}
+
 static uint64_t make_struct(int32_t off, uint16_t dw, uint16_t pw) {
   uint64_t w = (uint64_t)((uint32_t)off & 0x3fffffffu) << 2;
   w |= (uint64_t)dw << 32;
@@ -97,7 +112,7 @@ static View view_of(const Msg& m) {
   for (auto& s : m.segs) {
     std::vector<word> w(s.size());
     for (size_t i = 0; i < s.size(); i++)
-      memcpy(&w[i], &s[i], 8);
+      put_word(w[i], s[i]);
     v.store.push_back(std::move(w));
   }
   for (auto& s : v.store)
@@ -167,10 +182,7 @@ static int copy_struct(const Msg& m, int depth) {
 
 static uint64_t data0(capnp::AnyStruct::Reader s) {
   auto d = s.getDataSection();
-  uint64_t v = 0;
-  if (d.size() >= 8)
-    memcpy(&v, d.begin(), 8);
-  return v;
+  return d.size() >= 8 ? read_bytes(d.begin()) : 0;
 }
 
 using Getter = int (*)(capnp::MessageReader&);
@@ -651,8 +663,7 @@ static int emit_prim(int esize, int count, int nbytes, const std::vector<uint64_
       fprintf(stderr, "short data esize %d index %d size %zu\n", esize, i, d.size());
       return 1;
     }
-    uint64_t val = 0;
-    memcpy(&val, d.begin(), (size_t)nbytes);
+    uint64_t val = read_bytes(d.begin(), (size_t)nbytes);
     uint64_t cdflt = val ^ 0xa5u;
     emit_srow(esize, count, i, op, cdflt, val);
     int bit = el.as<DepthProbe>().getB0() ? 1 : 0;
@@ -766,8 +777,7 @@ static void print_crow(int esize, uint32_t count, uint64_t pay, int mode,
   printf("crow %d %u %llu %d %zu", esize, count, (unsigned long long)pay, mode,
          words.size());
   for (size_t i = 0; i < words.size(); i++) {
-    uint64_t v = 0;
-    memcpy(&v, &words[i], 8);
+    uint64_t v = read_bytes(&words[i]);
     printf(" %016llx", (unsigned long long)v);
   }
   printf("\n");
@@ -816,7 +826,7 @@ static int emit_copies(void) {
         if (bit) {
           if (canon.size() != 2)
             return 1;
-          memcpy(&data, &canon[1], 8);
+          data = read_bytes(&canon[1]);
         } else if (canon.size() != 1) {
           return 1;
         }
@@ -826,7 +836,7 @@ static int emit_copies(void) {
         }
         if (flat.size() != 2)
           return 1;
-        memcpy(&data, &flat[1], 8);
+        data = read_bytes(&flat[1]);
         if (data != (uint64_t)bit) {
           fprintf(stderr, "bit mask setRoot %llx\n", (unsigned long long)data);
           return 1;
@@ -902,8 +912,7 @@ int main() {
       get_ptr_comp,
       1});
   {
-    uint64_t bytes = 0;
-    memcpy(&bytes, "A\0", 2);
+    uint64_t bytes = read_bytes("A\0", 2);
     shapes.push_back(Shape{
         "ptr_bytes",
         {{{S01, make_list(0, SZ_PTR, 1), make_list(0, SZ_BYTE, 2), bytes}}},
@@ -933,8 +942,7 @@ int main() {
       get_elem_only,
       1});
   {
-    uint64_t bytes = 0;
-    memcpy(&bytes, "hi", 2);
+    uint64_t bytes = read_bytes("hi", 2);
     shapes.push_back(Shape{
         "text_comp",
         {{{S01, make_list(0, SZ_COMP, 1), make_struct(1, 0, 1), make_list(0, SZ_BYTE, 3), bytes}}},
@@ -980,8 +988,7 @@ int main() {
       get_list_root,
       0});
   {
-    uint64_t bytes = 0;
-    memcpy(&bytes, "hi", 2);
+    uint64_t bytes = read_bytes("hi", 2);
     shapes.push_back(Shape{
         "byte_root",
         {{{make_list(0, SZ_BYTE, 3), bytes}}},
@@ -1027,8 +1034,7 @@ int main() {
       get_ptr_root,
       0});
   {
-    uint64_t bytes = 0;
-    memcpy(&bytes, "hi", 2);
+    uint64_t bytes = read_bytes("hi", 2);
     Shape s{"text_up",
             {{{S01, make_list(0, SZ_COMP, 1), make_struct(1, 0, 1),
                make_list(0, SZ_BYTE, 3), bytes}}},
@@ -1293,7 +1299,7 @@ static int emit_zero_root(void) {
                             kj::str("segs"));
       words.resize(segs[0].size());
       for (size_t i = 0; i < segs[0].size(); i++)
-        memcpy(&words[i], &segs[0][i], sizeof words[i]);
+        words[i] = read_bytes(&segs[0][i]);
     });
     if (code)
       printf("zrow %d %d 0\n", d, code);
