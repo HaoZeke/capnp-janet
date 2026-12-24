@@ -22,3 +22,4 @@ __pycache__/
 
 # Sphinx / ox-rst
 docs/build/
+/docs/source/404.html
