@@ -20,7 +20,7 @@ stage)
     cp -L "$root/bin/busybox" "$ram/bin/"
     ln -sf busybox "$ram/bin/sh"
     cp "$build/test_clear_zero" "$build/test_schema_parity" "$ram/bin/"
-    cp -r test/fixtures/schema-parity "$ram/test/"
+    cp -R test/fixtures/schema-parity "$ram/test/"
     cp scripts/s390x-init.sh "$ram/init"
     chmod 755 "$ram/init"
     ;;
