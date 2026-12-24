@@ -14,7 +14,7 @@ exclude_patterns = ["_build"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt"]
+html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt", "404.html"]
 html_title = "capnp-janet documentation"
 html_baseurl = "https://capnp-janet.rgoswami.me/"
 
