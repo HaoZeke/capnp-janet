@@ -266,6 +266,12 @@ it would hand a plugin). `capnp_dyn_init` reads those bytes. Imports,
 generics, and annotations stay in lockstep with the compiler that produced
 them.
 
+## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers building and testing.
+[RELEASING.md](https://github.com/stackhands/.github/blob/main/RELEASING.md) describes a release.
+[CHANGELOG.md](CHANGELOG.md) lists the changes.
+
 ## Related
 
 - [capnp-fortran](https://github.com/HaoZeke/capnp-fortran) — native F2018 Cap'n

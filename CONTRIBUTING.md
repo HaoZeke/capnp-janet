@@ -1,8 +1,10 @@
 # Contributing
 
 `docs/orgmode/contributing.org` covers the repository layout and the
-continuous-integration commands. It also covers fixture regeneration and the version
-bump. Public headers live in `include/capnp-janet/`.
+continuous-integration commands. It also covers fixture regeneration.
+The [shared guide](https://github.com/stackhands/.github/blob/main/CONTRIBUTING.md) covers commits and pull requests, and
+[RELEASING.md](https://github.com/stackhands/.github/blob/main/RELEASING.md) covers a release.
+Public headers live in `include/capnp-janet/`.
 
 ## Build
 

@@ -1,14 +1,10 @@
 # Conventions
 
 Public headers live in `include/capnp-janet/` and use the `capnp_` prefix.
-`docs/orgmode/contributing.org` is the contributor guide. It covers layout and the
-continuous-integration commands. It covers fixture regeneration and the version bump.
+`docs/orgmode/contributing.org` is the contributor guide.
+It covers the layout, the commands of the continuous integration and the fixtures.
 
-`VERSION.txt` is the version. `cog bump --auto` on `main` updates that
-file and `towncrier.toml`. It also updates `docs/source/conf.py` and the status lines in
-`README.md` and `docs/orgmode/index.org`, then runs `towncrier build`.
-The tag `v<version>` runs `.github/workflows/release.yml`.
+`VERSION.txt` is the version.
+[RELEASING.md](https://github.com/stackhands/.github/blob/main/RELEASING.md) describes a release.
 
-Changelog fragments live in `docs/newsfragments/`. Name them
-`<issue>.<type>.md` or `+slug.<type>.md`. A documentation-only change
-uses type `dev`. `docs/newsfragments/README.md` lists the types.
+`docs/newsfragments/README.md` says how to name a changelog entry.
