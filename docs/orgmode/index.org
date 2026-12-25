@@ -1,15 +1,10 @@
 #+title: capnp-janet
-#+options: toc:nil num:nil title:nil
+#+options: toc:nil num:nil
 
 #+begin_export rst
-capnp-janet
-===========
-
 Native Cap'n Proto runtime for `Janet <https://janet-lang.org>`_, plus a
 C library embedders can link without the Janet VM.
 #+end_export
-
-Status: =0.3.3=.
 
 For the other runtimes see [[https://c-capnproto.rgoswami.me][c-capnproto]] and
 [[https://capnp-fortran.rgoswami.me][capnp-fortran]].
@@ -139,4 +134,5 @@ embed register path.
    contributing
    architecture
    wire
+   changelog
 #+end_export

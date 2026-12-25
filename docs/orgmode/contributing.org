@@ -10,8 +10,7 @@ the schema compiler plugin. =app/capnp_eval.c= is the =eval= / =convert=
 compile. =test/= holds C and Janet tests. =test/fixtures/= holds frames
 produced by the =capnp= CLI. =examples/= holds the programs the guide
 runs. =interop/= builds a C++ peer. =docs/orgmode/= is the documentation
-source. =docs/source/= receives generated reStructuredText and holds the
-Sphinx configuration. =docs/newsfragments/= holds changelog fragments.
+source. =docs/source/= holds the Sphinx configuration. =docs/newsfragments/= holds changelog fragments.
 
 * Build and test
 
@@ -72,42 +71,18 @@ frames in =test/fixtures/= with =capnp encode= and =capnp convert=.
 rewrites the introduction frames. Both scripts take =--check=, which regenerates into
 a scratch directory and compares. Continuous integration runs both checks.
 
-Documentation pages are authored in =docs/orgmode/*.org=. The docs
-environment exports them to =docs/source/*.rst= and then builds HTML.
+The pages of the manual are in =docs/orgmode/=. One command builds them into
+=docs/build/=.
 
 #+begin_src console
-$ pixi run -e docs docs
+$ pixi run -e docs docbld
 #+end_src
 
-=docs/source/*.rst= is generated. Edit the org file. =pixi run -e docs docs-clean=
-removes the HTML tree and those reStructuredText files.
+* Releases
 
-* Versioning
+The version is =VERSION.txt=. =meson.build= and =CMakeLists.txt= read it.
+[[https://github.com/stackhands/.github/blob/main/RELEASING.md][RELEASING.md]] describes a release.
 
-The version is =VERSION.txt=. =docs/source/conf.py= carries the same
-string in =release=. =towncrier.toml= carries it too. =cog bump --auto=
-on =main= runs the hooks in =cog.toml=. The hooks write =VERSION.txt=. They
-update =towncrier.toml= and =docs/source/conf.py=. They update the status
-line in =README.md= and the status line in =docs/orgmode/index.org=. They
-then run =towncrier build=. Cocogitto commits and tags =v<version>=. A tag push
-runs =.github/workflows/release.yml=, which extracts that version's
-changelog section with =scripts/release_notes.py= and publishes it. A
-tag that contains a hyphen is a prerelease.
-
-User-visible changes get one fragment in =docs/newsfragments/=, named
-=<issue>.<type>.md= or =+slug.<type>.md=. Types are listed below.
-
-- =breaking=
-- =security=
-- =removed=
-- =deprecated=
-- =added=
-- =dev=
-- =changed=
-- =fixed=. A documentation-only change uses =dev=. The towncrier workflow
-  compares the pull request with its base and fails when a change has no
-  fragment. =.github/workflows/release-prepare.yml= runs
-  =towncrier build --draft= when those files change.
-
-=test/test_bump_hooks.sh= (meson target =bump_hooks=) checks the version
-files that the bump rewrites.
+A change that a user notices adds a file to =docs/newsfragments/=. Its
+=README.md= says how to name the file. A pull request without one fails
+its check, unless it has the label =skip-changelog=.

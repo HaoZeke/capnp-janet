@@ -20,6 +20,4 @@ coverage-report/
 __pycache__/
 .mesonpy*
 
-# Sphinx / ox-rst
 docs/build/
-/docs/source/404.html

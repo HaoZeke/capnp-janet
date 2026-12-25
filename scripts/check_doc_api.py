@@ -78,8 +78,6 @@ CLAIM_FILES = (
     "docs/orgmode/contributing.org",
     "README.md",
     "CONTRIBUTING.md",
-    "docs/source/llms.txt",
-    "docs/source/llms-full.txt",
     "interop/README.md",
 )
 
@@ -272,7 +270,6 @@ PEER_TYPE_PAGES = (
     "docs/orgmode/parity.org",
     "docs/orgmode/guide.org",
     "interop/README.md",
-    "docs/source/llms-full.txt",
 )
 
 CAPNP_14_INCLUDES = (
