@@ -1,0 +1,8 @@
+[antics]
+site_token = "f7dc70b834014dd5bb134445aed45b33"
+share_token = "b8dd7c80-851d-4c18-97e1-b03b4a257bc6"
+
+[version]
+files = [
+  "README.md",
+]
