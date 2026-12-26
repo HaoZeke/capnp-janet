@@ -7,5 +7,5 @@ make-image records a native capnp cfunction as a symbol only when 2 conditions h
 That captured table maps the cfunction to a symbol.
 The marshaled value contains that cfunction.
 The image contains that mapped symbol.
-Without that map, janet -c panics and writes no image.
+When the marshaled value contains that cfunction and that map is absent, janet -c panics and writes no image.
 A put on the make-image-dict binding leaves the :value table unchanged.

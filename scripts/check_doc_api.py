@@ -84,6 +84,7 @@ CLAIM_FILES = (
     "docs/source/llms.txt",
     "docs/source/llms-full.txt",
     "interop/README.md",
+    "docs/newsfragments/+make-image-symbol.dev.md",
 )
 
 # Old sentences the pages used to state. A regression of any one fails the check.
@@ -169,6 +170,8 @@ FORBIDDEN = (
     "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
     "That table is the one captured when =load-image= was defined.",
     "That table is the one captured when =make-image= was defined.",
+    "and =make-image= panics with that string.",
+    "Without that map, janet -c panics and writes no image.",
     "of that binding.",
     "when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
     "when the reason is null, when the type is outside that range, or when the copy fails.",
@@ -601,6 +604,14 @@ REQUIRED = (
     (
         "docs/orgmode/tutorial.org",
         "=make-image= keeps the table captured when =make-image= was defined.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "=make-image= panics with that string when the marshaled value contains 1 of those cfunctions and that table does not map it to a symbol.",
+    ),
+    (
+        "docs/newsfragments/+make-image-symbol.dev.md",
+        "When the marshaled value contains that cfunction and that map is absent, janet -c panics and writes no image.",
     ),
     (
         "docs/orgmode/tutorial.org",

@@ -144,8 +144,8 @@ The name reads the current =:value= entry.
 =make-image= keeps the table captured when =make-image= was defined.
 That captured table starts as that =:value= entry.
 Replacing the =:value= entry leaves =make-image= on that captured table.
-=capnp_janet_register= leaves the native cfunctions out of that captured table,
-and =make-image= panics with that string.
+=capnp_janet_register= leaves the native cfunctions out of that captured table.
+=make-image= panics with that string when the marshaled value contains 1 of those cfunctions and that table does not map it to a symbol.
 The =make-image-dict= binding and the =load-image-dict= binding each
 hold their table in the =:value= entry.
 A put on the =make-image-dict= binding leaves the =:value= table unchanged.
