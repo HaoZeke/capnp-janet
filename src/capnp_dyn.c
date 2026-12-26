@@ -70,6 +70,12 @@ enum {
 #define SCHEMA_DEPTH_LIMIT 512
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
+/* Type bindings that 1 JSON handler walk may read.
+ * Grow(T) with a field of type Grow(Box(T)) names a new brand at each step.
+ * That walk has no last handler. Cap'n Proto 1.6.1 overflows its stack there.
+ * A chain of 127 flattened Wrap structs reads 8128 bindings.
+ * 1 field brand may copy the same number. */
+#define JSON_BIND_LIMIT 32768u
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
  * nesting limit: capnp encode still rejects the 65th group when message
  * nesting has been lifted. */
@@ -80,6 +86,10 @@ static _Thread_local int value_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
 static int dyn_max_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
 /* Set only while `capnp eval -ojson` encodes. Convert keeps annotations. */
 static _Thread_local int drop_json_ann;
+/* Type bindings that clone_rtype may still copy. UINT32_MAX is no limit.
+ * A field of type Grow(Pair(T, T)) doubles its brand at each step.
+ * The copy stops here, before the walk counts that brand. */
+static _Thread_local uint32_t bind_copies = UINT32_MAX;
 
 typedef struct {
   char *data;
@@ -325,6 +335,11 @@ static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
 }
 
 static int clone_rtype(const rtype_t *src, rtype_t *dst) {
+  if (bind_copies != UINT32_MAX) {
+    if (bind_copies == 0)
+      return -1;
+    bind_copies--;
+  }
   *dst = *src;
   memset(&dst->brand, 0, sizeof(dst->brand));
   return clone_brand_env(&src->brand, &dst->brand);
@@ -5886,6 +5901,27 @@ static int cyc_has(const flat_cyc_node_t *arr, uint32_t n, dyn_struct_t *st,
   return 0;
 }
 
+/* Subtracts 1 for each type binding in the brand and for each list level.
+ * A struct with no brand spends 0.
+ * 0 is ok, -1 is a spent budget. */
+static int brand_spend(const brand_env_t *env, uint32_t *left) {
+  uint32_t i, j;
+  if (!env || !env->scopes)
+    return 0;
+  for (i = 0; i < env->nscopes; i++) {
+    for (j = 0; j < env->scopes[i].nbinds; j++) {
+      const rtype_t *b = &env->scopes[i].binds[j];
+      uint32_t n = 1u + b->list_depth;
+      if (n > *left)
+        return -1;
+      *left -= n;
+      if (brand_spend(&b->brand, left))
+        return -1;
+    }
+  }
+  return 0;
+}
+
 static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
   uint32_t i;
   if (!arr)
@@ -5901,7 +5937,7 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
   }
 }
 
-/* 0 on no edge, -1 on allocation failure.
+/* 0 on no edge, -1 on allocation failure, -3 on a brand past JSON_BIND_LIMIT.
  * immediate is 1 for a group or a flattened struct.
  * depend is 1 for a struct read after the handler is stored.
  * A flattened Json.Value is 1 annotated handler.
@@ -5912,7 +5948,7 @@ static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
                           const brand_env_t *env, dyn_struct_t **sub,
                           brand_env_t *sub_brand, int *immediate, int *depend) {
   rtype_t ft;
-  int lists;
+  int lists, bad, spent;
   *sub = NULL;
   *immediate = 0;
   *depend = 0;
@@ -5930,8 +5966,12 @@ static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
   }
   if (!f->has_type_proto)
     return 0;
-  if (resolve_field_type(d, f, env, &ft))
-    return -1;
+  bind_copies = JSON_BIND_LIMIT;
+  bad = resolve_field_type(d, f, env, &ft);
+  spent = bind_copies == 0;
+  bind_copies = UINT32_MAX;
+  if (bad)
+    return spent ? -3 : -1;
   lists = ft.list_depth;
   if (ft.which != TY_STRUCT) {
     free_rtype(&ft);
@@ -6161,6 +6201,12 @@ static void flat_clash_err(capnp_dyn_t *d) {
                  "&& replacement.type == FieldNameInfo::FLATTENED_FROM_UNION; "
                  "flattened members have the same name and are not mutually "
                  "exclusive");
+}
+
+static void flat_bind_err(capnp_dyn_t *d, const dyn_struct_t *st) {
+  flat_err_set(d, "too many generic type bindings for JSON; typeName = %s%s",
+               struct_display_name(st), "",
+               "too many generic type bindings for JSON");
 }
 
 static void flat_cycle_err(capnp_dyn_t *d, const dyn_struct_t *st) {
@@ -6531,6 +6577,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0;
   uint32_t nspan = 0, spancap = 0, nedone = 0, edcap = 0;
   uint32_t child_base = 0;
+  uint32_t binds_left = JSON_BIND_LIMIT;
   dyn_struct_t *hit = NULL;
   int json_value_annotated = 0;
   int walking_dep = 0;
@@ -6664,6 +6711,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         hit = fr->st;
         break;
       }
+      if (brand_spend(&fr->brand, &binds_left)) {
+        flat_bind_err(d, fr->st);
+        rc = -1;
+        break;
+      }
       fr->i = 0;
       fr->state = 1;
       if (!fr->names_ready) {
@@ -6708,9 +6760,15 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
             }
           }
         }
-        if (flat_take_edge(d, f, &fr->brand, &sub, &edge, &immediate, &depend)) {
-          rc = -2;
-          break;
+        {
+          int er = flat_take_edge(d, f, &fr->brand, &sub, &edge, &immediate,
+                                  &depend);
+          if (er == -3)
+            flat_bind_err(d, fr->st);
+          if (er) {
+            rc = er == -3 ? -1 : -2;
+            break;
+          }
         }
         if (depend && sub) {
           /* A struct already in the queue can belong to a later sibling.

@@ -1173,3 +1173,58 @@ interface A(T) {}
 interface BadIface extends ($(brand_apps 16)) {}
 EOF
 reject "$work/brand16.capnp" BadIface '{}' "nestingLimit > 0"
+
+# Grow names Grow(Box(T)), so each step is a new brand and there is no last
+# handler. Cap'n Proto 1.6.1 overflows its stack. The library writes 0 bytes.
+cat >"$work/grow.capnp" <<'EOF'
+@0xe4a8c0ffee260090;
+using Json = import "/capnp/compat/json.capnp";
+struct Box(T) { b @0 :T; }
+struct Cup(T) { c @0 :T; }
+struct Pair(T, U) { x @0 :T; y @1 :U; }
+struct Grow(T) { v @0 :Int32; next @1 :Grow(Box(T)); }
+struct Flat(T) {
+  v @0 :Int32;
+  next @1 :Flat(Box(T)) $Json.flatten(prefix = "n");
+}
+struct Fork(T) { a @0 :Fork(Box(T)); b @1 :Fork(Cup(T)); }
+struct Twice(T) { a @0 :Twice(Pair(T, T)); }
+struct Root { w @0 :Int32; g @1 :Grow(Text); }
+struct RootFlat { w @0 :Int32; g @1 :Flat(Text); }
+struct RootFork { w @0 :Int32; g @1 :Fork(Text); }
+struct RootTwice { w @0 :Int32; g @1 :Twice(Text); }
+EOF
+for typ in Root RootFlat RootFork RootTwice; do
+  reject "$work/grow.capnp" "$typ" '{"w":7}' \
+    "too many generic type bindings for JSON"
+done
+
+# Fat repeats T 4096 times in 1 field type. The third brand would copy more
+# than 16000000 bindings, so the copy itself stops at the limit.
+pair12=T
+for _ in $(seq 1 12); do
+  pair12="Pair(${pair12}, ${pair12})"
+done
+cat >"$work/fat.capnp" <<EOF
+@0xe4a8c0ffee260093;
+struct Pair(T, U) { x @0 :T; y @1 :U; }
+struct Fat(T) { a @0 :Fat(${pair12}); }
+struct Root { w @0 :Int32; g @1 :Fat(Text); }
+EOF
+reject "$work/fat.capnp" Root '{"w":7}' \
+  "too many generic type bindings for JSON"
+
+# 3 uses of a struct that flattens 40 Wrap structs is a finite chain of 120.
+wrap40=T
+for _ in $(seq 1 40); do
+  wrap40="Wrap(${wrap40})"
+done
+cat >"$work/wrap120.capnp" <<EOF
+@0xe4a8c0ffee260091;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T \$Json.flatten(); }
+struct Big(T) { x @0 :${wrap40} \$Json.flatten(); }
+struct Root { r @0 :Big(Big(Big(Leaf))) \$Json.flatten(); }
+EOF
+match "$work/wrap120.capnp" Root '{"v":5}'

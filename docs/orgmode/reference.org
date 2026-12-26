@@ -446,6 +446,11 @@ A flattened group, struct, or union arm adds 0 steps.
 The type of a flattened field is read at a schema nesting limit of 512.
 127 flattened =Wrap(T)= structs load.
 128 report =nestingLimit > 0=, and Cap'n Proto 1.6.1 loads them.
+A generic struct whose field adds 1 binding to its own type has no last
+JSON handler. =struct Grow(T) { next @0 :Grow(Box(T)); }= is that shape.
+JSON encode and decode return =CAPNP_ERR_KIND= for it. The error text
+starts with =too many generic type bindings for JSON=. The walk reads up to
+32768 type bindings, and 1 field type copies up to 32768.
 64 empty JSON objects decode, and 65 fail. A chain of 64 empty
 objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
 =CAPNP_ERR_KIND=. The error is a parse error. The error text is
