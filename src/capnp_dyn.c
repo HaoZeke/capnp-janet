@@ -4357,11 +4357,18 @@ static const char *json_out_name(const dyn_field_t *f) {
   return f->name;
 }
 
+static int flat_path_has(const uint64_t *seen, uint32_t n, uint64_t id);
+
+/* A flattened group, struct, or union arm adds 0 steps.
+ * The walk keeps the caller's depth.
+ * A repeated struct id stops that branch.
+ * Each pointer still observes the reader nesting limit. */
 static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
                               const brand_env_t *env, const capnp_ptr_t *s,
                               const disc_opts_t *disc_override,
                               const char *union_decl_name, const char *prefix,
-                              flat_json_list_t *out, int depth) {
+                              flat_json_list_t *out, int depth, uint64_t *seen,
+                              uint32_t nseen, uint32_t seen_lim) {
   uint32_t i;
   uint16_t which = 0xffff;
   disc_opts_t dopts;
@@ -4370,6 +4377,11 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
 
   if (depth > value_depth)
     return -1;
+  if (seen && st &&
+      (flat_path_has(seen, nseen, st->id) || nseen >= seen_lim))
+    return 0;
+  if (seen && st)
+    seen[nseen] = st->id;
   s = as_struct(s, &empty);
   memset(&dopts, 0, sizeof(dopts));
   if (!drop_json_ann && disc_override && disc_override->present)
@@ -4398,7 +4410,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         dyn_struct_t *g = find_struct_id(d, f->group_id);
         if (!g ||
             gather_json_fields(d, g, env, s, &f->sub_disc, f->name, next_prefix,
-                               out, depth + 1))
+                               out, depth, seen, nseen + 1, seen_lim))
           return -1;
       } else {
         rtype_t ft;
@@ -4411,7 +4423,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         enc_expect_struct(&child);
         if (!cs ||
             gather_json_fields(d, cs, &ft.brand, &child, NULL, NULL,
-                               next_prefix, out, depth + 1)) {
+                               next_prefix, out, depth, seen, nseen + 1,
+                               seen_lim)) {
           free_rtype(&ft);
           return -1;
         }
@@ -4462,7 +4475,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           dyn_struct_t *g = find_struct_id(d, uf->group_id);
           if (!g ||
               gather_json_fields(d, g, env, s, &uf->sub_disc, uf->name,
-                                 next_prefix, out, depth + 1))
+                                 next_prefix, out, depth, seen, nseen + 1,
+                                 seen_lim))
             return -1;
         } else {
           rtype_t ft;
@@ -4475,7 +4489,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           enc_expect_struct(&child);
           if (!cs ||
               gather_json_fields(d, cs, &ft.brand, &child, NULL, NULL,
-                                 next_prefix, out, depth + 1)) {
+                                 next_prefix, out, depth, seen, nseen + 1,
+                                 seen_lim)) {
             free_rtype(&ft);
             return -1;
           }
@@ -5093,10 +5108,21 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
                                  depth);
   s = as_struct(s, &empty);
   memset(&fl, 0, sizeof(fl));
-  if (gather_json_fields(d, st, env, s, disc_override, union_decl_name, "", &fl,
-                         depth)) {
-    free_flat_json_list(&fl);
-    return -1;
+  {
+    uint32_t seen_lim = (d && d->nstructs) ? d->nstructs : 1u;
+    uint64_t *seen = (uint64_t *)calloc(seen_lim, sizeof(*seen));
+    int grc;
+    if (!seen) {
+      free_flat_json_list(&fl);
+      return -1;
+    }
+    grc = gather_json_fields(d, st, env, s, disc_override, union_decl_name, "",
+                             &fl, depth, seen, 0, seen_lim);
+    free(seen);
+    if (grc) {
+      free_flat_json_list(&fl);
+      return -1;
+    }
   }
   if (buf_ch(b, '{')) {
     free_flat_json_list(&fl);

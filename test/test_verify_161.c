@@ -583,7 +583,9 @@ static void check_json_value_flat(const char *dir) {
  * Each later struct flattens the struct before it, and Hold flattens S64.
  * The chain adds 0 steps.
  * The value 1 and the value 2 both decode.
- * The 2 messages have different bytes. */
+ * The 2 messages have different bytes.
+ * The default reader limit returns CAPNP_ERR_DEPTH on encode.
+ * Reader limit 66 encodes {"v":1} and {"v":2}. */
 static void check_flat_chain(const char *dir) {
   char path[512];
   uint8_t *req = NULL, *a = NULL, *b = NULL;
@@ -616,6 +618,41 @@ static void check_flat_chain(const char *dir) {
     fail("flat-chain", "same bytes");
   if (an == 0 || bn == 0)
     fail("flat-chain", "empty");
+  {
+    capnp_message_t m;
+    capnp_ptr_t root;
+    char *json = NULL;
+    size_t jn = 0;
+    memset(&m, 0, sizeof(m));
+    if (capnp_message_from_flat(&m, a, an) != CAPNP_OK ||
+        capnp_root(&m, &root) != CAPNP_OK ||
+        capnp_dyn_encode_json_short(d, "Hold", &root, &json, &jn) !=
+            CAPNP_ERR_DEPTH)
+      fail("flat-chain", "default encode");
+    free(json);
+    json = NULL;
+    m.depth_limit = 66;
+    if (capnp_root(&m, &root) != CAPNP_OK ||
+        capnp_dyn_encode_json_short(d, "Hold", &root, &json, &jn) != CAPNP_OK ||
+        !json || strcmp(json, "{\"v\":1}") != 0)
+      fail("flat-chain", json ? json : "raised encode");
+    free(json);
+    capnp_message_free(&m);
+    memset(&m, 0, sizeof(m));
+    json = NULL;
+    if (capnp_message_from_flat(&m, b, bn) != CAPNP_OK)
+      fail("flat-chain", "reread 2");
+    else {
+      m.depth_limit = 66;
+      if (capnp_root(&m, &root) != CAPNP_OK ||
+          capnp_dyn_encode_json_short(d, "Hold", &root, &json, &jn) !=
+              CAPNP_OK ||
+          !json || strcmp(json, "{\"v\":2}") != 0)
+        fail("flat-chain", json ? json : "raised encode 2");
+      free(json);
+      capnp_message_free(&m);
+    }
+  }
   free(a);
   free(b);
   capnp_dyn_free(d);
