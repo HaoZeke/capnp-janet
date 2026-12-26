@@ -854,7 +854,9 @@ sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
         uint32_t word, uint32_t left, uint32_t tag, int depth, int mode) {
   if (!left)
     return 0;
-  if (*sp >= 64)
+  /* 512 covers a schema type nested past the data limit of 64.
+   * A data message keeps depth 64 and does not call this walk. */
+  if (*sp >= 512)
     { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return 1;
   }
@@ -1027,7 +1029,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
 __attribute__((noinline, optimize("Os"))) int
 capnp_struct_pads(const capnp_ptr_t *node) {
   capnp_message_t *m;
-  struct pad_fr fr[64];
+  struct pad_fr fr[512];
   int sp = 0, depth;
   uint64_t give;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)

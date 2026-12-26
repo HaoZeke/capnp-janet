@@ -53,7 +53,15 @@ enum {
 #define JSON_FIELD_TYPE_ID 0xe31026e735d69ddfull
 #define JSON_CALL_TYPE_ID 0xa0d9f6eca1c93d48ull
 
-#define TYPE_MAX_DEPTH 64
+/* A limit of 64 stops a chain of 40 flattened Wrap structs.
+ * Cap'n Proto 1.6.1 accepts that chain. 256 covers the walk.
+ * JSON_MAX_DEPTH stays 64. */
+#define TYPE_MAX_DEPTH 256
+/* A CodeGeneratorRequest is a schema, not a data message.
+ * Cap'n Proto 1.6.1 reads it with the compiler nesting limit.
+ * 15 flattened Wrap structs are nested past 64 in that request.
+ * Data messages keep CAPNP_DEFAULT_DEPTH_LIMIT. */
+#define SCHEMA_DEPTH_LIMIT 512
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
@@ -2389,6 +2397,7 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
     capnp_dyn_free(d);
     return CAPNP_ERR_FRAMING;
   }
+  d->msg.depth_limit = SCHEMA_DEPTH_LIMIT;
   d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
   if (capnp_root(&d->msg, &root) != CAPNP_OK) {
@@ -2691,9 +2700,20 @@ static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
 static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
                               const brand_env_t *env, rtype_t *out, int depth) {
   uint16_t w;
+  capnp_ptr_t held;
   memset(out, 0, sizeof(*out));
   if (depth > TYPE_MAX_DEPTH || !typ || typ->kind != CAPNP_PK_STRUCT)
     return -1;
+  /* The field type sits under the schema node, so its saved depth_left
+   * is the remainder at that field. A chain of 10 flattened Wrap structs
+   * reads the brand again and that remainder is 0. The binding stays
+   * AnyPointer. flat_names_build then reports that only struct types can
+   * be flattened. This copy starts with 1 reader budget. The stored
+   * pointer is unchanged. TYPE_MAX_DEPTH still bounds the walk. */
+  held = *typ;
+  if (held.depth_left < CAPNP_DEFAULT_DEPTH_LIMIT)
+    held.depth_left = CAPNP_DEFAULT_DEPTH_LIMIT;
+  typ = &held;
   w = schema_u16(typ, 0);
   if (w == TY_LIST) {
     capnp_ptr_t el;
