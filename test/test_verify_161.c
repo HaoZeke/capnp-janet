@@ -347,10 +347,46 @@ static void check_union_chain(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* list-chain.bin is `capnp compile -o-` of
+ * struct Node { kids @0 :List(Node); }.
+ * Each level is 1 parenthesis and 1 bracket, or 1 JSON object and 1 JSON
+ * array. Cap'n Proto 1.6.1 decodes 31 levels in text and in JSON, and 32
+ * levels are a parse error. The list is 1 step and its struct element
+ * adds none. */
+static void check_list_chain(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  char *s;
+  snprintf(path, sizeof(path), "%s/list-chain.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("list-chain", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  s = wrap_str("(kids = [", "])", 31, "()");
+  check_decode(d, "list-text31", "Node", 0, s, 1, 0);
+  free(s);
+  s = wrap_str("(kids = [", "])", 32, "()");
+  check_decode(d, "list-text32", "Node", 0, s, 0, 1);
+  free(s);
+  s = wrap_str("{\"kids\": [", "]}", 31, "{}");
+  check_decode(d, "list-json31", "Node", 1, s, 1, 0);
+  free(s);
+  s = wrap_str("{\"kids\": [", "]}", 32, "{}");
+  check_decode(d, "list-json32", "Node", 1, s, 0, 1);
+  free(s);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
   check_nest(dir);
   check_union_chain(dir);
+  check_list_chain(dir);
   return g_fail ? 1 : 0;
 }

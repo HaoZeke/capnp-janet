@@ -7452,7 +7452,7 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
             rc = build_json_value_struct(v->kids[i], &ob, depth + 1);
           else
             rc = build_struct_from_vnode(d, es, &elem_rt->brand, v->kids[i],
-                                         &ob, json, depth + 1);
+                                         &ob, json, depth);
         }
         if (!rc)
           rc = capnp_builder_transfer_struct(&el, &ob, es->dwords, es->pwords);

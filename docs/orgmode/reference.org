@@ -430,7 +430,10 @@ the field. Unknown JSON fields are ignored. =\\u= escapes decode one
 UTF-16 unit at a time: a surrogate pair is stored as two three-byte
 CESU-8 sequences, and a lone surrogate is stored the same way. JSON text
 is parsed, then built. A nested struct counts as 1 step against a limit of
-64. 64 empty JSON objects decode, and 65 fail. A chain of 64 empty
+64. A list counts as 1 step, and a struct element of that list adds
+none. 31 levels of a struct holding a list of itself decode in text and
+in JSON, and 32 levels are a parse error, as in C++ 1.6.1.
+64 empty JSON objects decode, and 65 fail. A chain of 64 empty
 objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
 =CAPNP_ERR_KIND=. The error is a parse error. The error text is
 =json: }=. A leaf ={"v":1}= does not add a level. A chain of 64 objects
