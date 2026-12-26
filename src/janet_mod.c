@@ -598,11 +598,13 @@ typedef struct {
   const uint8_t *data;
   size_t len;
   size_t offset;
-  /* Snapshot for an interior pointer of the aliased buffer. Janet
-   * 1.40.1 retargets a bytes view only when the pointer is byte 0 of
-   * the destination, so buffer/push of that interior pointer would
-   * read freed memory. A view with no aliased buffer, and a view that
-   * starts at byte 0, does not use this copy. */
+  /* Snapshot for a pointer Janet 1.40.1 would not retarget, and for a
+   * pointer whose next byte is outside the allocation. buffer/push,
+   * buffer/push-string, buffer/push-at, and buffer/blit retarget a
+   * bytes view only when the pointer is byte 0 of the destination.
+   * buffer/format reads the bytes callback with strlen, so the
+   * allocation is 1 byte longer than the payload and that byte is 0.
+   * snap_cap is the payload size. */
   uint8_t *snap;
   size_t snap_cap;
   JanetBuffer *buf;
@@ -716,6 +718,39 @@ static Janet bytes_view_next(void *p, Janet key) {
   return janet_wrap_integer(i);
 }
 
+/* True when src[len] is inside [base, base + n) and is 0. strlen then
+ * stops on that byte instead of reading the next allocation. */
+static int terminator_inside(const uint8_t *src, size_t len,
+                             const uint8_t *base, size_t n) {
+  size_t off;
+  if (!src || !base || !n || (uintptr_t)src < (uintptr_t)base)
+    return 0;
+  off = (size_t)((uintptr_t)src - (uintptr_t)base);
+  if (off > n || len > n - off || n - off == len)
+    return 0;
+  return src[len] == 0;
+}
+
+static int borrow_terminated(capnp_bytes_view *w, const uint8_t *src) {
+  capnp_msg_wrap *msg;
+  size_t cap;
+  /* Janet 1.40.1 retargets a bytes view only when the pointer is byte 0
+   * of the destination. buffer/push, buffer/push-string, buffer/push-at,
+   * and buffer/blit do that. An interior pointer is copied. */
+  if (w->buf) {
+    if (src != w->buf->data)
+      return 0;
+    cap = w->buf->capacity > 0 ? (size_t)w->buf->capacity : 0;
+    return terminator_inside(src, w->len, w->buf->data, cap);
+  }
+  if (!janet_checktype(w->message_abs, JANET_ABSTRACT))
+    return 0;
+  msg = (capnp_msg_wrap *)janet_unwrap_abstract(w->message_abs);
+  if (janet_abstract_type(msg) != &msg_type || !msg->msg.owned)
+    return 0;
+  return terminator_inside(src, w->len, msg->msg.owned, msg->msg.owned_len);
+}
+
 static JanetByteView bytes_view_bytes(void *p, size_t len) {
   capnp_bytes_view *w = (capnp_bytes_view *)p;
   JanetByteView view;
@@ -723,26 +758,25 @@ static JanetByteView bytes_view_bytes(void *p, size_t len) {
   (void)len;
   if (w->len > INT32_MAX)
     janet_panic("capnp/bytes-view: value exceeds Janet's string limit");
-  src = bytes_view_ptr(w);
   view.len = (int32_t)w->len;
   if (w->len == 0) {
     view.bytes = (const uint8_t *)"";
     return view;
   }
-  /* Byte 0 is retargeted by buffer/push and buffer/blit. An interior
-   * pointer is not, so that case returns a snapshot. */
-  if (!w->buf || src == w->buf->data) {
+  src = bytes_view_ptr(w);
+  if (borrow_terminated(w, src)) {
     view.bytes = src;
     return view;
   }
   if (w->len > w->snap_cap) {
-    uint8_t *grown = (uint8_t *)realloc(w->snap, w->len);
+    uint8_t *grown = (uint8_t *)realloc(w->snap, w->len + 1);
     if (!grown)
       janet_panic("capnp/bytes-view: out of memory");
     w->snap = grown;
     w->snap_cap = w->len;
   }
   memcpy(w->snap, src, w->len);
+  w->snap[w->len] = 0;
   view.bytes = w->snap;
   return view;
 }

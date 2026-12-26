@@ -209,6 +209,8 @@
 (assert (= (push-payload 0) (push-view 0)) "index after push")
 (buffer/push-string push-buf push-view)
 (assert (= push-payload (string/slice push-view)) "view after push-string")
+(buffer/push-at push-buf (length push-buf) push-view)
+(assert (= push-payload (string/slice push-view)) "view after push-at")
 (def [blit-buf blit-root] (alias-pair 8 push-payload))
 (def blit-view (capnp/text-view blit-root 0))
 (def blit-n (length blit-buf))
@@ -216,5 +218,36 @@
 (assert (= push-payload (string (buffer/slice blit-buf blit-n)))
         "blit appends the text")
 (assert (= push-payload (string/slice blit-view)) "view after blit")
+
+(assert (= push-payload (string (buffer/format @"" "%s" push-view)))
+        "format reads the interior text")
+(def [fmt-buf fmt-root] (alias-pair 8 push-payload))
+(def fmt-view (capnp/text-view fmt-root 0))
+(buffer/push-string fmt-buf (string/repeat "Q" 2000000))
+(gccollect)
+(assert (= push-payload (string (buffer/format @"" "%s" fmt-view)))
+        "format reads the text after the buffer grows")
+
+(defn data-frame [payload]
+  (def b (capnp/new-builder))
+  (def body (capnp/init-root b 0 1))
+  (capnp/set-data body 0 payload)
+  (capnp/finish-builder b))
+
+(def data8 (string/repeat "a" 8))
+(def data8-buf (data-frame data8))
+(def data8-alias
+  (capnp/data-view (capnp/root (capnp/message-view-buffer data8-buf)) 0))
+(def data8-owned
+  (capnp/data-view (capnp/root (capnp/message-from-buffer data8-buf)) 0))
+(assert (= data8 (string (buffer/format @"" "%s" data8-alias)))
+        "format reads 8 aliased data bytes")
+(assert (= data8 (string (buffer/format @"" "%s" data8-owned)))
+        "format reads 8 owned data bytes")
+(def data-zero (data-frame @"a\0b"))
+(def data-zero-view
+  (capnp/data-view (capnp/root (capnp/message-view-buffer data-zero)) 0))
+(assert (panics? (fn [] (buffer/format @"" "%s" data-zero-view)))
+        "format rejects an interior 0")
 
 (print "bytes-view ok")
