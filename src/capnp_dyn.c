@@ -95,8 +95,8 @@ struct rtype {
 };
 
 typedef struct {
-  char name[96];
-  char json_name[96];
+  char *name;
+  char *json_name;
   uint16_t code_order;
 } dyn_enum_val_t;
 
@@ -112,15 +112,17 @@ typedef struct {
 typedef struct {
   int present;
   int has_name;
-  char name[96];
+  char *name;
   int has_value_name;
-  char value_name[96];
+  char *value_name;
 } disc_opts_t;
 
 typedef struct {
-  char name[96];
-  char json_name[96];
-  char disc_name[96];
+  /* The JSON name, the field name, and the flatten prefix are the full text.
+   * An empty JSON name is a name. */
+  char *name;
+  char *json_name;
+  char *disc_name;
   int is_group;
   uint16_t code_order;
   uint32_t offset;
@@ -132,7 +134,7 @@ typedef struct {
   int has_type_proto;
   uint64_t group_id;
   int json_flatten;
-  char flatten_prefix[96];
+  char *flatten_prefix;
   disc_opts_t sub_disc;
   int json_data_mode; /* 0 array, 1 base64, 2 hex */
 } dyn_field_t;
@@ -438,44 +440,61 @@ static dyn_field_t *find_field(const dyn_struct_t *st, const char *name) {
   return NULL;
 }
 
-static void parse_disc_options(const capnp_ptr_t *val, disc_opts_t *out) {
+/* The full annotation text, including the empty string. */
+static char *name_dup(const char *s) {
+  size_t n;
+  char *p;
+  if (!s)
+    s = "";
+  n = strlen(s);
+  p = (char *)malloc(n + 1u);
+  if (!p)
+    return NULL;
+  memcpy(p, s, n + 1u);
+  return p;
+}
+
+static int parse_disc_options(const capnp_ptr_t *val, disc_opts_t *out) {
   capnp_ptr_t st, p0, p1;
   if (!val || val->kind != CAPNP_PK_STRUCT)
-    return;
+    return 0;
   if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
-    return;
+    return 0;
   if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
-    return;
+    return 0;
   out->present = 1;
   if (capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL) {
     out->has_name = 1;
-    snprintf(out->name, sizeof(out->name), "%s", node_text(&st, 0));
+    out->name = name_dup(node_text(&st, 0));
+    if (!out->name)
+      return -1;
   }
   if (capnp_getp(&st, 1, &p1) == CAPNP_OK && p1.kind != CAPNP_PK_NULL) {
     out->has_value_name = 1;
-    snprintf(out->value_name, sizeof(out->value_name), "%s", node_text(&st, 1));
+    out->value_name = name_dup(node_text(&st, 1));
+    if (!out->value_name)
+      return -1;
   }
+  return 0;
 }
 
-static void parse_flatten_options(const capnp_ptr_t *val, char *prefix,
-                                  size_t n) {
+static int parse_flatten_options(const capnp_ptr_t *val, char **prefix) {
   capnp_ptr_t st, p0;
-  prefix[0] = 0;
-  if (!val || val->kind != CAPNP_PK_STRUCT)
-    return;
-  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
-    return;
-  if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
-    return;
-  if (capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL)
-    snprintf(prefix, n, "%s", node_text(&st, 0));
+  const char *text = "";
+  if (val && val->kind == CAPNP_PK_STRUCT &&
+      capnp_get_u16(val, 0, 0xffff) == TY_STRUCT &&
+      capnp_getp(val, 0, &st) == CAPNP_OK && st.kind == CAPNP_PK_STRUCT &&
+      capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL)
+    text = node_text(&st, 0);
+  *prefix = name_dup(text);
+  return *prefix ? 0 : -1;
 }
 
-static void load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
+static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
   capnp_ptr_t anns;
   uint32_t i, n;
   if (capnp_getp(fnode, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-    return;
+    return 0;
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
     capnp_ptr_t ann, val;
@@ -486,27 +505,43 @@ static void load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
     if (capnp_getp(&ann, 0, &val) != CAPNP_OK)
       memset(&val, 0, sizeof(val));
     if (id == JSON_NAME_ANN_ID && val.kind == CAPNP_PK_STRUCT) {
-      snprintf(df->json_name, sizeof(df->json_name), "%s", node_text(&val, 0));
-      snprintf(df->disc_name, sizeof(df->disc_name), "%s", df->json_name);
+      char *jn = name_dup(node_text(&val, 0));
+      char *dn;
+      if (!jn)
+        return -1;
+      dn = name_dup(jn);
+      if (!dn) {
+        free(jn);
+        return -1;
+      }
+      free(df->json_name);
+      free(df->disc_name);
+      df->json_name = jn;
+      df->disc_name = dn;
     } else if (id == JSON_FLATTEN_ANN_ID) {
+      char *px = NULL;
       df->json_flatten = 1;
-      parse_flatten_options(&val, df->flatten_prefix,
-                            sizeof(df->flatten_prefix));
+      if (parse_flatten_options(&val, &px))
+        return -1;
+      free(df->flatten_prefix);
+      df->flatten_prefix = px;
     } else if (id == JSON_DISC_ANN_ID) {
-      parse_disc_options(&val, &df->sub_disc);
+      if (parse_disc_options(&val, &df->sub_disc))
+        return -1;
     } else if (id == JSON_BASE64_ANN_ID) {
       df->json_data_mode = 1;
     } else if (id == JSON_HEX_ANN_ID) {
       df->json_data_mode = 2;
     }
   }
+  return 0;
 }
 
-static void load_struct_annotations(const capnp_ptr_t *node, dyn_struct_t *st) {
+static int load_struct_annotations(const capnp_ptr_t *node, dyn_struct_t *st) {
   capnp_ptr_t anns;
   uint32_t i, n;
   if (capnp_getp(node, 2, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-    return;
+    return 0;
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
     capnp_ptr_t ann, val;
@@ -514,9 +549,11 @@ static void load_struct_annotations(const capnp_ptr_t *node, dyn_struct_t *st) {
       continue;
     if (capnp_get_u64(&ann, 0, 0) == JSON_DISC_ANN_ID &&
         capnp_getp(&ann, 0, &val) == CAPNP_OK) {
-      parse_disc_options(&val, &st->disc_opts);
+      if (parse_disc_options(&val, &st->disc_opts))
+        return -1;
     }
   }
+  return 0;
 }
 
 static void load_default(const capnp_ptr_t *field, dyn_field_t *f) {
@@ -587,13 +624,34 @@ static int add_field(dyn_struct_t *st, dyn_field_t **out) {
   return CAPNP_OK;
 }
 
+static void release_fields(dyn_struct_t *st) {
+  uint32_t i;
+  if (!st || !st->fields)
+    return;
+  for (i = 0; i < st->nfields; i++) {
+    dyn_field_t *f = &st->fields[i];
+    free(f->name);
+    free(f->json_name);
+    free(f->disc_name);
+    free(f->flatten_prefix);
+    free(f->sub_disc.name);
+    free(f->sub_disc.value_name);
+  }
+  free(st->fields);
+  st->fields = NULL;
+  st->nfields = 0;
+  st->cap = 0;
+}
+
 /* Drop the struct just added by load_struct_node. Sibling nodes stay. */
 static void drop_last_struct(capnp_dyn_t *d) {
   dyn_struct_t *st;
   if (!d->nstructs)
     return;
   st = &d->structs[--d->nstructs];
-  free(st->fields);
+  release_fields(st);
+  free(st->disc_opts.name);
+  free(st->disc_opts.value_name);
   free(st->params);
   memset(st, 0, sizeof(*st));
 }
@@ -1024,7 +1082,8 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     st->disc_byte = (uint32_t)(disc_off * 2u);
   }
   st->is_group = capnp_get_bool(node, 224, 0);
-  load_struct_annotations(node, st);
+  if (load_struct_annotations(node, st))
+    return CAPNP_ERR_ALLOC;
 
   if (params.kind == CAPNP_PK_LIST) {
     uint32_t np = capnp_list_len(&params);
@@ -1094,9 +1153,15 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         free(saw_disc);
         return CAPNP_ERR_ALLOC;
       }
-      snprintf(df->name, sizeof(df->name), "%s", fname);
-      snprintf(df->json_name, sizeof(df->json_name), "%s", df->name);
-      snprintf(df->disc_name, sizeof(df->disc_name), "%s", df->name);
+      df->name = name_dup(fname ? fname : "");
+      df->json_name = df->name ? name_dup(df->name) : NULL;
+      df->disc_name = df->name ? name_dup(df->name) : NULL;
+      df->flatten_prefix = name_dup("");
+      if (!df->name || !df->json_name || !df->disc_name || !df->flatten_prefix) {
+        free(saw);
+        free(saw_disc);
+        return CAPNP_ERR_ALLOC;
+      }
       df->code_order = capnp_get_u16(&f, 0, 0);
       if ((uint32_t)df->code_order >= n || saw[df->code_order]) {
         free(saw);
@@ -1143,7 +1208,11 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       if (df->disc != 0xffffu && saw_disc)
         saw_disc[df->disc] = 1;
       fwhich = capnp_get_u16(&f, 8, 0);
-      load_field_annotations(&f, df);
+      if (load_field_annotations(&f, df)) {
+        free(saw);
+        free(saw_disc);
+        return CAPNP_ERR_ALLOC;
+      }
       if (fwhich == 1) {
         uint16_t kind = 0;
         const char *nm = "";
@@ -1155,10 +1224,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           free(saw);
           free(saw_disc);
           if (ref_has(d, st->id)) {
-            free(st->fields);
-            st->fields = NULL;
-            st->nfields = 0;
-            st->cap = 0;
+            release_fields(st);
             st->disc_count = 0;
             st->dwords = 0;
             st->pwords = 0;
@@ -1253,6 +1319,8 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   }
 }
 
+static void free_enum_vals(dyn_enum_t *en);
+
 static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_enum_t *en;
   capnp_ptr_t enumerants, params;
@@ -1310,9 +1378,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         continue;
       if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
         free(saw);
-        free(en->vals);
-        en->vals = NULL;
-        en->nvals = 0;
+        free_enum_vals(en);
         d->nenums--;
         return CAPNP_OK;
       }
@@ -1326,17 +1392,18 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
                  node_text(&ev, 0));
         note_reject(d, en->name, en->id, msg);
         free(saw);
-        free(en->vals);
-        en->vals = NULL;
-        en->nvals = 0;
+        free_enum_vals(en);
         d->nenums--;
         return CAPNP_OK;
       }
       saw[co] = 1;
-      snprintf(en->vals[i].name, sizeof(en->vals[i].name), "%s",
-               node_text(&ev, 0));
-      snprintf(en->vals[i].json_name, sizeof(en->vals[i].json_name), "%s",
-               en->vals[i].name);
+      en->vals[i].name = name_dup(node_text(&ev, 0));
+      en->vals[i].json_name =
+          en->vals[i].name ? name_dup(en->vals[i].name) : NULL;
+      if (!en->vals[i].name || !en->vals[i].json_name) {
+        free(saw);
+        return CAPNP_ERR_ALLOC;
+      }
       en->vals[i].code_order = co;
       if (capnp_getp(&ev, 1, &anns) == CAPNP_OK &&
           anns.kind == CAPNP_PK_LIST) {
@@ -1347,8 +1414,13 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
               capnp_get_u64(&ann, 0, 0) == JSON_NAME_ANN_ID &&
               capnp_getp(&ann, 0, &val) == CAPNP_OK &&
               val.kind == CAPNP_PK_STRUCT) {
-            snprintf(en->vals[i].json_name, sizeof(en->vals[i].json_name), "%s",
-                     node_text(&val, 0));
+            char *jn = name_dup(node_text(&val, 0));
+            if (!jn) {
+              free(saw);
+              return CAPNP_ERR_ALLOC;
+            }
+            free(en->vals[i].json_name);
+            en->vals[i].json_name = jn;
           }
         }
       }
@@ -1415,12 +1487,25 @@ static int kept_node(const capnp_dyn_t *d, const capnp_ptr_t *node,
   return 0;
 }
 
+static void free_enum_vals(dyn_enum_t *en) {
+  uint32_t i;
+  if (!en || !en->vals)
+    return;
+  for (i = 0; i < en->nvals; i++) {
+    free(en->vals[i].name);
+    free(en->vals[i].json_name);
+  }
+  free(en->vals);
+  en->vals = NULL;
+  en->nvals = 0;
+}
+
 static void drop_last_enum(capnp_dyn_t *d) {
   dyn_enum_t *en;
   if (!d->nenums)
     return;
   en = &d->enums[--d->nenums];
-  free(en->vals);
+  free_enum_vals(en);
   memset(en, 0, sizeof(*en));
 }
 
@@ -2337,11 +2422,25 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
       if (f->is_group && f->sub_disc.present) {
         dyn_struct_t *g = find_struct_id(d, f->group_id);
         if (g && !g->disc_opts.present) {
-          g->disc_opts = f->sub_disc;
+          g->disc_opts.present = f->sub_disc.present;
+          g->disc_opts.has_name = f->sub_disc.has_name;
+          g->disc_opts.has_value_name = f->sub_disc.has_value_name;
+          if (f->sub_disc.has_name) {
+            g->disc_opts.name = name_dup(f->sub_disc.name ? f->sub_disc.name : "");
+            if (!g->disc_opts.name)
+              return CAPNP_ERR_ALLOC;
+          }
+          if (f->sub_disc.has_value_name) {
+            g->disc_opts.value_name =
+                name_dup(f->sub_disc.value_name ? f->sub_disc.value_name : "");
+            if (!g->disc_opts.value_name)
+              return CAPNP_ERR_ALLOC;
+          }
           if (!g->disc_opts.has_name && f->json_flatten) {
             g->disc_opts.has_name = 1;
-            snprintf(g->disc_opts.name, sizeof(g->disc_opts.name), "%s",
-                     f->name);
+            g->disc_opts.name = name_dup(f->name ? f->name : "");
+            if (!g->disc_opts.name)
+              return CAPNP_ERR_ALLOC;
           }
         }
       }
@@ -2412,11 +2511,13 @@ void capnp_dyn_free(capnp_dyn_t *d) {
   if (!d)
     return;
   for (i = 0; i < d->nstructs; i++) {
-    free(d->structs[i].fields);
+    release_fields(&d->structs[i]);
+    free(d->structs[i].disc_opts.name);
+    free(d->structs[i].disc_opts.value_name);
     free(d->structs[i].params);
   }
   for (i = 0; i < d->nenums; i++)
-    free(d->enums[i].vals);
+    free_enum_vals(&d->enums[i]);
   free(d->structs);
   free(d->enums);
   free(d->rejects);
@@ -4417,7 +4518,7 @@ static int join_json_list(buf_t *b, const json_list_t *jl, int indent,
 typedef struct {
   char *name;
   int is_tag_text;
-  char tag_text[128];
+  char *tag_text;
   const dyn_struct_t *st;
   const dyn_field_t *f;
   brand_env_t env;
@@ -4434,6 +4535,7 @@ static void free_flat_json_list(flat_json_list_t *fl) {
   uint32_t i;
   for (i = 0; i < fl->count; i++) {
     free(fl->items[i].name);
+    free(fl->items[i].tag_text);
     free_brand_env(&fl->items[i].env);
   }
   free(fl->items);
@@ -4442,6 +4544,7 @@ static void free_flat_json_list(flat_json_list_t *fl) {
 
 static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
   char *namecopy = NULL;
+  char *tagcopy = NULL;
   if (fl->count == fl->cap) {
     uint32_t ncap = fl->cap ? fl->cap * 2u : 8u;
     flat_json_field_t *ni;
@@ -4461,12 +4564,22 @@ static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
       return -1;
     memcpy(namecopy, item->name, nb + 1u);
   }
+  if (item->is_tag_text) {
+    tagcopy = name_dup(item->tag_text ? item->tag_text : "");
+    if (!tagcopy) {
+      free(namecopy);
+      return -1;
+    }
+  }
   fl->items[fl->count] = *item;
   fl->items[fl->count].name = namecopy;
+  fl->items[fl->count].tag_text = tagcopy;
   memset(&fl->items[fl->count].env, 0, sizeof(brand_env_t));
   if (clone_brand_env(&item->env, &fl->items[fl->count].env)) {
     free(namecopy);
+    free(tagcopy);
     fl->items[fl->count].name = NULL;
+    fl->items[fl->count].tag_text = NULL;
     return -1;
   }
   fl->count++;
@@ -4474,9 +4587,9 @@ static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
 }
 
 static const char *json_out_name(const dyn_field_t *f) {
-  if (!drop_json_ann && f->json_name[0])
+  if (!drop_json_ann && f->json_name)
     return f->json_name;
-  return f->name;
+  return f->name ? f->name : "";
 }
 
 /* A flattened group, struct, or union arm adds 0 steps.
@@ -4768,8 +4881,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           memset(&tag_item, 0, sizeof(tag_item));
           tag_item.name = gather_prefix(fr->prefix, tag_name);
           tag_item.is_tag_text = 1;
-          snprintf(tag_item.tag_text, sizeof(tag_item.tag_text), "%s",
-                   uf->disc_name);
+          tag_item.tag_text = uf->disc_name ? uf->disc_name : "";
           if (!tag_item.name || push_flat_json(out, &tag_item)) {
             free(tag_item.name);
             rc = -1;
@@ -5775,10 +5887,11 @@ static void flat_cycle_err(capnp_dyn_t *d, const dyn_struct_t *st) {
   dyn_set_err(d, msg);
 }
 
-/* 0 inserted. -1 the name is already present. -2 allocation failed. */
+/* 0 inserted. -1 the name is already present. -2 allocation failed.
+ * An empty name is a name. */
 static int flat_nm_insert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
                           uint32_t *cap, const char *name) {
-  if (!name || !name[0])
+  if (!name)
     return 0;
   if (flat_nm_find(*items, *n, name) >= 0) {
     flat_row_err(d);
@@ -5794,7 +5907,7 @@ static int flat_nm_insert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
 static int flat_nm_upsert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
                           uint32_t *cap, const char *name, int kind) {
   int i;
-  if (!name || !name[0])
+  if (!name)
     return 0;
   i = flat_nm_find(*items, *n, name);
   if (i >= 0) {
@@ -5847,13 +5960,16 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
   frame.prev = stack;
 
   if (st->disc_opts.present) {
-    if (st->disc_opts.has_name && st->disc_opts.name[0]) {
-      rc = flat_nm_insert(d, &items, &n, &cap, st->disc_opts.name);
+    if (st->disc_opts.has_name) {
+      rc = flat_nm_insert(d, &items, &n, &cap,
+                          st->disc_opts.name ? st->disc_opts.name : "");
       if (rc)
         goto out;
     }
-    if (st->disc_opts.has_value_name && st->disc_opts.value_name[0]) {
-      rc = flat_nm_insert(d, &items, &n, &cap, st->disc_opts.value_name);
+    if (st->disc_opts.has_value_name) {
+      rc = flat_nm_insert(d, &items, &n, &cap,
+                          st->disc_opts.value_name ? st->disc_opts.value_name
+                                                   : "");
       if (rc)
         goto out;
     }
@@ -8063,9 +8179,9 @@ static void dyn_err_bad_json(capnp_dyn_t *d, const char *field) {
 }
 
 static const char *field_json_name(const dyn_field_t *f) {
-  if (f && f->json_name[0])
+  if (f && f->json_name)
     return f->json_name;
-  return f ? f->name : "";
+  return f && f->name ? f->name : "";
 }
 
 /* Emit a field error once a type or range check has failed. An earlier

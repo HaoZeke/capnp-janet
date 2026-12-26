@@ -207,3 +207,110 @@ cmp "$work/lib.bin" "$work/ora.bin"
 "$helper" "$work/req.bin" C "$(cat "$work/prefix.json")" "$work/short.json" short \
   >"$work/got.txt"
 cmp "$work/short.json" "$work/prefix.json"
+
+# A JSON name is the full text.
+# 120 characters stay intact.
+# An empty $Json.name is a name.
+WORK="$work" python3 - <<'PY'
+import os
+work = os.environ["WORK"]
+def write(name, body, js=None):
+    open(os.path.join(work, name), "w").write(body)
+    if js is not None:
+        open(os.path.join(work, name + ".json"), "w").write(js)
+
+n120 = "n" * 120
+p120 = "p" * 120
+f120 = "f" * 120
+d120 = "d" * 120
+e120 = "e" * 120
+v120 = "v" * 120
+left = "q" * 95 + "A"
+right = "q" * 95 + "B"
+arm = "A" * 200
+write("jn.capnp", """@0xe4a8c0ffee260061;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32 $Json.name("%s"); }
+struct H { body @0 :Leaf $Json.flatten(); }
+""" % n120, '{"%s":1}' % n120)
+write("pf.capnp", """@0xe4a8c0ffee260062;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct H { body @0 :Leaf $Json.flatten(prefix = "%s"); }
+""" % p120, '{"%s":1}' % (p120 + "v"))
+write("fn.capnp", """@0xe4a8c0ffee260063;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { %s @0 :Int32; }
+struct H { body @0 :Leaf $Json.flatten(); }
+""" % f120, '{"%s":1}' % f120)
+write("split.capnp", """@0xe4a8c0ffee260064;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32 $Json.name("%s"); }
+struct H {
+  a @0 :Leaf $Json.flatten();
+  b @1 :Int32 $Json.name("%s");
+}
+""" % (left, right), '{"%s":1,"%s":2}' % (left, right))
+write("empty.capnp", """@0xe4a8c0ffee260065;
+using Json = import "/capnp/compat/json.capnp";
+struct One { v @0 :Int32 $Json.name(""); }
+struct Two { a @0 :Int32 $Json.name(""); b @1 :Int32 $Json.name(""); }
+struct Leaf { v @0 :Int32 $Json.name(""); }
+struct Pref { body @0 :Leaf $Json.flatten(prefix = "p"); }
+""", None)
+write("disc.capnp", """@0xe4a8c0ffee260066;
+using Json = import "/capnp/compat/json.capnp";
+struct Foo $Json.discriminator(name = "%s") {
+  v @0 :Int32;
+  union { a @1 :Int32; b @2 :Int32; }
+}
+""" % d120, '{"%s":"a","v":1}' % d120)
+write("enum.capnp", """@0xe4a8c0ffee260067;
+using Json = import "/capnp/compat/json.capnp";
+enum Color { red @0 $Json.name("%s"); }
+struct Leaf { c @0 :Color; }
+struct H { body @0 :Leaf $Json.flatten(); }
+""" % e120, '{"c":"%s"}' % e120)
+write("val.capnp", """@0xe4a8c0ffee260068;
+using Json = import "/capnp/compat/json.capnp";
+struct Foo $Json.discriminator(name = "tag", valueName = "%s") {
+  union { a @0 :Int32; b @1 :Text; }
+}
+""" % v120, '{"tag":"a","%s":1}' % v120)
+write("tag.capnp", """@0xe4a8c0ffee260069;
+using Json = import "/capnp/compat/json.capnp";
+struct Foo $Json.discriminator("tag") {
+  union { a @0 :Int32 $Json.name("%s"); b @1 :Int32; }
+}
+""" % arm, '{"tag":"%s","%s":1}' % (arm, arm))
+PY
+
+short_match() {
+  local src=$1 typ=$2 json=$3
+  match "$src" "$typ" "$json"
+  "$helper" "$work/req.bin" "$typ" "$json" "$work/short.json" short >"$work/got.txt"
+  capnp convert -I"$CAPNP_INC" --no-standard-import --short binary:json \
+    "$src" "$typ" <"$work/ora.bin" >"$work/want.json"
+  WORK="$work" python3 - <<'PY'
+import os
+work = os.environ["WORK"]
+want = open(os.path.join(work, "want.json"), "rb").read().rstrip(b"\n")
+got = open(os.path.join(work, "short.json"), "rb").read().rstrip(b"\n")
+if want != got:
+    raise SystemExit(
+        "short json mismatch\nwant %r\ngot  %r" % (want[:200], got[:200])
+    )
+PY
+}
+
+short_match "$work/jn.capnp" H "$(cat "$work/jn.capnp.json")"
+short_match "$work/pf.capnp" H "$(cat "$work/pf.capnp.json")"
+short_match "$work/fn.capnp" H "$(cat "$work/fn.capnp.json")"
+short_match "$work/split.capnp" H "$(cat "$work/split.capnp.json")"
+short_match "$work/empty.capnp" One '{"":1}'
+short_match "$work/empty.capnp" Pref '{"p":1}'
+reject "$work/empty.capnp" Two '{}' "inserted row already exists in table"
+short_match "$work/disc.capnp" Foo "$(cat "$work/disc.capnp.json")"
+short_match "$work/enum.capnp" H "$(cat "$work/enum.capnp.json")"
+short_match "$work/val.capnp" Foo "$(cat "$work/val.capnp.json")"
+short_match "$work/tag.capnp" Foo "$(cat "$work/tag.capnp.json")"
