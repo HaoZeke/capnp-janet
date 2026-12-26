@@ -535,8 +535,9 @@ connection must end with an Abort of its own. Send functions return
   From inside a dispatch that then returns non-zero. =type= is
   =CAPNP_RPC_EXCEPTION_FAILED= (0), =CAPNP_RPC_EXCEPTION_OVERLOADED= (1),
   =CAPNP_RPC_EXCEPTION_DISCONNECTED= (2), or
-  =CAPNP_RPC_EXCEPTION_UNIMPLEMENTED= (3). The reason is copied. Returns
-  -1 outside a dispatch.
+  =CAPNP_RPC_EXCEPTION_UNIMPLEMENTED= (3). The reason is copied.
+  Returns 0 during a dispatch and during a restorer call.
+  Returns -1 outside those calls.
 - =capnp_rpc_fail_owned= :: =int capnp_rpc_fail_owned(int type, char *reason)=.
   Same answer. =reason= is a =malloc= string this call keeps and later frees.
 - =capnp_rpc_unimplemented= :: =int capnp_rpc_unimplemented(const char *interface_name, uint64_t interface_id, uint16_t method_id)=.
@@ -608,7 +609,10 @@ file that includes =janet.h=. =capnp_janet_register= and =capnp_janet_env=
 bind qualified =capnp/= names into a host environment.
 =capnp_janet_lookup_into= fills an unmarshal registry so a compiled
 image can resolve those names after the host registers them again.
-Native cfunctions are absent from a =.jimage= until that registration.
+The image file holds the symbol.
+Native cfunctions are absent from a =.jimage=.
+The host registration supplies the cfunction at unmarshal.
+=capnp_janet_register= leaves those cfunctions out of that file.
 
 - =capnp_janet_register= :: =void capnp_janet_register(JanetTable *env)=.
 - =capnp_janet_env= :: =void capnp_janet_env(JanetTable *env)=.
@@ -795,7 +799,10 @@ nil. An in-range index of a primitive list panics.
   =capnp/rpc-fail= and then 1 sends the recorded exception.
   Returns true from that handler and from the restorer.
   Returns false outside those calls and changes nothing.
-  The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.
+  =capnp/rpc-fail= returns false from the fill function passed to =capnp/rpc-call= when that fill runs outside the handler and the restorer.
+  =capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.
+  The Janet return value of that fill function is discarded.
+  =rpc_fill_cb= returns 0 when the Janet call succeeds.
 - =capnp/rpc-listen-tcp= :: =(capnp/rpc-listen-tcp host port)= returns
   =[listener bound-port]=.
 - =capnp/rpc-listen-unix= :: =(capnp/rpc-listen-unix path)=.

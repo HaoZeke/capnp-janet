@@ -407,7 +407,10 @@ A return of 1 sends the recorded exception.
 nil after =capnp/rpc-fail= from this handler answers the call.
 =capnp/rpc-fail= returns true from the handler and from the restorer.
 It returns false outside those calls and changes nothing.
-The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.
+=capnp/rpc-fail= returns false from the fill function passed to =capnp/rpc-call= when that fill runs outside the handler and the restorer.
+=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.
+The Janet return value of that fill function is discarded.
+=rpc_fill_cb= returns 0 when the Janet call succeeds.
 The C calls are =capnp_rpc_fail=,
 =capnp_rpc_fail_owned=, and =capnp_rpc_unimplemented=. The reason
 =capnp_rpc_unimplemented= sends names the interface, the type id, and
@@ -446,7 +449,7 @@ A call that is still unanswered sends 1 Finish frame.
 A call that failed sends 1 Finish frame.
 Either outcome makes =capnp_rpc_stream_finish= return =CAPNP_ERR_ARG=.
 The Janet call panics with =capnp/rpc-stream-finish: a call failed=.
-The function returns without waiting for another peer message.
+=capnp_rpc_stream_finish= returns without waiting for another peer message.
 
 ** Generated method table
 

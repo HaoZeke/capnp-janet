@@ -132,10 +132,18 @@ FORBIDDEN = (
     "The id is text and is valid only",
     "Returns false outside a handler.",
     "Outside a handler the call returns false and changes nothing.",
+    "The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.",
+    "-1 outside a dispatch.",
     "and returns =CAPNP_ERR_ARG=.",
     "The call panics with =capnp/rpc-stream-finish: a call failed=.",
     "registers the native =capnp/*= cfunctions again before",
     "module is the CLI path: =(import capnp)=, then =janet -c=.",
+    "each native =capnp/*= cfunction as its symbol.",
+    "absent from a =.jimage= until that registration.",
+    "lists those 2 calls.",
+    "=make-image= stores the Janet function and records",
+    "Put each cfunction into =make-image-dict= with its symbol as the value before =make-image=.",
+    "=capnp_janet_lookup_into= on that table binds the call.",
 )
 
 # Corrected claims. Each must stay in the named page.
@@ -244,7 +252,19 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
-        "The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.",
+        "=capnp/rpc-fail= returns false from the fill function passed to =capnp/rpc-call= when that fill runs outside the handler and the restorer.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "The Janet return value of that fill function is discarded.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
     ),
     ("docs/orgmode/guide.org", "The struct closes when the fill function returns."),
     ("docs/orgmode/guide.org", "capnp/builder: value is no longer valid"),
@@ -322,7 +342,39 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.",
+        "=capnp/rpc-fail= returns false from the fill function passed to =capnp/rpc-call= when that fill runs outside the handler and the restorer.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The Janet return value of that fill function is discarded.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns 0 during a dispatch and during a restorer call.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns -1 outside those calls.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The image file holds the symbol.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The host registration supplies the cfunction at unmarshal.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=capnp_janet_register= leaves those cfunctions out of that file.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -391,6 +443,10 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
+        "=capnp_rpc_stream_finish= returns without waiting for another peer message.",
+    ),
+    (
+        "docs/orgmode/guide.org",
         "=capnp/rpc-failed?= returns whether the question failed.",
     ),
     (
@@ -414,7 +470,15 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "Put each cfunction into =make-image-dict= with its symbol as the value before =make-image=.",
+        "Put each cfunction into the =:value= table of =make-image-dict= with its symbol as the value before =make-image=.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "It records a native =capnp/*= cfunction as a symbol only when that =:value= table maps the cfunction to the symbol and the marshaled value contains that cfunction.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A put on the =make-image-dict= binding does not record the cfunction.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -422,11 +486,23 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "=capnp_janet_lookup_into= on that table binds the call.",
+        "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The same call on the =load-image-dict= binding stores each cfunction on the binding and leaves the =:value= table unchanged.",
     ),
     (
         "docs/orgmode/tutorial.org",
         "=(unmarshal image (env-lookup env))= binds the call after =capnp_janet_register=.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The [[file:reference.org][reference]] lists =capnp_janet_register=, =capnp_janet_env=, and =capnp_janet_lookup_into=.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "Those 3 calls are under Janet registration.",
     ),
 )
 
