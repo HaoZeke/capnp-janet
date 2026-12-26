@@ -228,7 +228,7 @@ static void check_decode(capnp_dyn_t *d, const char *name, const char *type,
 
 /* Encode the decoded message with the default reader limit. Cap'n Proto
  * 1.6.1 encodes 62 nested arrays in a Json.Value field and rejects 63.
- * A list element is 1 step tighter: 61 encode, and 62 are too deep. */
+ * A list element encodes 61 nested arrays, and 62 are too deep. */
 static void check_encode(capnp_dyn_t *d, const char *name, const char *type,
                          const char *text, int want_ok) {
   uint8_t *msg = NULL;

@@ -4568,10 +4568,10 @@ static int encode_json_data_bytes(buf_t *b, const uint8_t *data, size_t len,
   return buf_ch(b, ']');
 }
 
-/* An inline element is not another pointer. copyPointer reads that
- * element's pointers at the list's nesting limit, and a null word does
- * not spend a level. getStructElement stores one less, so the element
- * is read at the list's own limit here. */
+/* An inline element is the list's own struct body. copyPointer reads
+ * that element's pointers at the list's nesting limit. A null word
+ * spends 0 steps. getStructElement stores 1 level less. This read uses
+ * the list's limit. */
 static int list_elem_at_list_depth(const capnp_ptr_t *list, uint32_t i,
                                    capnp_ptr_t *el) {
   capnp_ptr_t hold;
