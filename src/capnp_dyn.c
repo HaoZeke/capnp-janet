@@ -8145,67 +8145,178 @@ static int mark_union_seen(union_seen_set_t *us, const dyn_struct_t *st) {
   return 0;
 }
 
-/* Check if a flattened struct or group can match `key` (used to know whether
- * a key belongs to a flattened union member before the union tag is seen) */
+typedef struct flat_claim_fr {
+  const dyn_struct_t *st;
+  const disc_opts_t *disc_override;
+  const char *union_decl_name;
+  const char *key;
+  uint32_t i;
+  int in_union;
+  int state;
+} flat_claim_fr_t;
+
+static int flat_path_has(const uint64_t *seen, uint32_t n, uint64_t id) {
+  uint32_t i;
+  for (i = 0; i < n; i++) {
+    if (seen[i] == id)
+      return 1;
+  }
+  return 0;
+}
+
+static const disc_opts_t *flat_disc_src(const dyn_struct_t *st,
+                                       const disc_opts_t *disc_override) {
+  if (disc_override && disc_override->present)
+    return disc_override;
+  if (st && st->disc_opts.present)
+    return &st->disc_opts;
+  return NULL;
+}
+
+/* 1 means the walk is finished. 0 means the parent frame resumes. */
+static int flat_claim_leave(flat_claim_fr_t *frs, uint32_t *nfr, uint32_t *nseen,
+                            int *child_ok, int ok, int *result) {
+  if (*nseen > 0)
+    (*nseen)--;
+  if (*nfr > 0)
+    (*nfr)--;
+  *child_ok = ok;
+  if (*nfr == 0) {
+    *result = ok ? 1 : 0;
+    return 1;
+  }
+  frs[*nfr - 1].state = 2;
+  return 0;
+}
+
+/* A flattened struct or group can match key before the union tag is seen.
+ * A flattened group, struct, or union arm adds 0 steps.
+ * The walk keeps the caller's depth.
+ * A repeated struct id stops that branch.
+ * Frames for the walk live on the heap.
+ * The frame list holds 1 slot per schema struct. */
 static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
                                   const disc_opts_t *disc_override,
                                   const char *union_decl_name, const char *key,
                                   int *needs_union_tag, int depth) {
-  uint32_t i;
-  disc_opts_t dopts;
-  const char *tag_name = NULL;
+  flat_claim_fr_t *frs;
+  uint64_t *seen;
+  uint32_t limit, nfr, nseen;
+  int child_ok, result;
 
   if (!st || depth > value_depth)
     return 0;
-  memset(&dopts, 0, sizeof(dopts));
-  if (disc_override && disc_override->present)
-    dopts = *disc_override;
-  else if (st->disc_opts.present)
-    dopts = st->disc_opts;
-  if (dopts.present) {
-    if (dopts.has_name)
-      tag_name = dopts.name;
-    else if (union_decl_name && union_decl_name[0])
-      tag_name = union_decl_name;
-    if (tag_name && strcmp(key, tag_name) == 0)
-      return 1;
-    if (dopts.has_value_name && strcmp(key, dopts.value_name) == 0) {
-      if (needs_union_tag)
-        *needs_union_tag = 1;
-      return 1;
-    }
+  limit = (d && d->nstructs) ? d->nstructs : 1u;
+  frs = (flat_claim_fr_t *)calloc(limit, sizeof(*frs));
+  seen = (uint64_t *)calloc(limit, sizeof(*seen));
+  if (!frs || !seen) {
+    free(frs);
+    free(seen);
+    return 0;
   }
-  for (i = 0; i < st->nfields; i++) {
-    const dyn_field_t *f = &st->fields[i];
-    int in_union = (f->disc != 0xffff && st->disc_count > 0);
-    if (f->json_flatten) {
-      size_t plen = strlen(f->flatten_prefix);
-      if (strncmp(key, f->flatten_prefix, plen) == 0) {
-        const char *sub_key = key + plen;
-        const dyn_struct_t *sub_st = NULL;
-        if (f->is_group) {
-          sub_st = find_struct_id(d, f->group_id);
-        } else if (f->has_type_proto &&
-                   capnp_get_u16(&f->type_proto, 0, 0xffff) == TY_STRUCT) {
-          sub_st = find_struct_id(d, capnp_get_u64(&f->type_proto, 8, 0));
+  frs[0].st = st;
+  frs[0].disc_override = disc_override;
+  frs[0].union_decl_name = union_decl_name;
+  frs[0].key = key;
+  nfr = 1;
+  nseen = 0;
+  child_ok = 0;
+  result = 0;
+  while (nfr > 0) {
+    flat_claim_fr_t *fr = &frs[nfr - 1];
+    const disc_opts_t *src;
+    const char *tag_name = NULL;
+
+    if (fr->state == 2) {
+      if (child_ok) {
+        if (fr->in_union && nfr == 1 && needs_union_tag)
+          *needs_union_tag = 1;
+        if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+          break;
+        continue;
+      }
+      fr->i++;
+      fr->state = 1;
+    }
+    if (fr->state == 0) {
+      if (!fr->st || flat_path_has(seen, nseen, fr->st->id) || nseen >= limit) {
+        nfr--;
+        child_ok = 0;
+        if (nfr == 0)
+          break;
+        frs[nfr - 1].state = 2;
+        continue;
+      }
+      seen[nseen++] = fr->st->id;
+      src = flat_disc_src(fr->st, fr->disc_override);
+      if (src) {
+        if (src->has_name)
+          tag_name = src->name;
+        else if (fr->union_decl_name && fr->union_decl_name[0])
+          tag_name = fr->union_decl_name;
+        if (tag_name && strcmp(fr->key, tag_name) == 0) {
+          if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+            break;
+          continue;
         }
-        if (sub_st &&
-            schema_claims_flat_key(d, sub_st, f->is_group ? &f->sub_disc : NULL,
-                                   f->is_group ? f->name : NULL, sub_key, NULL,
-                                   depth + 1)) {
-          if (in_union && needs_union_tag)
+        if (src->has_value_name && strcmp(fr->key, src->value_name) == 0) {
+          if (nfr == 1 && needs_union_tag)
             *needs_union_tag = 1;
-          return 1;
+          if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+            break;
+          continue;
         }
       }
-    } else {
-      if (in_union && dopts.present && dopts.has_value_name)
-        continue;
-      if (strcmp(key, f->json_name) == 0)
-        return 1;
+      fr->i = 0;
+      fr->state = 1;
+    }
+    src = flat_disc_src(fr->st, fr->disc_override);
+    while (fr->state == 1 && fr->i < fr->st->nfields) {
+      const dyn_field_t *f = &fr->st->fields[fr->i];
+      int in_union = (f->disc != 0xffff && fr->st->disc_count > 0);
+      if (f->json_flatten) {
+        size_t plen = strlen(f->flatten_prefix);
+        if (strncmp(fr->key, f->flatten_prefix, plen) == 0) {
+          const char *sub_key = fr->key + plen;
+          const dyn_struct_t *sub_st = NULL;
+          if (f->is_group)
+            sub_st = find_struct_id(d, f->group_id);
+          else if (f->has_type_proto &&
+                   capnp_get_u16(&f->type_proto, 0, 0xffff) == TY_STRUCT)
+            sub_st = find_struct_id(d, capnp_get_u64(&f->type_proto, 8, 0));
+          if (sub_st && nfr < limit && !flat_path_has(seen, nseen, sub_st->id)) {
+            fr->in_union = in_union;
+            fr->state = 2;
+            frs[nfr].st = sub_st;
+            frs[nfr].disc_override = f->is_group ? &f->sub_disc : NULL;
+            frs[nfr].union_decl_name = f->is_group ? f->name : NULL;
+            frs[nfr].key = sub_key;
+            frs[nfr].i = 0;
+            frs[nfr].in_union = 0;
+            frs[nfr].state = 0;
+            nfr++;
+            break;
+          }
+        }
+      } else if (!(in_union && src && src->present && src->has_value_name) &&
+                 strcmp(fr->key, f->json_name) == 0) {
+        if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+          break;
+        break;
+      }
+      fr->i++;
+    }
+    if (result || nfr == 0)
+      break;
+    fr = &frs[nfr - 1];
+    if (fr->state == 1 && fr->i >= fr->st->nfields) {
+      if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 0, &result))
+        break;
     }
   }
-  return 0;
+  free(frs);
+  free(seen);
+  return result;
 }
 
 static int ensure_flattened_struct_slot(const dyn_struct_t *st,

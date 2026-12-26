@@ -578,6 +578,49 @@ static void check_json_value_flat(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* flat-chain.bin is the compiled request for 65 flattened structs.
+ * S0 has field v as Int32.
+ * Each later struct flattens the struct before it, and Hold flattens S64.
+ * The chain adds 0 steps.
+ * The value 1 and the value 2 both decode.
+ * The 2 messages have different bytes. */
+static void check_flat_chain(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL, *a = NULL, *b = NULL;
+  size_t n = 0, an = 0, bn = 0;
+  capnp_dyn_t *d = NULL;
+  const char *one = "{\"v\":1}";
+  const char *two = "{\"v\":2}";
+  snprintf(path, sizeof(path), "%s/flat-chain.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("flat-chain", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  if (capnp_dyn_decode_json(d, "Hold", one, strlen(one), &a, &an) != CAPNP_OK) {
+    fail("flat-chain", capnp_dyn_error(d));
+    capnp_dyn_free(d);
+    free(a);
+    return;
+  }
+  if (capnp_dyn_decode_json(d, "Hold", two, strlen(two), &b, &bn) != CAPNP_OK) {
+    fail("flat-chain", capnp_dyn_error(d));
+    capnp_dyn_free(d);
+    free(a);
+    free(b);
+    return;
+  }
+  if (an == bn && an && memcmp(a, b, an) == 0)
+    fail("flat-chain", "same bytes");
+  if (an == 0 || bn == 0)
+    fail("flat-chain", "empty");
+  free(a);
+  free(b);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
@@ -587,5 +630,6 @@ int main(int argc, char **argv) {
   check_list_chain(dir);
   check_json_value_list(dir);
   check_json_value_flat(dir);
+  check_flat_chain(dir);
   return g_fail ? 1 : 0;
 }
