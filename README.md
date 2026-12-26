@@ -6,9 +6,9 @@ and a C library you link without the Janet VM. The manual is at
 [capnp-fortran](https://capnp-fortran.rgoswami.me) and
 [c-capnproto](https://c-capnproto.rgoswami.me) implement the same wire rules.
 
-**Status:** `0.3.3`. The library reads messages, builds multi-segment
-messages, packs and canonicalizes them, and generates typed Janet readers
-and builders with `capnpc-janet`. The C RPC vat covers level 1 and level 2.
+**Status:** `0.3.3`. The library reads messages and builds multi-segment messages.
+It packs them and canonicalizes them.
+`capnpc-janet` generates typed Janet readers and builders. The C RPC vat covers level 1 and level 2.
 Non-canonical bytes follow allocation order. An AddressBook matches
 official `capnp encode` when you allocate nested objects in schema order.
 Canonical bytes match `capnp convert binary:canonical` for either order.
@@ -18,7 +18,7 @@ tests cover.
 ## Install
 
 The Janet module is the pixi `janet` environment. The default pixi
-environment builds the C library and does not include Janet.
+environment builds the C library alone.
 [`docs/orgmode/install.org`](docs/orgmode/install.org) is the how-to for
 `janet-pm`, Meson, CMake, and `capnpc-janet`.
 
@@ -55,8 +55,8 @@ $ JANET_PATH="$PWD/build-janet" pixi run -e janet -- janet -e '(import capnp)'
 `-Djanet=enabled` stops configure when `janet.pc` is missing. The default
 `-Djanet=auto` skips the module instead.
 
-Or Meson 1.2 or newer. Debian bookworm's apt package is 1.0.1 and cannot
-configure this tree.
+Or Meson 1.2 or newer. Debian bookworm's apt package is Meson 1.0.1.
+Setup stops on that package.
 
 ```console
 $ meson setup build
@@ -69,7 +69,7 @@ A flag value with a slash is the executable path.
 `-ocapnpc-janet` looks for `capnpc-capnpc-janet` and fails.
 You link the C library with pkg-config name `capnp-janet`.
 
-## One message
+## 1 message
 
 This example uses the Janet API.
 
@@ -116,7 +116,7 @@ The wire page lists the upgrades the tests cover.
 **Explicit non-goals (refuse with `CAPNP_ERR_KIND` or the supplied default).**
 
 - Cross-width primitive demotion without a composite is not supported.
-  Treating `List(u8)` as `List(u32)` is one such pair.
+  Treating `List(u8)` as `List(u32)` is 1 such pair.
 - `capnp_getp` stays on structs. A list uses `capnp_list_getp`.
 
 Tests: `test/test_list_evolution.c` (meson target `list_evolution`).

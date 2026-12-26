@@ -14,7 +14,7 @@ Status: =0.3.3=.
 The other runtimes are [[https://c-capnproto.rgoswami.me][c-capnproto]] and
 [[https://capnp-fortran.rgoswami.me][capnp-fortran]].
 An AddressBook matches official =capnp encode= when you set fields in
-schema order. Canonical bytes do not depend on that order. The
+schema order. Canonical bytes match for either order. The
 [[file:parity.org][parity]] page lists the tested cases.
 
 * Install
@@ -72,7 +72,7 @@ install page includes it. You zero a =capnp_message_t=, or you call
       :link: tutorial
       :link-type: doc
 
-      One message, then ``capnpc-janet``.
+      1 message, then ``capnpc-janet``.
 
    .. grid-item-card:: Architecture
       :link: architecture

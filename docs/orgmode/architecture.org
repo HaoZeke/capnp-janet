@@ -19,12 +19,12 @@
 
 ** Native C core, Janet on top
 
-Janet embeds as a C amalgamation. The wire runtime is C, so you link
-Cap'n readers from a C program without the Janet VM, and you register
-those readers into a Janet environment. The split matches capnp-fortran:
+Janet embeds as a C amalgamation. The wire runtime is C.
+You link Cap'n readers from a C program without the Janet VM.
+You register those readers into a Janet environment. The split matches capnp-fortran:
 a native runtime. pycapnp wraps the C++ library. The official Cap'n Proto
-CLI and the live C++ peers check compatibility. They are not runtime
-dependencies.
+CLI and the live C++ peers check compatibility. The runtime links without
+them.
 
 ** Zero-copy contract
 
@@ -34,13 +34,13 @@ lifetime. =message-from-buffer= copies, so you may reuse the buffer.
 
 ** What packs see
 
-A pack opens a message through =capnp/*=. You do not keep a second C
-struct for each schema field. Named readers live in hand-written Janet or
+A pack opens a message through =capnp/*=. One C view covers every schema
+field. Named readers live in hand-written Janet or
 in a module =capnpc-janet= emits from the schema.
 
 ** Compiled images (=.jimage=)
 
-=make-image= and =janet -c= freeze top-level PEGs and functions, as
+=make-image= and =janet -c= freeze top-level parsing expression grammars and functions, as
 Janet for Mortals, chapter 2, describes. Native
 =capnp/*= cfunctions are not stored in the image. You register them
 again, then you unmarshal with =janet_env_lookup= or
@@ -81,10 +81,10 @@ the [[file:wire.org][wire]] page. The nesting order is in the
 size pairs return =CAPNP_ERR_KIND= or the caller default.
 
 The builder segment policy is in =capnp_builder.h=. The default first
-segment is 1024 words. An object goes in the segment of the pointer that
-names it when the remaining capacity covers the object. Otherwise the
-requested count includes the 1-word landing pad as its first word, and
-the object goes in a segment that still has room or in a new segment.
+segment is 1024 words. An object goes in its pointer's segment when the
+remaining words cover it. Otherwise the requested count starts with the
+1-word landing pad. The object then goes in a segment that still has
+room, or in a new segment.
 The new segment's capacity is the greater of the requested word count
 and the running next size. The next size starts at the first segment's
 capacity and grows by each later segment's size, up to =max_seg_words=.

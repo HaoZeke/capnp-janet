@@ -3,8 +3,8 @@
 
 This table compares the library with Cap'n Proto 1.4.0. "Supported" means
 a test in this repository exercises the behavior. "Partial" means the
-test covers the part named in the coverage column and the rest of the
-cell says what remains. "Missing" means the vat answers the message with
+test covers the part named in the coverage column.
+The rest of the cell says what remains. "Missing" means the vat answers the message with
 Unimplemented, or the surface is absent. Schema source is parsed by the
 official compiler. =capnpc-janet= and =capnp_dyn_init= consume the
 =CodeGeneratorRequest= that compiler writes.
@@ -24,7 +24,7 @@ RPC: https://capnproto.org/rpc
 | Lists, including nested lists | supported | Primitive, bool, void, text, struct, =List(List(Text))= | =lists=, =codegen= |
 | Unions | supported | Discriminant, scalar arm, group arm | =generated_builder_smoke.janet= via =codegen=, =addressbook= |
 | Groups | supported | Inline fields, init clears the group's pointers | =generated_builder_smoke.janet= via =codegen= |
-| Nested types and imports | supported | One output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
+| Nested types and imports | supported | 1 output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
 | Generics | supported | Brands the official compiler writes, with typed accessors for concrete parameters | =test/test_codegen.sh= on =schema/generic.capnp= |
 | Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form | =eval=, =generated_consts.janet= via =codegen= |
 | Field defaults | supported | Data fields store the exclusive-or of the value and the default. Text pointer defaults are covered. Data pointer defaults and struct pointer defaults are covered | =codegen=, =schema/defaults.capnp= in =test/test_codegen.sh= |
@@ -39,7 +39,7 @@ RPC: https://capnproto.org/rpc
 | Little-endian words | supported | Host byte order is converted at the load and store helpers. The big-endian job runs the suite on s390x | =wire=, =.github/workflows/big-endian.yml= |
 | Struct and list pointers | supported | Sizes and null. Inline composite tags too | =wire=, =list_evolution= |
 | Far pointers | supported | Single-word far landing pad | =multiseg=, =examples/wire_tour.c= (=example_wire_tour=) |
-| Double-far pointers | supported | Two-word pad when the segment is at its cap | =multiseg=, =orphan= |
+| Double-far pointers | supported | 2-word pad when the object plus 1 word exceeds =max_seg_words= | =multiseg=, =orphan= |
 | Capability pointers | supported | =capnp_builder_set_cap= and cap-table indexes on RPC payloads | =rpc_client=, =rpc_cpp14= |
 | Stream framing | supported | Segment table plus padding. =capnp_read_frame= rejects 512 or more segments. =capnp_message_from_flat= accepts a larger table | =segment_table=, =transport=, =flat_root= |
 | Multi-segment messages | supported | Builder and reader. =capnp_message_copy_flat= too | =multiseg= |
@@ -47,7 +47,7 @@ RPC: https://capnproto.org/rpc
 | Canonical form | partial | When both calls return, the bytes match. A zero-size struct uses offset -1. The rows are under Canonical bytes. | =canonical= and =differential=. The limit rows are =doc_bounds= |
 | Schema evolution, structs | supported | Reads past the data or pointer section return the default | =addressbook=, =robust= |
 | List upgrade and downgrade | partial | 1-byte through 8-byte lists and pointer lists upgrade. Void upgrades to an empty struct. =List(Void)= upgrades to an empty struct. Composite field =@0= downgrades to a primitive or to text. Bit-list element =i= starts at byte =i/8=. =capnp_get_struct_list= returns =CAPNP_ERR_KIND= for a bit list. Other width pairs return the default or =CAPNP_ERR_KIND=. The wire page has the call table. | =list_evolution= |
-| Traversal limit | supported | Default 8 Mi words. The counter decreases across reads on one message | =robust=, =flat_root=, =rpc_traversal= |
+| Traversal limit | supported | Default 8 Mi words. The counter decreases across reads on 1 message | =robust=, =flat_root=, =rpc_traversal= |
 | Depth limit | supported | Default 64. A cycle returns =CAPNP_ERR_DEPTH=. A struct list element consumes 1 nesting level, as =ListReader::getStructElement= does. The rows are under Depth and far pointers. | =robust=, =clear_zero=, =list_depth= |
 | Empty struct | supported | Builder writes =0xFFFFFFFC= | =example_wire_tour=, =canonical= |
 | Scalar builder offsets | supported | A store past the struct data section writes the bytes while that address stays inside the segment. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes too. An offset outside the segment returns =CAPNP_ERR_BOUNDS= | =doc_bounds= |
@@ -107,11 +107,12 @@ from both =capnp_canonicalize= and C++ 1.4.0 =AnyStruct::canonicalize=.
 | 44 | 0 | =00000000000001000100000007000000b000000000000000= |
 | 45 | 0 | =00000000000001000100000007000000b400000000000000= |
 
-A near zero-size composite of 45 elements returns 0 from =capnp_canonicalize=. C++ 1.4.0 =AnyStruct::canonicalize= returns those bytes.
+A near zero-size composite of 45 elements returns 0 from =capnp_canonicalize=.
+C++ 1.4.0 =AnyStruct::canonicalize= returns those bytes.
 
-At the default limit of 8388608 words, a near list on that struct (0
-data words and 1 pointer) returns 0 from =capnp_canonicalize=. C++ 1.4.0
-=AnyStruct::canonicalize= returns the same bytes.
+At the default limit of 8388608 words, a near list on that struct returns 0 from =capnp_canonicalize=.
+The struct has 0 data words and 1 pointer.
+C++ 1.4.0 =AnyStruct::canonicalize= returns the same bytes.
 
 | Shape | Length | Bytes |
 |-------+--------+-------|
@@ -166,20 +167,20 @@ traversal limit=.
 | Words | Body |
 |-------+------|
 | 42 | =List(Byte)= of 336 elements |
-| 43 | =List(Byte)= of 344 elements, =List(Bit)= of 2752 elements, 172 two-byte elements, 86 four-byte elements, 43 eight-byte elements, or 43 pointers |
+| 43 | =List(Byte)= of 344 elements, =List(Bit)= of 2752 elements, 172 2-byte elements, 86 4-byte elements, 43 8-byte elements, or 43 pointers |
 | 44 | =List(Byte)= of 352 elements |
 
 ** Depth and far pointers
 
 The default depth limit is 64. A cycle returns =CAPNP_ERR_DEPTH=. A
-struct element of a list consumes 1 nesting level, as
-=ListReader::getStructElement= does.
+struct element of a list consumes 1 nesting level.
+=ListReader::getStructElement= does the same.
 
 =capnp_list_get_struct= returns =CAPNP_ERR_BOUNDS= when a composite
-element's pointer word sits outside the segment, before the nesting
-check and before that word is read. An in-range composite
-=capnp_list_getp= checks nesting first and returns the struct, including
-when that pointer word sits past the segment. On a 1-word segment with
+element's pointer word sits outside the segment.
+That check runs before the nesting check and before that word is read. An in-range composite
+=capnp_list_getp= checks nesting first and returns the struct.
+That return includes a pointer word past the segment. On a 1-word segment with
 1 data word and 1 pointer word, =depth_left= 5 returns 0 and
 =depth_left= 0 returns =CAPNP_ERR_DEPTH=. An index past the end returns
 =CAPNP_ERR_BOUNDS= from both calls before the nesting check, as
@@ -215,31 +216,36 @@ classifies both texts as 2.
 =capnp_canonicalize= of a struct whose non-empty composite list was read
 at 0 returns =CAPNP_ERR_DEPTH=. A non-canonical copy of a data-only
 composite still succeeds. A non-canonical copy returns =CAPNP_ERR_DEPTH=
-when the element holds a non-null struct or list pointer and the list
-nesting is already 0. A nested composite at =depth_limit= 3 returns 0
+when the element holds a non-null struct or list pointer.
+That list's nesting is already 0. A nested composite at =depth_limit= 3 returns 0
 from =capnp_message_set_root_flat=. Cap'n Proto 1.4.0 =setRoot= returns
 0 there too. A capability word returns 2 (=CAPNP_ERR_KIND=) from
 =capnp_message_set_root_flat=. Cap'n Proto 1.4.0 =setRoot= reports an
-invalid capability pointer. A canonical copy of a struct whose nesting
-is already 0 returns 3 (=CAPNP_ERR_DEPTH=) when that struct holds a
-capability, because nesting is checked before the capability kind.
+invalid capability pointer. A canonical copy returns 3 (=CAPNP_ERR_DEPTH=).
+The struct holds a capability at nesting 0.
+The nesting check runs before the capability kind.
 Cap'n Proto 1.4.0 =AnyStruct::canonicalize= throws =Message is too deeply-nested=.
 When nesting remains, that canonical copy returns 2 (=CAPNP_ERR_KIND=).
 A null pointer word copies.
 
-A list root is a =setRoot= of an =AnyPointer=. =copyPointer= requires
-the nesting limit above 0 for every element size, including bytes, so
-=capnp_canonicalize=, =capnp_canonicalize_framed=, and
-=capnp_message_set_root_flat= of any list root return =CAPNP_ERR_DEPTH=
-at =depth_limit= 0. That includes an out-of-bounds byte list, a
-truncated far text, a double-far list whose body does not fit, and a
-list with a negative offset. Reading those 4 returns =CAPNP_ERR_BOUNDS=,
+A list root is a =setRoot= of an =AnyPointer=.
+=copyPointer= requires a nesting limit above 0.
+Every element size, including bytes, uses that rule.
+Any list root then returns =CAPNP_ERR_DEPTH= from =capnp_canonicalize=.
+=capnp_canonicalize_framed= returns the same code.
+=capnp_message_set_root_flat= returns the same code.
+Each of those returns is at =depth_limit= 0.
+Four shapes are in that set.
+One is an out-of-bounds byte list.
+One is a truncated far text.
+One is a double-far list whose body exceeds the segment.
+One is a list with a negative offset. Reading those 4 returns =CAPNP_ERR_BOUNDS=,
 so =capnp_canonicalize_recover= is not called on them. An in-bounds list
 root still returns =CAPNP_ERR_DEPTH= from =capnp_canonicalize_recover=
 at that limit. Reading an in-bounds =Text= or =Data= root still
 succeeds. =List(Text)=, =List(Data)=, =List(List)=, and
 =List(AnyPointer)= use =getPointerElement=, including a composite list
-upgraded from a pointer list, and do not spend the struct-element level.
+upgraded from a pointer list, and leave the struct-element level unchanged.
 
 * RPC
 
@@ -249,7 +255,7 @@ upgraded from a pointer list, and do not spend the struct-element level.
 | Level 2 restore | supported | Text object ids and decline. Failure too | =rpc_restorer=, =rpc_janet_host= |
 | Level 3 three-party | partial | Introductions are recorded and a =thirdPartyHosted= descriptor can be written. Provide and Accept are answered with an Unimplemented echo | =rpc_join=, =scripts/gen-rpc-frames.sh= |
 | Level 4 Join | missing | Join is answered with an Unimplemented echo | =rpc_join= |
-| Streaming | partial | Flow control over ordinary Call and Return, default window 65536. The generated method table does not record which methods are streams | =rpc_janet_host= running =test/rpc_stream.janet= |
+| Streaming | partial | Flow control over ordinary Call and Return, default window 65536. The generated method table lists methods without a stream flag | =rpc_janet_host= running =test/rpc_stream.janet= |
 | Live C++ peer | supported | =interop/rpc_peer_server.c++= serves =Adder= through =TwoPartyVatNetwork= and =RpcSystem=. =add(20, 22)= returns =42= | =rpc_interop_cpp= |
 
 * Dynamic codecs
@@ -261,8 +267,7 @@ upgraded from a pointer list, and do not spend the struct-element level.
 | =capnp eval= | supported | Constants and field defaults. Forms exercised are text and JSON. Forms exercised are also binary and packed. Forms exercised are also flat and canonical | =eval= |
 | Random and differential parity | supported | =capnp-eval= against the CLI on generated values | =random_parity=, =differential= |
 
-The Janet module does not bind pack or canonical. It does not bind
-=capnp_dyn_*=.
+Pack and canonical stay C calls. =capnp_dyn_*= stays a C call.
 Those calls stay on the C side. Orphans are a C builder feature:
 =test/test_orphan.c= (meson target =orphan=) adopts and disowns them. It
 also frees them, including composite lists.

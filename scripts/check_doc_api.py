@@ -128,7 +128,7 @@ REQUIRED = (
     ("docs/orgmode/reference.org", "json: ?v?:1"),
     ("docs/orgmode/reference.org", "A length of 0 returns =CAPNP_OK="),
     ("docs/orgmode/reference.org", "Lengths 1 through 7 return =CAPNP_ERR_FRAMING="),
-    ("docs/orgmode/reference.org", "Nine zero bytes return =CAPNP_OK="),
+    ("docs/orgmode/reference.org", "9 zero bytes return =CAPNP_OK="),
     ("docs/orgmode/reference.org", "An =nsegs= of 0 returns =CAPNP_ERR_FRAMING="),
     ("docs/orgmode/reference.org", "A host name of 64 bytes or longer"),
     ("docs/orgmode/reference.org", "past the data section returns =CAPNP_OK="),

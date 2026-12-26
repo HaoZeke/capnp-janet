@@ -22,19 +22,20 @@ A struct read from a list element consumes 1 more level. That is
 The call returns =CAPNP_ERR_DEPTH= when the list's =depth_left= is already
 0. A 1-byte, 2-byte, 4-byte, 8-byte, pointer, or void element is that
 struct. When nesting remains, bit-list element =i= starts at byte =i/8=
-of the list body. The data section is 1 bit, so =capnp_get_bool= at
-offset 0 reads the low bit of that byte for either caller default. The
+of the list body. The data section is 1 bit.
+=capnp_get_bool= at offset 0 reads the low bit of that byte.
+Either caller default uses that bit. The
 call returns =CAPNP_ERR_DEPTH= when none remains.
 
 =capnp_list_get_struct= returns =CAPNP_ERR_BOUNDS= when a composite
-element's pointer word sits outside the segment, before the nesting check
-and before that word is read. An in-range composite =capnp_list_getp=
-checks nesting first and returns the struct, including when that pointer
-word sits past the segment. On a 1-word segment with 1 data word and 1
+element's pointer word sits outside the segment.
+That check runs before the nesting check and before that word is read. An in-range composite =capnp_list_getp=
+checks nesting first and returns the struct.
+That return includes a pointer word that sits past the segment. On a 1-word segment with 1 data word and 1
 pointer word, =depth_left= 5 returns 0 and =depth_left= 0 returns
-=CAPNP_ERR_DEPTH=. An index past the end returns =CAPNP_ERR_BOUNDS= from
-both calls before the nesting check, wherever the element would sit in
-the segment. A data or bit element whose byte sits past the segment is
+=CAPNP_ERR_DEPTH=. An index past the end returns =CAPNP_ERR_BOUNDS=.
+Both calls return that code before the nesting check.
+The element's place in the segment stays unread. A data or bit element whose byte sits past the segment is
 still returned. When the pointer word sits inside the segment,
 =capnp_list_get_struct= checks nesting before the element size. A bit
 list checks nesting before the byte address. =depth_left= already 0
@@ -54,10 +55,10 @@ words returns the same code. The C++ 1.4.0 exception text is on the
 | that pointer list | 4 | list =depth_left= 2, element =depth_left= 1 |
 | pointer-list root | 2 | 0, with list =depth_left= 1 and element =depth_left= 0 |
 
-A pointer-list element is not an extra struct read. Following it consumes
+A pointer-list element is a pointer read. Following it consumes
 1 level. Text and Data reads still succeed when =depth_left= is already 0.
 =List(Text)=, =List(Data)=, =List(List)=, and =List(AnyPointer)= use
-=getPointerElement= and do not call =getStructElement=. That includes a
+=getPointerElement=. That path skips =getStructElement=. That includes a
 composite list upgraded from a pointer list.
 
 =CAPNP_MAX_STREAM_SEGMENTS= is 511. =capnp_read_frame= and
@@ -70,9 +71,9 @@ consulted.
 =CAPNP_BUILDER_MAX_SEGMENT_WORDS= is =2^29 - 1=. You allocate a connection
 with =malloc= or with static storage. The object is about 1 MiB because
 the answer and question tables are inline. The vat tables hold 64 exports,
-64 answers, 64 questions, 32 provisions, 8 introductions, and 8 joins. One
+64 answers, 64 questions, 32 provisions, 8 introductions, and 8 joins. 1
 answer stores 8192 bytes inline and further bytes on the heap, which
-=capnp_rpc_free= releases. One call may return 16 capabilities. A stream
+=capnp_rpc_free= releases. 1 call may return 16 capabilities. A stream
 remembers 64 question ids. The default stream byte window is 65536. A
 host name of 64 bytes or longer is refused. =CAPNP_RPC_MAX_HOST= is 64.
 The stored name keeps a trailing NUL, so 63 bytes is the longest name
@@ -80,21 +81,21 @@ kept.
 
 Return codes:
 
-- =CAPNP_OK= is 0
-- =CAPNP_ERR_BOUNDS= is 1
-- =CAPNP_ERR_KIND= is 2
-- =CAPNP_ERR_DEPTH= is 3
-- =CAPNP_ERR_TRAVERSAL= is 4
-- =CAPNP_ERR_ALLOC= is 5
-- =CAPNP_ERR_FRAMING= is 6
-- =CAPNP_ERR_PACKED= is 7
-- =CAPNP_ERR_ARG= is 8
-- =CAPNP_ERR_SEGMENT= is 9
-- =CAPNP_ERR_IO= is 10
-- =CAPNP_ERR_SCHEMA= is 11
+- =CAPNP_OK= is 0.
+- =CAPNP_ERR_BOUNDS= is 1.
+- =CAPNP_ERR_KIND= is 2.
+- =CAPNP_ERR_DEPTH= is 3.
+- =CAPNP_ERR_TRAVERSAL= is 4.
+- =CAPNP_ERR_ALLOC= is 5.
+- =CAPNP_ERR_FRAMING= is 6.
+- =CAPNP_ERR_PACKED= is 7.
+- =CAPNP_ERR_ARG= is 8.
+- =CAPNP_ERR_SEGMENT= is 9.
+- =CAPNP_ERR_IO= is 10.
+- =CAPNP_ERR_SCHEMA= is 11.
 
 Scalar readers return the caller-supplied default when the field is past
-the struct and do not report a code. Janet functions panic on framing,
+the struct. The return is that default. Janet functions panic on framing,
 kind, bounds, depth, traversal, and builder failures.
 
 * Ownership
@@ -130,12 +131,11 @@ text. =capnp_dyn_encode_json= and =capnp_dyn_encode_json_short= do too.
 and =capnp_dyn_decode_json= return a =malloc= framed message.
 =capnp_dyn_eval_struct= does too.
 
-An orphan is one live handle. =capnp_builder_adopt= and
-=capnp_builder_orphan_free= clear =live=. A copy of the handle is rejected
-after that, unless a later orphan occupies the same words with the same
-shape, in which case the copy and that orphan share one record.
+An orphan is 1 live handle. =capnp_builder_adopt= and
+=capnp_builder_orphan_free= clear =live=. A copied handle is rejected after that.
+It shares 1 record only with a later orphan of the same words and shape.
 
-The vat does not own the server pointer passed to =capnp_rpc_set_bootstrap=
+The caller owns the server pointer passed to =capnp_rpc_set_bootstrap=
 or =capnp_rpc_export=. The caller keeps it alive while an export remains.
 =capnp_rpc_free= releases stored answer frames. Call it before the
 connection goes away or is passed to =capnp_rpc_init= again.
@@ -150,12 +150,12 @@ connection goes away or is passed to =capnp_rpc_init= again.
   message that is not live is left alone.
 - =capnp_message_from_segments= :: =int capnp_message_from_segments(capnp_message_t *m, const capnp_segment_t *segs, uint32_t nsegs)=.
   Aliases =segs=. An =nsegs= of 0 returns =CAPNP_ERR_FRAMING=. A missing
-  segment pointer returns the same code. A first segment of zero words
+  segment pointer returns the same code. A first segment of 0 words
   returns the same code. A failed allocation returns =CAPNP_ERR_ALLOC=.
 - =capnp_message_from_flat= :: =int capnp_message_from_flat(capnp_message_t *m, const uint8_t *data, size_t len)=.
   Copies a stream-framed message. A length of 0 returns =CAPNP_OK= and
-  no segments. Lengths 1 through 7 return =CAPNP_ERR_FRAMING=. Nine zero
-  bytes return =CAPNP_OK= and one empty segment. A short segment table
+  no segments. Lengths 1 through 7 return =CAPNP_ERR_FRAMING=. 9 zero
+  bytes return =CAPNP_OK= and 1 empty segment. A short segment table
   returns =CAPNP_ERR_FRAMING=. A segment that runs past =len= returns
   the same code.
 - =capnp_message_view_flat= :: =int capnp_message_view_flat(capnp_message_t *m, const uint8_t *data, size_t len)=.
@@ -175,12 +175,12 @@ connection goes away or is passed to =capnp_rpc_init= again.
 Data readers return the little-endian wire bytes. They leave a schema
 default for the caller. Exclusive-or (XOR) is the operation that mixes a
 stored field with that default. You pass 0 as =dflt= and apply XOR in the
-caller, which is what the Janet getters do. Past the data section they return =dflt=. A pointer that
-is not a struct returns =dflt= from =capnp_get_bool= and the same for the
-integer readers when the bytes are absent.
+caller, which is what the Janet getters do. Past the data section they return =dflt=.
+A pointer of another kind returns =dflt= from =capnp_get_bool=.
+The integer readers return =dflt= when the bytes are absent.
 
 - =capnp_getp= :: =int capnp_getp(const capnp_ptr_t *s, uint16_t ptr_index, capnp_ptr_t *out)=.
-  Follows one struct pointer, including a far or double-far landing pad.
+  Follows 1 struct pointer, including a far or double-far landing pad.
   The call is struct-only. For the first pointer of a list element you
   use =capnp_list_getp=, or =capnp_list_get_struct= and then =capnp_getp=.
   capnp-fortran overloads =getp= on lists. This C API keeps the calls
@@ -194,14 +194,14 @@ integer readers when the bytes are absent.
 - =capnp_get_bool= :: =int capnp_get_bool(const capnp_ptr_t *s, uint32_t bit_offset, int dflt)=.
   Returns the wire bit, or =dflt= when =bit_offset= is past the data
   section. Bit 0 is the least significant bit of the first data byte.
-  A data section shorter than a byte still returns an in-range bit when
-  that byte sits in the segment.
+  A data section shorter than a byte still returns an in-range bit.
+  The byte sits in the segment.
 - =capnp_get_text= :: =int capnp_get_text(const capnp_ptr_t *s, uint16_t ptr_index, const char **out, size_t *len)=.
   =len= excludes the trailing NUL. A null pointer yields an empty string.
 - =capnp_get_data= :: =int capnp_get_data(const capnp_ptr_t *s, uint16_t ptr_index, const uint8_t **out, size_t *len)=.
   Byte list, with the NUL rule not applied. A null pointer yields length 0.
 - =capnp_list_len= :: =uint32_t capnp_list_len(const capnp_ptr_t *list)=.
-  Element count, or 0 when =list= is not a list.
+  Element count, or 0 for any other kind.
 - =capnp_list_getp= :: =int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out)=.
   Pointer-list element, or the struct at a composite index. A pointer
   list returns =CAPNP_ERR_BOUNDS= past the end. A list with neither
@@ -212,7 +212,7 @@ integer readers when the bytes are absent.
 - =capnp_list_get_text= :: =int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index, const char **out, size_t *len)=.
   =List(Text)= element, or the text at pointer 0 of a composite element.
   The composite form is the upgrade of a pointer list. The read is
-  =getPointerElement= and does not call =getStructElement=, so it
+  =getPointerElement= and skips =getStructElement=, so it
   succeeds when the list's =depth_left= is already zero. A composite
   element with no pointer section returns =CAPNP_ERR_KIND=.
 - =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
@@ -241,8 +241,8 @@ integer readers when the bytes are absent.
 starts at =max(1, first_words)= and clamps that count to
 =CAPNP_BUILDER_MAX_SEGMENT_WORDS=. An object is placed in its pointer's
 segment when the remaining capacity covers the object. Otherwise the
-requested count includes the 1-word landing pad as its first word, and
-the object goes in a segment that has room or in a new segment. A
+requested count starts with the 1-word landing pad.
+The object then goes in a segment that has room, or in a new segment. A
 2-word double far is the landing pad in another segment. The builder
 writes that pad when the object plus 1 word exceeds =max_seg_words=.
 =force_single= grows the last segment in place. Wire segment
@@ -259,13 +259,13 @@ the call. A Janet setter does that when you pass the optional default.
 - =capnp_builder_init_sized= :: =void capnp_builder_init_sized(capnp_builder_t *b, size_t first_words)=.
 - =capnp_builder_free= :: =void capnp_builder_free(capnp_builder_t *b)=.
 - =capnp_builder_set_max_seg_words= :: =void capnp_builder_set_max_seg_words(capnp_builder_t *b, size_t max_words)=.
-  Zero selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
+  0 selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
 - =capnp_builder_nsegs= :: =uint32_t capnp_builder_nsegs(const capnp_builder_t *b)=.
 - =capnp_builder_seg_words= :: =size_t capnp_builder_seg_words(const capnp_builder_t *b, uint32_t seg)=.
 - =capnp_builder_seg_data= :: =const uint8_t *capnp_builder_seg_data(const capnp_builder_t *b, uint32_t seg)=.
 - =capnp_bptr_add= :: =capnp_bptr_t capnp_bptr_add(capnp_bptr_t base, size_t word_delta)=.
-  Returns a pointer =word_delta= words later in the same segment. It does
-  not check that the word is allocated.
+  Returns a pointer =word_delta= words later in the same segment. The caller
+  checks that the word is allocated.
 - =capnp_builder_root= :: =int capnp_builder_root(capnp_builder_t *b, capnp_bptr_t *root)=.
   Allocates word 0 of segment 0. A second call, once that word is in use,
   returns =CAPNP_ERR_ARG=. =capnp/init-root= panics when the root is
@@ -328,7 +328,7 @@ pattern. Float setters store the IEEE bits through the same path.
 
 - =capnp_builder_new_orphan_struct= :: =int capnp_builder_new_orphan_struct(capnp_builder_t *b, uint16_t dwords, uint16_t pwords, capnp_orphan_t *o, capnp_bptr_t *body)=.
   Allocates a struct that no pointer names yet. =body= receives the body.
-  Keep one handle.
+  Keep 1 handle.
 - =capnp_builder_new_orphan_list= :: =int capnp_builder_new_orphan_list(capnp_builder_t *b, int esize, uint32_t count, capnp_orphan_t *o, capnp_bptr_t *start)=.
   Primitive or pointer list. =esize= is a =CAPNP_SZ_= code. =start= is the
   first element word.
@@ -347,18 +347,19 @@ pattern. Float setters store the IEEE bits through the same path.
 
 * Packed and canonical
 
-Packing follows the encoding specification's packing section, including
-the =0xFF= run of up to 255 following words that each contain fewer than
-2 zero bytes. =capnp_canonicalize= returns 1 segment in preorder. It
+Packing follows the encoding specification's packing section.
+The =0xFF= run keeps up to 255 following words.
+Each of those words contains fewer than 2 zero bytes. =capnp_canonicalize= returns 1 segment in preorder. It
 drops trailing zero data words. Trailing null pointer slots are truncated.
-An earlier null pointer stays when a later pointer is live. A struct
-with 0 data words and 2 pointer slots, the first null and the second a
-=List(Void)= of length 3, canonicalizes to
+An earlier null pointer stays when a later pointer is live.
+Take a struct with 0 data words and 2 pointer slots.
+The first slot is null. The second is a =List(Void)= of length 3.
+That struct canonicalizes to
 =000000000000020000000000000000000100000018000000=.
 A zero-size struct is offset -1. The call returns the raw segment bytes.
 =capnp_canonicalize_framed= adds the stream table. The length-3
-=List(Void)= byte string, the traversal charges, and the limit rows are
-in the [[file:guide.org][guide]] and on the [[file:parity.org][parity]]
+=List(Void)= byte string is in the [[file:guide.org][guide]].
+The traversal charges and the limit rows are on the [[file:parity.org][parity]]
 page.
 
 - =capnp_pack= :: =int capnp_pack(const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)=.
@@ -399,9 +400,9 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 - =capnp_wp_make_cap= :: =uint64_t capnp_wp_make_cap(uint32_t cap_index)=.
 - =capnp_wp_make_far= :: =uint64_t capnp_wp_make_far(int two_word_pad, uint32_t word_off, uint32_t seg_id)=.
 - =capnp_u32_grow= :: =int capnp_u32_grow(uint32_t cap, size_t elem, uint32_t *out_cap, size_t *out_bytes)=.
-  Doubles a table capacity, or returns =CAPNP_ERR_BOUNDS= when the
-  doubled count or the byte size cannot be represented. A zero =cap=
-  grows to 4.
+  Doubles a table capacity.
+  =CAPNP_ERR_BOUNDS= means the doubled count or the byte size exceeds
+  the representable range. A =cap= of 0 grows to 4.
 - =capnp_size_to_i32= :: =int capnp_size_to_i32(size_t len, int32_t *out)=.
   Writes =len= when it fits in a signed 32-bit value. A larger length
   returns =CAPNP_ERR_BOUNDS=. Janet buffers count bytes that way.
@@ -413,7 +414,7 @@ Field getters return the logical value, with the schema default applied.
 =capnp_dyn_error= is empty after a successful decode. A JSON value of the
 wrong type or out of range names the field. Unknown JSON fields are
 ignored. =\\u= escapes decode 1 UTF-16 unit at a time. A surrogate pair
-is stored as 2 three-byte CESU-8 sequences. A lone surrogate is stored
+is stored as 2 3-byte CESU-8 sequences. A lone surrogate is stored
 the same way. JSON text is parsed, then built. The builder counts the
 field and the nested struct as 2 steps on a limit of 64.
 
@@ -456,7 +457,7 @@ either leaf, and rejects a chain of 65.
 - =capnp_dyn_decode_json= :: =int capnp_dyn_decode_json(capnp_dyn_t *d, const char *type_name, const char *text, size_t len, uint8_t **out, size_t *out_len)=.
 - =capnp_dyn_eval= :: =int capnp_dyn_eval(capnp_dyn_t *d, const char *expr, char **out, size_t *len)=.
   Prints a const or a field default the way =capnp eval= does. =expr= is
-  one of the forms below. The result has no trailing newline.
+  1 of the forms below. The result has no trailing newline.
 
   - a name
   - =Type.field=
@@ -485,12 +486,12 @@ connection must end with an Abort of its own. Send functions return
 =(uint32_t)-1= when the question table is full or the target is unknown.
 
 - =capnp_rpc_init= :: =void capnp_rpc_init(capnp_rpc_conn_t *c, capnp_rpc_send_fn send, void *send_ctx)=.
-  =send= is called with one framed message and returns 0 on success.
+  =send= is called with 1 framed message and returns 0 on success.
 - =capnp_rpc_free= :: =void capnp_rpc_free(capnp_rpc_conn_t *c)=.
 - =capnp_rpc_set_bootstrap= :: =void capnp_rpc_set_bootstrap(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
-  A null =server= is no bootstrap. The vat does not free =server=.
-  With no bootstrap and no restorer, Bootstrap is answered with the
-  refusal a vat with no public interface returns.
+  A null =server= is no bootstrap. The caller frees =server=.
+  With no bootstrap and no restorer, Bootstrap returns that refusal.
+  A vat with no public interface returns the same refusal.
 - =capnp_rpc_set_restorer= :: =void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx, capnp_rpc_restorer_fn restore)=.
   =object_id= is text and is valid only for the call. A failed read skips
   the callback. A null server from the callback declines the name.
@@ -543,13 +544,15 @@ connection must end with an Abort of its own. Send functions return
 - =capnp_rpc_stream_init= :: =void capnp_rpc_stream_init(capnp_rpc_stream_t *s, int window)=.
   A =window= below 1 selects 65536 bytes.
 - =capnp_rpc_stream_send= :: =int capnp_rpc_stream_send(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, uint16_t params_dwords, uint16_t params_pwords, capnp_rpc_fill_fn fill, void *fill_ctx)=.
-  Returns =CAPNP_ERR_ARG= when 64 calls are already outstanding, when
-  the byte window is full, or when the stream has failed. Outstanding
-  calls stay unfinished.
+  Returns =CAPNP_ERR_ARG= in 3 cases.
+  64 calls are already outstanding.
+  The byte window is full.
+  The stream has failed.
+  Outstanding calls stay unfinished.
 - =capnp_rpc_stream_finish= :: =int capnp_rpc_stream_finish(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)=.
   Sends Finish for each outstanding call. A call that is still
   unanswered, or that failed, returns =CAPNP_ERR_ARG=. Feed each Return
-  to =capnp_rpc_handle= before this call. This call does not wait.
+  to =capnp_rpc_handle= before this call. This call returns before the peer answers.
 
 * Transport
 
@@ -568,9 +571,9 @@ caller buffer.
 - =capnp_write_all= :: =int capnp_write_all(int fd, const uint8_t *data, size_t len)=.
   Writes every byte or returns =CAPNP_ERR_IO=.
 - =capnp_read_frame= :: =int capnp_read_frame(int fd, uint8_t *buf, size_t cap, size_t *out_len)=.
-  One framed message into =buf=. A null buffer, a null =out_len=, or a
+  1 framed message into =buf=. A null buffer, a null =out_len=, or a
   =cap= below 8 returns =CAPNP_ERR_ARG=. A buffer of at least 8 bytes
-  that cannot hold the frame returns =CAPNP_ERR_BOUNDS=.
+  that is shorter than the frame returns =CAPNP_ERR_BOUNDS=.
 - =capnp_read_frame_alloc= :: =int capnp_read_frame_alloc(int fd, uint8_t **out, size_t *out_len)=.
   Same framing into =malloc= memory the caller frees. A frame above the
   traversal word limit returns =CAPNP_ERR_BOUNDS= before the body is read.
@@ -579,7 +582,7 @@ caller buffer.
 - =capnp_link_dial_unix= :: =int capnp_link_dial_unix(capnp_link_t *link, const char *path)=.
 - =capnp_link_accept= :: =int capnp_link_accept(int listen_fd, capnp_link_t *link)=.
 - =capnp_link_recv= :: =int capnp_link_recv(capnp_link_t *link)=.
-  Reads one frame and handles it.
+  Reads 1 frame and handles it.
 - =capnp_rpc_recv_fd= :: =int capnp_rpc_recv_fd(capnp_rpc_conn_t *conn, int fd)=.
   Same read for a connection that already has a send callback. A stream
   that ends is answered with Abort.
@@ -608,8 +611,8 @@ message is an abstract type too. Builder values die with the builder. A reader f
 =capnp/message-from-buffer= owns a copy of the bytes. A reader from
 =capnp/message-view-buffer= keeps the Janet buffer marked until the
 message is collected. Scalar setters and getters take the schema default
-as an optional final argument and XOR it with the wire bits. Bool uses
-inequality with that default, which is the one-bit form of the same XOR.
+as an optional final argument. They XOR that default with the wire bits. Bool uses
+inequality with that default, which is the 1-bit form of the same XOR.
 Integer setters panic when the number is outside the destination width.
 =capnp/get-u64= and =capnp/get-i64= return a Janet number while the value
 fits exactly, and an =int/u64= or =int/s64= otherwise.
@@ -645,8 +648,7 @@ Pointer methods:
 
 A message answers to =root=. A list pointer answers to =length=.
 Indexing and iteration call =capnp_list_getp=. An index past the end is
-nil. An in-range index of a list that is not a pointer list or a
-composite list panics.
+nil. An in-range index of a primitive list panics.
 
 - =capnp/message-from-buffer= :: =(capnp/message-from-buffer buf)=. Copy.
   Panics with a framing error.
@@ -693,7 +695,7 @@ composite list panics.
 - =capnp/init-struct= :: =(capnp/init-struct body pointer-index data-words pointer-words)=.
 - =capnp/init-struct-list= :: =(capnp/init-struct-list body pointer-index count data-words pointer-words)=.
 - =capnp/init-ptr-list= :: =(capnp/init-ptr-list body pointer-index count)=.
-  Each element is a zero-data, one-pointer body.
+  Each element is a 0-data, 1-pointer body.
 - =capnp/struct-list-at= :: =(capnp/struct-list-at list index)=. Panics
   when =index= is past the list.
 - =capnp/finish-builder= :: =(capnp/finish-builder builder)=. Panics when
@@ -712,12 +714,13 @@ composite list panics.
 - =capnp/set-text= :: =(capnp/set-text body pointer-index value)=.
 - =capnp/set-data= :: =(capnp/set-data body pointer-index value)=.
 - =capnp/clear-pointer= :: =(capnp/clear-pointer body pointer-index)=.
-  Returns the body after a clear. The call panics, and leaves the words
-  in place, when the pointer index is past the section, the pointer word
-  is an unknown kind, a pointer-list element runs past the allocation,
-  the body is larger than the allocation, or the walk already holds 65
-  pointer frames. A shorter cycle clears the pointer words and returns
-  the body.
+  Returns the body after a clear. The call panics and leaves the words in place in these cases.
+  The pointer index is past the section.
+  The pointer word is an unknown kind.
+  A pointer-list element runs past the allocation.
+  The body is larger than the allocation.
+  65 pointer frames are already in use.
+  A shorter cycle clears the pointer words and returns the body.
 - =capnp/set-list-bool= :: =(capnp/set-list-bool body pointer-index values)=.
 - =capnp/set-list-i8= :: =(capnp/set-list-i8 body pointer-index values)=.
 - =capnp/set-list-u8= :: =(capnp/set-list-u8 body pointer-index values)=.
@@ -743,7 +746,7 @@ composite list panics.
 - =capnp/rpc-call= :: =(capnp/rpc-call conn cap-id interface-id method-id data-words pointer-words &opt fill)=.
   =fill= receives the parameter struct and must not keep it. This is
   =capnp_rpc_send_call=. Promise pipelining and capability arguments are
-  =capnp_rpc_send_call_ex=, which this module does not wrap.
+  =capnp_rpc_send_call_ex=. That call stays on the C vat.
 - =capnp/rpc-answered?= :: =(capnp/rpc-answered? conn question-id)=.
 - =capnp/rpc-failed?= :: =(capnp/rpc-failed? conn question-id)=.
 - =capnp/rpc-answer= :: =(capnp/rpc-answer conn question-id)=. Results struct.
@@ -764,7 +767,7 @@ composite list panics.
 - =capnp/rpc-accept= :: =(capnp/rpc-accept listener)=. A connected vat.
 - =capnp/rpc-dial-tcp= :: =(capnp/rpc-dial-tcp host port)=.
 - =capnp/rpc-dial-unix= :: =(capnp/rpc-dial-unix path)=.
-- =capnp/rpc-recv= :: =(capnp/rpc-recv conn)=. One socket frame, then handle.
+- =capnp/rpc-recv= :: =(capnp/rpc-recv conn)=. 1 socket frame, then handle.
 - =capnp/rpc-answer-cap= :: =(capnp/rpc-answer-cap conn question-id)=.
   Import id when the result content is a capability, as a Bootstrap
   answer is. Panics when it is not. A capability nested in a result

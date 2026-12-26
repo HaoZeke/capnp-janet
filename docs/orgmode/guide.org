@@ -6,7 +6,7 @@ a pointer index.
 =capnpc-janet= turns a schema into Janet functions that already carry
 those offsets and the schema defaults. Both paths read and write the same
 wire bytes. Packed encoding, canonical form, and the dynamic codecs
-are C functions. The Janet module builds messages, reads them, and drives
+are C functions. The Janet module builds messages, reads them, and runs
 the RPC vat.
 
 * Builders and readers
@@ -37,8 +37,8 @@ pointer word. =examples/arena.janet= is the untyped Janet round trip.
 
 A struct is a data section followed by a pointer section. The pointer
 word records both sizes in words. Readers past the data section return
-the caller-supplied default, which is how an older message satisfies a
-newer schema. =capnp_builder_struct= writes the sizes it was given.
+the caller-supplied default.
+That default lets an older message satisfy a newer schema. =capnp_builder_struct= writes the sizes it was given.
 Generated code exports =Type-data-words= and =Type-pointer-words= and
 passes them to =capnp/init-root=.
 
@@ -48,8 +48,8 @@ List element sizes are void, bit, 1 byte, 2 bytes, 4 bytes, 8 bytes,
 pointer, and composite. =capnp_builder_set_list_u32= and the other
 =capnp_builder_set_list_*= calls write those sizes, including bool, void,
 text, and struct. =capnp_list_len= is the element count. A primitive
-reader takes a default when the element is absent or narrower than the
-width you ask for. A wider element yields its low bytes. A composite
+reader takes a default for an absent element.
+A narrower element returns that default too. A wider element yields its low bytes. A composite
 element yields field =@0= for a primitive read and pointer 0 for
 =capnp_list_get_text=.
 
@@ -58,14 +58,14 @@ It returns =CAPNP_ERR_DEPTH= when the list has none left. A 1-byte,
 2-byte, 4-byte, 8-byte, pointer, or void element becomes a struct view
 and consumes that level. A void element becomes an empty struct.
 Bit-list element =i= starts at byte =i/8= of
-the list body when nesting remains. The data section is 1 bit, so
-=capnp_get_bool= at offset 0 reads the low bit of that byte for caller
-default 0 and for caller default 1. A bit list returns =CAPNP_ERR_DEPTH=
-when nesting does not remain. =capnp_get_struct_list= returns
+the list body when nesting remains. The data section is 1 bit.
+=capnp_get_bool= at offset 0 reads the low bit of that byte.
+That read covers caller default 0 and caller default 1. A bit list returns =CAPNP_ERR_DEPTH=
+when nesting is already 0. =capnp_get_struct_list= returns
 =CAPNP_ERR_KIND= for a bit list. =List(Text)=, =List(Data)=,
-=List(List)=, and =List(AnyPointer)= use =getPointerElement= and do not
-call =getStructElement=, so a text or Data read still succeeds when
-=depth_left= is already 0.
+=List(List)=, and =List(AnyPointer)= use =getPointerElement=.
+That path skips =getStructElement=.
+A text or Data read still succeeds when =depth_left= is already 0.
 
 The bounds and depth order is in the [[file:reference.org][reference]],
 under Limits and errors. The C++ 1.4.0 rows are on the
@@ -81,7 +81,7 @@ composite element and panics when the index is past the end.
 
 Text is a list of bytes whose last byte is NUL. =capnp_get_text= reports
 the length without that NUL. A null text pointer returns an empty string
-and =CAPNP_OK=. A byte list that does not end in NUL returns
+and =CAPNP_OK=. A byte list whose last byte differs from NUL returns
 =CAPNP_ERR_KIND=. Data is a byte list with no NUL rule. A null Data
 pointer returns a null address and length 0.
 
@@ -92,13 +92,13 @@ a text may contain an interior NUL.
 
 * Unions
 
-A union stores a =UInt16= discriminant in the data section and shares the
-data and pointer words of its arms. Generated code exports =Type-discriminant-byte=, =Type-arm-tag=,
+A union stores a =UInt16= discriminant in the data section.
+The arms share those data words and pointer words. Generated code exports =Type-discriminant-byte=, =Type-arm-tag=,
 =Type-which=, and =Type-set-arm=. Setting an arm writes the discriminant. Setting a group
 arm also clears that arm's pointer, which is what =Item-init-note= does
 in =examples/features.janet=.
 
-The C setters do not know the discriminant. Write it with
+The C setters write the bytes you pass. Write the discriminant with
 =capnp_builder_set_u16= at the schema's discriminant byte, then write the
 arm's field. =examples/wire_tour.c= writes a =u16= at byte 0 and a =u32=
 at byte 4 of 1 data word.
@@ -130,16 +130,16 @@ They cover struct defaults.
 
 * Far pointers and multi-segment messages
 
-A far pointer names a word in another segment. A double far pointer is
-used when the landing pad itself does not fit in the destination segment,
-which happens once that segment is already at =max_seg_words=. The reader
+A far pointer names a word in another segment. A 2-word double far is
+the landing pad in another segment. The builder writes that pad when
+the object plus 1 word exceeds =max_seg_words=. The reader
 resolves both forms inside =capnp_getp= and =capnp_root=. The builder
-inserts them when the object does not fit in the segment of its
-pointer.
+inserts them when the pointer's segment has fewer words left than the
+object.
 
 =examples/wire_tour.c= starts with a 3-word first segment. The root and
-the outer struct use 2 of those words. The child is 2 data words, so
-the builder writes it in the next segment behind a single far pointer. The same program
+the outer struct use 2 of those words. The child is 2 data words.
+The builder writes it in the next segment behind a single far pointer. The same program
 packs that frame and unpacks it. It also checks canonical form.
 
 =capnp_message_copy_flat= writes the segments it was given, including a
@@ -164,9 +164,10 @@ Specification: https://capnproto.org/encoding#packing
 
 =capnp_canonicalize= returns 1 segment in preorder. Trailing zero data
 words are truncated. Trailing null pointer slots are truncated. An
-earlier null pointer stays when a later pointer is live. A struct with
-0 data words and 2 pointer slots, the first null and the second a
-=List(Void)= of length 3, canonicalizes to
+earlier null pointer stays when a later pointer is live.
+Take a struct with 0 data words and 2 pointer slots.
+The first slot is null and the second is a =List(Void)= of length 3.
+That struct canonicalizes to
 =000000000000020000000000000000000100000018000000=.
 =capnp_canonicalize= returns 0, and C++ 1.4.0 =AnyStruct::canonicalize=
 returns those bytes. =capnp_root= charges the root pointer twice and
@@ -176,11 +177,12 @@ charges the struct's data words. =capnp_canonicalize= then follows
 the children. A zero-size struct is offset -1 (=0xFFFFFFFC=).
 =capnp_canonicalize= returns the raw segment.
 At the default limit of 8388608 words, a near zero-size composite of
-8388604 elements with 1 trailing zero data word returns 0. The bytes
+8388604 elements returns 0.
+That composite has 1 trailing zero data word. The bytes
 are =00000000000001000100000007000000f0ffff0100000000=.
-=capnp_canonicalize_framed= adds a 1-segment stream table so
-=capnp_message_from_flat= can read it. Allocation order does not change
-the canonical bytes. The limit rows, including the default of 8388608
+=capnp_canonicalize_framed= adds a 1-segment stream table.
+=capnp_message_from_flat= can then read it. Canonical bytes match for
+either allocation order. The limit rows, including the default of 8388608
 words, are on the [[file:parity.org][parity]] page.
 =test/test_canonical.c= (meson target =canonical=) and
 =test/test_differential.sh= (meson target =differential=) compare the
@@ -190,9 +192,9 @@ Specification: https://capnproto.org/encoding#canonicalization
 
 * Dynamic codecs
 
-=capnp_dyn_init= loads a =CodeGeneratorRequest=. You produce one with
-=capnp compile -o- schema.capnp=. The library does not parse =.capnp=
-source. Imports, generics, and annotations are whatever that compiler
+=capnp_dyn_init= loads a =CodeGeneratorRequest=. You produce 1 with
+=capnp compile -o- schema.capnp=. The library reads that request.
+The official compiler parses =.capnp= source. Imports, generics, and annotations are whatever that compiler
 wrote.
 
 =capnp_dyn_get_u64= reads every integer width and enums as a logical
@@ -214,26 +216,26 @@ it with =capnp decode= and =capnp convert=. They also compare it with
 
 * RPC
 
-You drive 1 vat. The C functions live in =capnp_rpc.h= and
+You run 1 vat. The C functions live in =capnp_rpc.h= and
 =capnp_transport.h=. The Janet functions are the =capnp/rpc-*= bindings
-in =src/janet_mod.c=. A Janet call does not take a C function pointer,
-and a C dispatch does not take a Janet function. The messages are the
+in =src/janet_mod.c=. A Janet call takes Janet values.
+A C dispatch takes a C function pointer. The messages are the
 same.
 
-The vat speaks level 1 and level 2. Provide, Accept, and Join are
+The vat implements level 1 and level 2. Provide, Accept, and Join are
 answered with an Unimplemented echo of the message received. An
 Unimplemented reply to anything but Resolve ends the connection with
 Abort, and =capnp_rpc_handle= returns =CAPNP_ERR_KIND=.
 =capnp_rpc_pending_introductions= copies introductions recorded from a
 payload and returns how many are waiting.
 =capnp_rpc_write_third_party_cap= writes that descriptor.
-=capnp_rpc_introduction_done= releases the vine. The Janet module does
-not wrap those 3 calls. The connection object is about a megabyte.
+=capnp_rpc_introduction_done= releases the vine. Those 3 calls stay on
+the C vat. The connection object is about 1 MiB.
 You allocate it with =calloc=, or you use =capnp/rpc-connect=, which
 allocates it for you. =capnp_rpc_free= releases the stored answer frames.
 
-The vat owns no transport. You feed it whole framed messages and it
-hands whole framed messages back through the send callback. A question
+The vat owns no transport. You pass it whole framed messages and it
+returns whole framed messages through the send callback. A question
 table holds 64 questions. An export table holds 64 exports. A host name
 in a third-party descriptor holds 63 bytes and a trailing NUL.
 =CAPNP_RPC_MAX_HOST= is 64, and a longer name is refused.
@@ -256,16 +258,16 @@ bootstrap. The handler is
 
 =interface-id= is an =int/u64=. =params= is a copy of the call parameters
 and you may keep it. =results= is an empty builder slot. You allocate
-the result with =capnp/alloc-struct= and you do not keep that slot. The
-slot closes when the handler returns. Return nil, or any value that is
-not a non-zero number, to answer the call. Return a non-zero number
+the result with =capnp/alloc-struct=. The
+slot closes when the handler returns. Return nil, or any other value, to answer the call.
+A non-zero number is the exception path. Return a non-zero number
 after =capnp/rpc-fail= to send that exception.
 
 The fill function you pass to =capnp/rpc-call= receives the parameter
-struct and must not keep it. A short data-word or pointer-word count
-drops fields past the end. =capnp/rpc-answer-cap= is the import id of a
-capability that is the result content itself, which is what a Bootstrap
-answer is. =capnp/rpc-answer= is the results struct. =capnp/rpc-finish=
+struct. The handler returns and leaves that struct with the vat. A short data-word or pointer-word count
+drops fields past the end. =capnp/rpc-answer-cap= is the import id when
+the result content is a capability.
+A Bootstrap answer is that case. =capnp/rpc-answer= is the results struct. =capnp/rpc-finish=
 tells the peer you are done with that answer.
 
 #+INCLUDE: "../../examples/rpc_adder.janet" src janet
@@ -293,15 +295,15 @@ $ pixi run -e janet -- env LD_LIBRARY_PATH=build-janet JANET_PATH=build-janet ja
 The same program is =examples/rpc_adder.c=. You allocate both
 connections on the heap. =capnp_rpc_init= takes the send callback.
 =capnp_rpc_set_bootstrap= takes the dispatch function. The server
-pointer must be non-null. A null pointer is no bootstrap, and the
-answer is the refusal a vat with no public interface returns. The vat
-does not free that pointer. =capnp_rpc_send_bootstrap=
+pointer must be non-null. A null pointer is no bootstrap.
+The answer is then the refusal a vat with no public interface returns. The caller
+frees that pointer. =capnp_rpc_send_bootstrap=
 returns the question id, or =(uint32_t)-1= when the question table is
 full. You move the queued frames with =capnp_rpc_handle=.
 =capnp_rpc_answer_cap_id= is the import id. =capnp_rpc_send_call= takes
 the parameter size and the fill callback. =capnp_rpc_answer_content=
-fills a message you free with =capnp_message_free=. A method this
-dispatch does not implement calls =capnp_rpc_unimplemented= and then
+fills a message you free with =capnp_message_free=. A method outside this
+dispatch calls =capnp_rpc_unimplemented= and then
 returns non-zero.
 
 #+INCLUDE: "../../examples/rpc_adder.c" src c
@@ -330,7 +332,7 @@ listen or dial call panic.
 capability, so the Return sets =noFinishNeeded=. =capnp/rpc-finish=
 then drops the local copy and sends no frame. A result that contains
 a capability leaves that bit clear, so =capnp/rpc-finish= sends 1
-Finish frame. This host does not read that frame.
+Finish frame. This host leaves that frame unread.
 
 #+INCLUDE: "../../examples/rpc_socket.janet" src janet
 
@@ -364,8 +366,8 @@ restore.
 bootstrap, the callback receives empty text. A Bootstrap that carries
 the old object id uses the text in that message.
 =test/fixtures/rpc-bootstrap-named.bin= carries =box=. With neither a
-bootstrap nor a restorer, the answer is the refusal a vat with no
-public interface returns. With no restorer, a named Bootstrap is
+bootstrap nor a restorer, the answer is that refusal.
+A vat with no public interface returns the same refusal. With no restorer, a named Bootstrap is
 refused before the text is read.
 
 #+INCLUDE: "../../examples/rpc_restore.janet" src janet
@@ -378,7 +380,7 @@ id=box
 #+end_src
 
 On the C vat, =capnp_rpc_set_restorer= takes the same callback.
-=capnp_rpc_set_bootstrap= still wins when the Bootstrap has no object id.
+=capnp_rpc_set_bootstrap= stores the capability that answers a Bootstrap with no object id.
 
 ** Failures
 
@@ -390,9 +392,9 @@ call returns false and changes nothing. The C calls are =capnp_rpc_fail=,
 =capnp_rpc_unimplemented= sends names the interface, the type id, and
 the method.
 
-The Janet module does not return that reason on =capnp/rpc-failed?=.
+=capnp/rpc-failed?= leaves that reason in the Return frame.
 =examples/rpc_exception.janet= reads it from the Return frame, then
-feeds the frame to the client.
+passes the frame to the client.
 
 #+INCLUDE: "../../examples/rpc_exception.janet" src janet
 
@@ -404,7 +406,7 @@ Method not implemented.
 ** Streams
 
 A stream is flow control over ordinary Call and Return messages. The
-generated method table does not record which methods are streams. You
+generated method table lists each method without a stream flag. You
 pass the same interface id and ordinal you pass to =capnp/rpc-call=.
 
 =capnp/rpc-stream= takes a byte window. A value below 1 selects 65536,
@@ -416,7 +418,7 @@ panics when the window is full or the stream has already failed.
 You handle each Return before =capnp/rpc-stream-finish=. Finish sends
 Finish for every outstanding call. A call that is still unanswered, or
 that failed, makes =capnp_rpc_stream_finish= return =CAPNP_ERR_ARG=, and
-the Janet call panics. Finish does not wait for a peer.
+the Janet call panics. Finish returns before the peer answers.
 =examples/rpc_adder.janet= does this in the same process: send, exchange
 the Return, read the sum, then finish.
 
@@ -452,14 +454,14 @@ the interface id of the interface that declares the method.
 
 =capnp/rpc-call= is =capnp_rpc_send_call=. Promise pipelining, capability
 arguments, and =sendResultsTo.yourself= are =capnp_rpc_send_call_ex=.
-The Janet module does not wrap it. You fill =capnp_rpc_call_t=:
-=promised= selects a question instead of an import, =transform= is the
-list of =getPointerField= steps, and =caps= is the capability table the
-parameter pointers name. =CAPNP_RPC_CAP_EXPORT= sends one of your
-exports. =CAPNP_RPC_CAP_IMPORT= sends one of the peer's capabilities
+That call stays on the C vat. You fill =capnp_rpc_call_t=.
+=promised= selects a question instead of an import.
+=transform= is the list of =getPointerField= steps.
+=caps= is the capability table the parameter pointers name. =CAPNP_RPC_CAP_EXPORT= sends 1 of your
+exports. =CAPNP_RPC_CAP_IMPORT= sends 1 of the peer's capabilities
 back to it.
 
-A Janet handler cannot place a capability in its results. On the C vat,
+A Janet handler returns data results. On the C vat,
 =capnp_rpc_result_cap= appends a =capnp_rpc_cap_ref_t= and returns the
 index you pass to =capnp_builder_set_cap=. It returns -1 outside a
 dispatch, for an export this connection lacks, or past 16 result

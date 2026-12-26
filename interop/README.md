@@ -13,20 +13,21 @@
 
 Assertions:
 
-- **Reader**: decode encode frames (AddressBook / calculator suites)
-- **Packed**: `capnp_pack` gives the same bytes as Cap'n C++
-  `PackedOutputStream` / `capnp convert binary:packed` on AddressBook and the
-  dense / zero / one-zero-verbatim fixtures in `test/test_packed.c`. Unpack of
-  official packed frames is also required. Heuristic after tag `0xff`: include
-  up to 255 following words that each contain **fewer than two** zero bytes
-  (matches C++ `serialize-packed.c++`).
+- **Reader**: decode encode frames for the AddressBook and calculator suites.
+- **Packed**: `capnp_pack` gives the same bytes as Cap'n C++ `PackedOutputStream`.
+  The same bytes match `capnp convert binary:packed` on AddressBook.
+  The dense, zero, and one-zero-verbatim fixtures in `test/test_packed.c` match too.
+  Unpack of official packed frames is required.
+  After tag `0xff`, include up to 255 following words.
+  Each of those words contains fewer than 2 zero bytes.
+  That matches C++ `serialize-packed.c++`.
 - **Canonical**: `capnp_canonicalize` gives the same bytes as
   `binary:canonical` on AddressBook
 
 ## Live capnp-C++ RPC peer
 
 When the C++ toolchain, `capnp-rpc`, and compiler tools are present, Meson
-generates C++ bindings for `schema/adder.capnp` and builds two processes:
+generates C++ bindings for `schema/adder.capnp` and builds 2 processes:
 
 - `rpc_peer_server`: serves `Adder` with `capnp::TwoPartyVatNetwork` and `capnp::RpcSystem`.
 - `rpc_client_c`: the C vat from this runtime.
@@ -50,6 +51,6 @@ is 3 data words and 1 pointer word. Meson target `wide_result` runs
 `schema/rpc-threeparty.capnp` names third-party ids. Provide, Accept, and Join
 are answered with an Unimplemented echo. `scripts/gen-rpc-frames.sh --check`
 compares the checked-in frames with the official `capnp encode` output.
-The Janet module does not send Provide, Accept, or Join, and it does not
-wrap `capnp_rpc_send_call_ex`. Promise pipelining in
+The Janet module leaves Provide, Accept, and Join on the C vat.
+`capnp_rpc_send_call_ex` stays a C call. Promise pipelining in
 `interop/rpc_client.c` is that C call.

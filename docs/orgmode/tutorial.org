@@ -1,7 +1,7 @@
 #+title: Tutorial
 #+options: toc:2 num:nil
 
-You build one message and read it back. The first program uses the Janet
+You build 1 message and read it back. The first program uses the Janet
 API. The C program is =examples/hello.c=, included on the
 [[file:install.org][install]] page.
 
@@ -24,11 +24,11 @@ With Meson 1.2 or newer, and with =janet.pc= visible, you run
 =JANET_PATH= names the directory that contains =capnp.so=.
 For the pixi tree that directory is =build-janet=.
 
-* Janet: one message
+* Janet: 1 message
 
 =(import capnp)= loads the module. A host that amalgamates Janet calls
 =capnp_janet_register= first. You write the root and its nested values in
-one arena. This root has 1 data word and 2 pointer words.
+1 arena. This root has 1 data word and 2 pointer words.
 
 #+begin_src janet
 (import capnp)
@@ -68,7 +68,7 @@ bb
 * Codegen
 
 =capnpc-janet= reads the =CodeGeneratorRequest= that =capnp compile=
-writes. The plugin emits one importable Janet module per requested file.
+writes. The plugin emits 1 importable Janet module per requested file.
 The module has typed readers, builders, union selectors, group
 initializers, scalar defaults, interfaces, and list helpers.
 

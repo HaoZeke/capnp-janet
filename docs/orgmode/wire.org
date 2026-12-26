@@ -3,8 +3,8 @@
 
 * Byte order
 
-A framed message starts with a 32-bit segment count minus 1, then a
-32-bit word count for each segment. You pad the table to a multiple of 8
+A framed message starts with a 32-bit segment count minus 1.
+A 32-bit word count follows for each segment. You pad the table to a multiple of 8
 bytes. Each following word is 64 bits. You write the counts and the words
 in little-endian order, including on a big-endian host.
 
@@ -29,10 +29,11 @@ int main(void) {
 }
 #+end_src
 
-The 5th byte holds the word count. The byte comparison catches a host-endian
-store that a round trip on one machine misses. For
-=capnp_message_from_segments= you pass the segment data after the table
-and you keep those bytes alive while you read the message.
+The 5th byte holds the word count.
+The byte comparison catches a host-endian store.
+A round trip on 1 machine misses that store.
+For =capnp_message_from_segments=, pass the segment data after the table.
+Keep those bytes alive while you read the message.
 
 * Packed and canonical
 
@@ -43,8 +44,8 @@ and you keep those bytes alive while you read the message.
 =capnp_canonicalize= matches =capnp convert binary:canonical= on
 AddressBook when =capnp_canonicalize= returns 0 and C++ 1.4.0
 =AnyStruct::canonicalize= returns. With =traversal_left= set to 48, a
-double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL= for every
-element size whose body is a whole number of words. The limit rows are
+double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL=.
+That holds for every element size whose body is a whole number of words. The limit rows are
 on the [[file:parity.org][parity]] page. A zero-size struct is offset -1
 (=0xFFFFFFFC=), as in [[https://c-capnproto.rgoswami.me][c-capnproto]] and
 [[https://capnp-fortran.rgoswami.me][capnp-fortran]].
@@ -53,7 +54,7 @@ on the [[file:parity.org][parity]] page. A zero-size struct is offset -1
 
 Non-canonical bytes follow allocation order. =test/test_addressbook.c=
 sets fields in schema order and compares =addressbook_alice_bob.bin= with
-official =capnp encode=. Canonical bytes do not depend on that order.
+official =capnp encode=. Canonical bytes match for either order.
 =test/test_differential.sh= checks unions, groups, defaults,
 =List(List(Text))=, and far pointers against =capnp convert=.
 
@@ -75,8 +76,8 @@ nesting remains. The data section is 1 bit, so =capnp_get_bool= at offset
 0 reads the low bit of that byte. The call returns =CAPNP_ERR_DEPTH= when
 no nesting remains. =capnp_get_struct_list= still returns =CAPNP_ERR_KIND=
 for a bit list. A pointer list read back as =List(Text)=, =List(Data)=,
-=List(List)=, or =List(AnyPointer)= uses =getPointerElement= and does not
-spend a struct nesting level. The check order is in the
+=List(List)=, or =List(AnyPointer)= uses =getPointerElement=.
+That read leaves the struct nesting level unchanged. The check order is in the
 [[file:reference.org][reference]], under Limits and errors.
 Tests: =test/test_list_evolution.c=.
 
