@@ -557,3 +557,7 @@ cat >"$work/longtype.capnp" <<EOF
 @0xe4a8c0ffee260076;
 struct ${na} { v @0 :Int32; }
 struct ${nb} { v @0 :Int32; x @1 :Int32; }
+EOF
+
+short_match "$work/longtype.capnp" "$nb" '{"v":1,"x":2}'
+short_match "$work/longtype.capnp" "$na" '{"v":7}'
