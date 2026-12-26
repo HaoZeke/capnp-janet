@@ -5,11 +5,12 @@
  * decode, and depth 65 is a parse error. A value token inside those
  * delimiters counts as 1 more level. (v = <62 parentheses around 1>)
  * is a leaf inside 63 groups and decodes. 63 parentheses around that
- * value sit inside the outer group, so the leaf is inside 64 groups
- * and is a parse error. capnp encode lifts the reader nesting limit
- * and the lexer still rejects that shape. Cap'n Proto 1.4.0 accepts
- * both shapes. 64 empty JSON objects decode, and 65 fail. 63 JSON
- * arrays around a value are a type error. 64 arrays sit inside 1
+ * value are inside the outer group, so the leaf is inside 64 groups
+ * and is a parse error. capnp encode sets the reader nesting limit
+ * to the maximum, and the lexer still rejects that shape.
+ * Cap'n Proto 1.4.0 accepts both shapes. 64 empty JSON objects
+ * decode, and 65 fail. 63 JSON
+ * arrays around a value are a type error. 64 arrays are inside 1
  * object, so the JSON depth is 65 and that input is rejected.
  */
 #include <capnp-janet/capnp_dyn.h>

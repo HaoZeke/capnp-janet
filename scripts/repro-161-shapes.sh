@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Measure two text shapes on Cap'n Proto 1.4.0 and 1.6.1.
+# Measure 2 text shapes on Cap'n Proto 1.4.0 and 1.6.1.
 #
 # Usage: scripts/repro-161-shapes.sh <1.4.0-prefix> <1.6.1-prefix>
 #
 # Shape groups: (v = <62 parentheses around 1>). The outer group plus
 # those 62 parentheses put the leaf inside 63 groups.
 # Shape parens: (v = <63 parentheses around 1>). Those 63 parentheses
-# sit inside the outer group, so the leaf is inside 64 groups.
+# are inside the outer group, so the leaf is inside 64 groups.
 #
 # capnp encode sets ReaderOptions.nestingLimit to the maximum. The
 # text path still uses the compiler lexer, whose cap stays at 64.
