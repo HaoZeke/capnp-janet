@@ -4415,7 +4415,7 @@ static int join_json_list(buf_t *b, const json_list_t *jl, int indent,
 }
 
 typedef struct {
-  char name[256];
+  char *name;
   int is_tag_text;
   char tag_text[128];
   const dyn_struct_t *st;
@@ -4432,26 +4432,43 @@ typedef struct {
 
 static void free_flat_json_list(flat_json_list_t *fl) {
   uint32_t i;
-  for (i = 0; i < fl->count; i++)
+  for (i = 0; i < fl->count; i++) {
+    free(fl->items[i].name);
     free_brand_env(&fl->items[i].env);
+  }
   free(fl->items);
   memset(fl, 0, sizeof(*fl));
 }
 
 static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
+  char *namecopy = NULL;
   if (fl->count == fl->cap) {
     uint32_t ncap = fl->cap ? fl->cap * 2u : 8u;
-    flat_json_field_t *ni = (flat_json_field_t *)realloc(
-        fl->items, (size_t)ncap * sizeof(flat_json_field_t));
+    flat_json_field_t *ni;
+    if (fl->cap > UINT32_MAX / 2u)
+      return -1;
+    ni = (flat_json_field_t *)realloc(fl->items,
+                                     (size_t)ncap * sizeof(flat_json_field_t));
     if (!ni)
       return -1;
     fl->items = ni;
     fl->cap = ncap;
   }
+  if (item->name) {
+    size_t nb = strlen(item->name);
+    namecopy = (char *)malloc(nb + 1u);
+    if (!namecopy)
+      return -1;
+    memcpy(namecopy, item->name, nb + 1u);
+  }
   fl->items[fl->count] = *item;
+  fl->items[fl->count].name = namecopy;
   memset(&fl->items[fl->count].env, 0, sizeof(brand_env_t));
-  if (clone_brand_env(&item->env, &fl->items[fl->count].env))
+  if (clone_brand_env(&item->env, &fl->items[fl->count].env)) {
+    free(namecopy);
+    fl->items[fl->count].name = NULL;
     return -1;
+  }
   fl->count++;
   return 0;
 }
@@ -4469,7 +4486,8 @@ static const char *json_out_name(const dyn_field_t *f) {
  * Each pointer still observes the reader nesting limit.
  * The frames live on the heap.
  * The frame list starts at 1 slot per schema struct, plus 1.
- * A different brand grows that list. */
+ * A different brand grows that list.
+ * The prefix lives on the heap. */
 typedef struct {
   const dyn_struct_t *st;
   brand_env_t brand;
@@ -4478,10 +4496,27 @@ typedef struct {
   disc_opts_t dopts;
   const disc_opts_t *disc_override;
   const char *union_decl_name;
-  char prefix[256];
+  char *prefix;
   uint32_t i;
   int state;
 } gather_fr_t;
+
+static char *gather_prefix(const char *prefix, const char *leaf) {
+  size_t np = prefix ? strlen(prefix) : 0;
+  size_t nl = leaf ? strlen(leaf) : 0;
+  char *p;
+  if (np > SIZE_MAX - nl - 1u)
+    return NULL;
+  p = (char *)malloc(np + nl + 1u);
+  if (!p)
+    return NULL;
+  if (np)
+    memcpy(p, prefix, np);
+  if (nl)
+    memcpy(p + np, leaf, nl);
+  p[np + nl] = 0;
+  return p;
+}
 
 static int gather_grow(gather_fr_t **frs, uint32_t *cap) {
   uint32_t ncap;
@@ -4502,6 +4537,8 @@ static void gather_pop(gather_fr_t *frs, uint32_t *nfr) {
   if (!nfr || *nfr == 0)
     return;
   (*nfr)--;
+  free(frs[*nfr].prefix);
+  frs[*nfr].prefix = NULL;
   if (frs[*nfr].has_brand) {
     free_brand_env(&frs[*nfr].brand);
     frs[*nfr].has_brand = 0;
@@ -4559,7 +4596,12 @@ static int gather_push(gather_fr_t **frs, uint32_t *nfr, uint32_t *cap,
     c->s = body_copy;
   c->disc_override = disc;
   c->union_decl_name = udecl;
-  snprintf(c->prefix, sizeof(c->prefix), "%s", prefix ? prefix : "");
+  c->prefix = gather_prefix(prefix, "");
+  if (!c->prefix) {
+    free_brand_env(&c->brand);
+    c->has_brand = 0;
+    return -1;
+  }
   (*nfr)++;
   return 0;
 }
@@ -4636,18 +4678,22 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           continue;
         }
         if (!drop_json_ann && f->json_flatten) {
-          char next_prefix[256];
+          char *next_prefix = gather_prefix(fr->prefix, f->flatten_prefix);
           uint32_t parent = nfr - 1;
-          snprintf(next_prefix, sizeof(next_prefix), "%s%s", fr->prefix,
-                   f->flatten_prefix);
+          if (!next_prefix) {
+            rc = -1;
+            break;
+          }
           if (f->is_group) {
             dyn_struct_t *g = find_struct_id(d, f->group_id);
             if (!g || gather_push(&frs, &nfr, &cap, g, &frs[parent].brand,
                                   &frs[parent].s, &f->sub_disc, f->name,
                                   next_prefix)) {
+              free(next_prefix);
               rc = -1;
               break;
             }
+            free(next_prefix);
             frs[parent].state = 2;
             pushed = 1;
             break;
@@ -4657,6 +4703,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
             capnp_ptr_t child;
             dyn_struct_t *cs;
             if (resolve_field_type(d, f, &frs[parent].brand, &ft)) {
+              free(next_prefix);
               rc = -1;
               break;
             }
@@ -4665,10 +4712,12 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
             enc_expect_struct(&child);
             if (!cs || gather_push(&frs, &nfr, &cap, cs, &ft.brand, &child,
                                    NULL, NULL, next_prefix)) {
+              free(next_prefix);
               free_rtype(&ft);
               rc = -1;
               break;
             }
+            free(next_prefix);
             free_rtype(&ft);
             frs[parent].state = 2;
             pushed = 1;
@@ -4678,16 +4727,17 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         {
           flat_json_field_t item;
           memset(&item, 0, sizeof(item));
-          snprintf(item.name, sizeof(item.name), "%s%s", fr->prefix,
-                   json_out_name(f));
+          item.name = gather_prefix(fr->prefix, json_out_name(f));
           item.st = fr->st;
           item.f = f;
           item.env = fr->brand;
           item.s = fr->s;
-          if (push_flat_json(out, &item)) {
+          if (!item.name || push_flat_json(out, &item)) {
+            free(item.name);
             rc = -1;
             break;
           }
+          free(item.name);
         }
         fr->i++;
       }
@@ -4716,29 +4766,34 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         if (tag_name) {
           flat_json_field_t tag_item;
           memset(&tag_item, 0, sizeof(tag_item));
-          snprintf(tag_item.name, sizeof(tag_item.name), "%s%s", fr->prefix,
-                   tag_name);
+          tag_item.name = gather_prefix(fr->prefix, tag_name);
           tag_item.is_tag_text = 1;
           snprintf(tag_item.tag_text, sizeof(tag_item.tag_text), "%s",
                    uf->disc_name);
-          if (push_flat_json(out, &tag_item)) {
+          if (!tag_item.name || push_flat_json(out, &tag_item)) {
+            free(tag_item.name);
             rc = -1;
             break;
           }
+          free(tag_item.name);
         }
         if (!drop_json_ann && uf->json_flatten) {
-          char next_prefix[256];
+          char *next_prefix = gather_prefix(frs[nfr - 1].prefix, uf->flatten_prefix);
           uint32_t parent = nfr - 1;
-          snprintf(next_prefix, sizeof(next_prefix), "%s%s", frs[parent].prefix,
-                   uf->flatten_prefix);
+          if (!next_prefix) {
+            rc = -1;
+            break;
+          }
           if (uf->is_group) {
             dyn_struct_t *g = find_struct_id(d, uf->group_id);
             if (!g || gather_push(&frs, &nfr, &cap, g, &frs[parent].brand,
                                   &frs[parent].s, &uf->sub_disc, uf->name,
                                   next_prefix)) {
+              free(next_prefix);
               rc = -1;
               break;
             }
+            free(next_prefix);
             frs[parent].state = 4;
             continue;
           }
@@ -4747,6 +4802,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
             capnp_ptr_t child;
             dyn_struct_t *cs;
             if (resolve_field_type(d, uf, &frs[parent].brand, &ft)) {
+              free(next_prefix);
               rc = -1;
               break;
             }
@@ -4755,10 +4811,12 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
             enc_expect_struct(&child);
             if (!cs || gather_push(&frs, &nfr, &cap, cs, &ft.brand, &child,
                                    NULL, NULL, next_prefix)) {
+              free(next_prefix);
               free_rtype(&ft);
               rc = -1;
               break;
             }
+            free(next_prefix);
             free_rtype(&ft);
             frs[parent].state = 4;
             continue;
@@ -4778,16 +4836,18 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
             if (fr->dopts.present && fr->dopts.has_value_name)
               fname = fr->dopts.value_name;
             memset(&item, 0, sizeof(item));
-            snprintf(item.name, sizeof(item.name), "%s%s", fr->prefix, fname);
+            item.name = gather_prefix(fr->prefix, fname);
             item.st = fr->st;
             item.f = uf;
             item.env = fr->brand;
             item.s = fr->s;
             free_rtype(&ft);
-            if (push_flat_json(out, &item)) {
+            if (!item.name || push_flat_json(out, &item)) {
+              free(item.name);
               rc = -1;
               break;
             }
+            free(item.name);
           }
         }
       }
