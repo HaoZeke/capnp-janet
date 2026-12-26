@@ -224,8 +224,9 @@ The vat speaks level 1 and level 2. Provide, Accept, and Join are
 answered with an Unimplemented echo of the message received. An
 Unimplemented reply to anything but Resolve ends the connection with
 Abort, and =capnp_rpc_handle= returns =CAPNP_ERR_KIND=.
-=capnp_rpc_pending_introductions= records a third-party host named in a
-payload. =capnp_rpc_write_third_party_cap= writes that descriptor.
+=capnp_rpc_pending_introductions= copies introductions recorded from a
+payload and returns how many are waiting.
+=capnp_rpc_write_third_party_cap= writes that descriptor.
 =capnp_rpc_introduction_done= releases the vine. The Janet module does
 not wrap those 3 calls. The connection object is about a megabyte.
 You allocate it with =calloc=, or you use =capnp/rpc-connect=, which
