@@ -669,6 +669,7 @@ indexing. It also answers to iteration. An index past the end is nil.
   Panics with a framing error.
 - =capnp/message-view-buffer= :: =(capnp/message-view-buffer buf)=. Alias.
   The buffer must stay live, which the message abstract enforces.
+  Growth of the buffer keeps the segment bytes readable.
 - =capnp/root= :: =(capnp/root msg)=.
 - =capnp/kind= :: =(capnp/kind ptr)= returns =:null= or =:struct=. It
   also returns =:list= or =:cap=.
@@ -685,20 +686,27 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/get-f64= :: =(capnp/get-f64 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
+  On an aliased buffer, the copy stays readable after the buffer grows.
 - =capnp/text-view= :: =(capnp/text-view struct-ptr ptr-index)=. A
   =capnp/bytes-view= of the segment bytes, valid while the message is
-  reachable. =(length view)= is the byte count without the NUL, and =(view i)=
-  is one byte. =capnp/get-text= still returns an owned string.
+  reachable. A view of an aliased buffer stores an offset into that
+  buffer, so growth of the buffer keeps the view readable. =(length view)=
+  is the byte count without the NUL, and =(view i)= is one byte.
+  =capnp/get-text= still returns an owned string.
 - =capnp/get-data= :: =(capnp/get-data struct-ptr ptr-index)=. A Janet string
-  of the raw bytes. A length above the Janet string limit panics.
+  of the raw bytes. A length above the Janet string limit panics. On an
+  aliased buffer, the copy stays readable after the buffer grows.
 - =capnp/data-view= :: =(capnp/data-view struct-ptr ptr-index)=. A
-  =capnp/bytes-view= of the data bytes. =capnp/get-data= still returns an
-  owned string.
+  =capnp/bytes-view= of the data bytes. A view of an aliased buffer stores
+  an offset into that buffer, so growth of the buffer keeps the view
+  readable. =capnp/get-data= still returns an owned string.
 - =capnp/list-len= :: =(capnp/list-len list-ptr)=.
 - =capnp/list-getp= :: =(capnp/list-getp list-ptr index)=.
 - =capnp/list-get-text= :: =(capnp/list-get-text list-ptr index)=.
 - =capnp/list-text-view= :: =(capnp/list-text-view list-ptr index)=. Borrowed
-  element of =List(Text)=. =capnp/list-get-text= still returns an owned string.
+  element of =List(Text)=. A view of an aliased buffer stores an offset
+  into that buffer. =capnp/list-get-text= still returns an owned string,
+  and that copy stays readable after the buffer grows.
 - =capnp/list-get-bool= :: =(capnp/list-get-bool list index &opt default)=.
 - =capnp/list-get-i8= :: =(capnp/list-get-i8 list index &opt default)=.
 - =capnp/list-get-u8= :: =(capnp/list-get-u8 list index &opt default)=.

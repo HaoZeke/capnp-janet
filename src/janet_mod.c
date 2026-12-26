@@ -8,6 +8,7 @@
 
 #include <janet.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,11 @@
 typedef struct {
   capnp_message_t msg;
   JanetBuffer *view_buf;
+  size_t view_len;
+  /* Byte offset of each segment from the buffer data, or SIZE_MAX when
+   * that segment has no bytes. The offsets stay valid when the buffer
+   * moves, so a later read does not use the old address. */
+  size_t *seg_off;
 } capnp_msg_wrap;
 
 typedef struct {
@@ -89,6 +95,8 @@ static void require_live_scope(builder_scope_t *s) {
 static int msg_gc(void *p, size_t len) {
   (void)len;
   capnp_msg_wrap *w = (capnp_msg_wrap *)p;
+  free(w->seg_off);
+  w->seg_off = NULL;
   capnp_message_free(&w->msg);
   w->view_buf = NULL;
   return 0;
@@ -245,12 +253,49 @@ static Janet make_ptr(Janet msg_abs, const capnp_ptr_t *p) {
   return janet_wrap_abstract(w);
 }
 
+/* An aliased Janet buffer can move when it grows. Segment pointers
+ * address that buffer, so each read writes them from the stored offsets.
+ * The framed bytes are unchanged. */
+static void rebind_view(capnp_msg_wrap *w) {
+  const uint8_t *now;
+  uint32_t i;
+  if (!w->view_buf)
+    return;
+  if ((size_t)w->view_buf->count < w->view_len ||
+      (w->view_len > 0 && !w->view_buf->data))
+    janet_panic("capnp/message-view-buffer: buffer no longer holds the message");
+  now = w->view_buf->data;
+  if (!w->seg_off)
+    return;
+  for (i = 0; i < w->msg.nsegs; i++) {
+    if (w->seg_off[i] == SIZE_MAX)
+      continue;
+    if (!now || w->seg_off[i] > w->view_len)
+      janet_panic("capnp/message-view-buffer: buffer no longer holds the message");
+    w->msg.segs[i].data = now + w->seg_off[i];
+  }
+}
+
+static void rebind_message(Janet message_abs) {
+  capnp_msg_wrap *w;
+  if (!janet_checktype(message_abs, JANET_ABSTRACT))
+    return;
+  w = (capnp_msg_wrap *)janet_unwrap_abstract(message_abs);
+  if (janet_abstract_type(w) != &msg_type)
+    return;
+  rebind_view(w);
+}
+
 static capnp_msg_wrap *get_msg(Janet *argv, int32_t n) {
-  return (capnp_msg_wrap *)janet_getabstract(argv, n, &msg_type);
+  capnp_msg_wrap *w = (capnp_msg_wrap *)janet_getabstract(argv, n, &msg_type);
+  rebind_view(w);
+  return w;
 }
 
 static capnp_ptr_wrap *get_ptr(Janet *argv, int32_t n) {
-  return (capnp_ptr_wrap *)janet_getabstract(argv, n, &ptr_type);
+  capnp_ptr_wrap *w = (capnp_ptr_wrap *)janet_getabstract(argv, n, &ptr_type);
+  rebind_message(w->message_abs);
+  return w;
 }
 
 static capnp_builder_wrap *get_builder(Janet *argv, int32_t n) {
@@ -345,6 +390,25 @@ static Janet cfun_message_view_buffer(int32_t argc, Janet *argv) {
       CAPNP_OK)
     janet_panicf("capnp/message-view-buffer: framing error");
   w->view_buf = buf;
+  w->view_len = (size_t)buf->count;
+  w->seg_off = NULL;
+  if (w->msg.nsegs > 0) {
+    uint32_t i;
+    const uint8_t *base = buf->data;
+    w->seg_off = (size_t *)malloc((size_t)w->msg.nsegs * sizeof(size_t));
+    if (!w->seg_off)
+      janet_panic("capnp/message-view-buffer: out of memory");
+    for (i = 0; i < w->msg.nsegs; i++) {
+      const uint8_t *at = w->msg.segs[i].data;
+      if (!at) {
+        w->seg_off[i] = SIZE_MAX;
+        continue;
+      }
+      if (!base || at < base || (size_t)(at - base) > w->view_len)
+        janet_panic("capnp/message-view-buffer: segment is outside the buffer");
+      w->seg_off[i] = (size_t)(at - base);
+    }
+  }
   return janet_wrap_abstract(w);
 }
 
@@ -526,16 +590,44 @@ static Janet cfun_get_data(int32_t argc, Janet *argv) {
 
 /* Borrowed text or data. The bytes belong to the message. Marking the
  * message keeps them live for as long as the view is reachable.
+ * An aliased Janet buffer can move when it grows, so that case stores
+ * an offset and reads the buffer's current data pointer. An owned
+ * message has no buffer, and its pointer addresses the malloc copy.
  * get-text and get-data still return an owned string. */
 typedef struct {
   const uint8_t *data;
   size_t len;
+  size_t offset;
+  JanetBuffer *buf;
   Janet message_abs;
 } capnp_bytes_view;
 
+static JanetBuffer *message_alias_buf(Janet message_abs) {
+  capnp_msg_wrap *msg;
+  if (!janet_checktype(message_abs, JANET_ABSTRACT))
+    return NULL;
+  msg = (capnp_msg_wrap *)janet_unwrap_abstract(message_abs);
+  if (janet_abstract_type(msg) != &msg_type || !msg->view_buf)
+    return NULL;
+  return msg->view_buf;
+}
+
+static const uint8_t *bytes_view_ptr(capnp_bytes_view *w) {
+  size_t cap;
+  if (!w->buf)
+    return w->data;
+  cap = w->buf->capacity > 0 ? (size_t)w->buf->capacity : 0;
+  if (!w->buf->data || w->offset > cap || w->len > cap - w->offset)
+    janet_panic("capnp/bytes-view: buffer no longer holds the view");
+  return w->buf->data + w->offset;
+}
+
 static int bytes_view_gcmark(void *p, size_t len) {
+  capnp_bytes_view *w = (capnp_bytes_view *)p;
   (void)len;
-  janet_mark(((capnp_bytes_view *)p)->message_abs);
+  janet_mark(w->message_abs);
+  if (w->buf)
+    janet_mark(janet_wrap_buffer(w->buf));
   return 0;
 }
 
@@ -552,7 +644,7 @@ static int bytes_view_get(void *p, Janet key, Janet *out) {
   i = janet_unwrap_integer(key);
   if (i < 0 || (size_t)i >= w->len)
     return 0;
-  *out = janet_wrap_integer(w->data[i]);
+  *out = janet_wrap_integer(bytes_view_ptr(w)[i]);
   return 1;
 }
 
@@ -570,7 +662,7 @@ static int bytes_view_compare(void *lhs, void *rhs) {
   size_t n = a->len < b->len ? a->len : b->len;
   int cmp = 0;
   if (n > 0)
-    cmp = memcmp(a->data, b->data, n);
+    cmp = memcmp(bytes_view_ptr(a), bytes_view_ptr(b), n);
   if (cmp != 0)
     return cmp;
   if (a->len < b->len)
@@ -582,7 +674,7 @@ static int bytes_view_compare(void *lhs, void *rhs) {
 
 static int32_t bytes_view_hash(void *p, size_t len) {
   capnp_bytes_view *v = (capnp_bytes_view *)p;
-  const uint8_t *s = v->data;
+  const uint8_t *s = bytes_view_ptr(v);
   const uint8_t *end = s + v->len;
   uint32_t hash = 5381;
   (void)len;
@@ -614,7 +706,7 @@ static JanetByteView bytes_view_bytes(void *p, size_t len) {
   (void)len;
   if (w->len > INT32_MAX)
     janet_panic("capnp/bytes-view: value exceeds Janet's string limit");
-  view.bytes = w->data;
+  view.bytes = bytes_view_ptr(w);
   view.len = (int32_t)w->len;
   return view;
 }
@@ -634,9 +726,30 @@ static const JanetAbstractType bytes_view_type = {
 static Janet make_bytes_view(Janet message_abs, const uint8_t *data,
                              size_t len) {
   capnp_bytes_view *w = janet_abstract(&bytes_view_type, sizeof(*w));
+  JanetBuffer *buf;
+  const uint8_t *base;
+  size_t cap;
+  size_t off;
   w->data = data ? data : (const uint8_t *)"";
   w->len = len;
+  w->offset = 0;
+  w->buf = NULL;
   w->message_abs = message_abs;
+  buf = data ? message_alias_buf(message_abs) : NULL;
+  base = buf ? buf->data : NULL;
+  cap = buf && buf->capacity > 0 ? (size_t)buf->capacity : 0;
+  if (base) {
+    uintptr_t at = (uintptr_t)data;
+    uintptr_t start = (uintptr_t)base;
+    if (at >= start && (size_t)(at - start) <= cap) {
+      off = (size_t)(at - start);
+      if (len <= cap - off) {
+        w->buf = buf;
+        w->offset = off;
+        w->data = NULL;
+      }
+    }
+  }
   return janet_wrap_abstract(w);
 }
 
@@ -1682,6 +1795,7 @@ static int ptr_get(void *p, Janet key, Janet *out) {
   if (w->ptr.kind != CAPNP_PK_LIST)
     janet_panicf("capnp/ptr: cannot index a %s, only a list",
                  ptr_kind_name(&w->ptr));
+  rebind_message(w->message_abs);
   int32_t i = (int32_t)janet_unwrap_number(key);
   int32_t n = (int32_t)capnp_list_len(&w->ptr);
   if (i < 0 || i >= n)
@@ -2860,7 +2974,8 @@ static const JanetReg capnp_cfuns[] = {
      "Deserialize a stream-framed Cap'n message (copy)."},
     {"message-view-buffer", cfun_message_view_buffer,
      "(capnp/message-view-buffer buf)\n\n"
-     "Zero-copy view of a stream-framed Cap'n message; buf must stay live."},
+     "Zero-copy view of a stream-framed Cap'n message; buf must stay live. "
+     "Growth of the buffer keeps reads on the same bytes."},
     {"root", cfun_root, "(capnp/root msg)\n\nRoot pointer of the message."},
     {"kind", cfun_kind, "(capnp/kind ptr)\n\n:null | :struct | :list | :cap"},
     {"getp", cfun_getp, "(capnp/getp struct-ptr index)\n\nPointer slot."},
@@ -2887,16 +3002,24 @@ static const JanetReg capnp_cfuns[] = {
     {"get-bool", cfun_get_bool,
      "(capnp/get-bool struct-ptr bit-offset &opt schema-default)"},
     {"get-text", cfun_get_text,
-     "(capnp/get-text struct-ptr ptr-index)\n\nText at pointer slot."},
+     "(capnp/get-text struct-ptr ptr-index)\n\n"
+     "Text at pointer slot. On an aliased buffer, the copy stays readable "
+     "after the buffer grows."},
     {"get-data", cfun_get_data,
-     "(capnp/get-data struct-ptr ptr-index)\n\nData at pointer slot."},
+     "(capnp/get-data struct-ptr ptr-index)\n\n"
+     "Data at pointer slot. On an aliased buffer, the copy stays readable "
+     "after the buffer grows."},
     {"text-view", cfun_text_view,
      "(capnp/text-view struct-ptr ptr-index)\n\n"
      "Borrowed text. Valid while the message is reachable. "
+     "A view of an aliased buffer stores an offset into that buffer, "
+     "so growth of the buffer keeps the view readable. "
      "capnp/get-text still returns an owned string."},
     {"data-view", cfun_data_view,
      "(capnp/data-view struct-ptr ptr-index)\n\n"
      "Borrowed data. Valid while the message is reachable. "
+     "A view of an aliased buffer stores an offset into that buffer, "
+     "so growth of the buffer keeps the view readable. "
      "capnp/get-data still returns an owned string."},
     {"list-len", cfun_list_len, "(capnp/list-len list-ptr)"},
     {"list-getp", cfun_list_getp, "(capnp/list-getp list-ptr index)"},
@@ -2904,7 +3027,8 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/list-get-text list-ptr index)\n\nElement of List(Text)."},
     {"list-text-view", cfun_list_text_view,
      "(capnp/list-text-view list-ptr index)\n\n"
-     "Borrowed element of List(Text). capnp/list-get-text still copies."},
+     "Borrowed element of List(Text). capnp/list-get-text still copies. "
+     "A view of an aliased buffer stores an offset into that buffer."},
     {"list-get-bool", cfun_list_get_bool,
      "(capnp/list-get-bool list index &opt default)"},
     {"list-get-i8", cfun_list_get_i8,
