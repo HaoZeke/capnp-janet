@@ -997,6 +997,43 @@ EOF
   hold_bytes "$want"
 done
 
+# 15 flattened Wrap structs fail allocation 76.
+# 61 flattened Wrap structs fail allocation 168.
+# Each path returns 5 and leaves 0 live blocks.
+edge_live() {
+  local n=$1 at=$2 typ rc live hs
+  typ=$(hold_typ "$n")
+  cat >"$work/holdedge.capnp" <<EOF
+@0xe4a8c0ffee260081;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T \$Json.flatten(); }
+struct Hold { w @0 :${typ} \$Json.flatten(); }
+EOF
+  compile "$work/holdedge.capnp"
+  set +e
+  "$helper" alloc "$work/req.bin" Hold '{"v":1}' "$at" >"$work/edge.txt"
+  hs=$?
+  set -e
+  if [[ $hs -eq 77 ]]; then
+    return 0
+  fi
+  if [[ $hs -ne 0 ]]; then
+    echo "flat-names edge brand $n helper $hs" >&2
+    cat "$work/edge.txt" >&2
+    exit 1
+  fi
+  rc=$(awk '/^rc /{print $2}' "$work/edge.txt")
+  live=$(awk '/^live /{print $2}' "$work/edge.txt")
+  if [[ $rc -ne 5 || $live -ne 0 ]]; then
+    echo "flat-names edge brand $n rc $rc live $live" >&2
+    cat "$work/edge.txt" >&2
+    exit 1
+  fi
+}
+edge_live 15 76
+edge_live 61 168
+
 # A Hold field of 14 nested Wrap structs still encodes.
 # 15 reports nestingLimit > 0 and writes 0 bytes.
 # capnpc-c++ exits 1 at 15 and reports the same sentence.
