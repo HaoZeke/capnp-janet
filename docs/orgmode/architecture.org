@@ -82,11 +82,12 @@ size pairs return =CAPNP_ERR_KIND= or the caller default.
 
 The builder segment policy is in =capnp_builder.h=. The default first
 segment is 1024 words. An object goes in the segment of the pointer that
-names it when the remaining capacity covers it, including the 1-word
-landing pad. Otherwise it goes in a segment that still has room, or in a
-new segment. The new segment's capacity is the greater of the requested
-word count and the running next size. The next size starts at the first
-segment's capacity and grows by each later segment's size, up to
-=max_seg_words=. When the segment is already at =max_seg_words=, the
-landing pad is a 2-word double far in another segment. With
-=force_single= set, the last segment grows in place.
+names it when the remaining capacity covers the object. Otherwise the
+requested count includes the 1-word landing pad as its first word, and
+the object goes in a segment that still has room or in a new segment.
+The new segment's capacity is the greater of the requested word count
+and the running next size. The next size starts at the first segment's
+capacity and grows by each later segment's size, up to =max_seg_words=.
+When the segment is already at =max_seg_words=, the landing pad is a
+2-word double far in another segment. With =force_single= set, the last
+segment grows in place.
