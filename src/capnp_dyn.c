@@ -2434,13 +2434,75 @@ void capnp_dyn_free(capnp_dyn_t *d) {
 static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
                               const brand_env_t *env, rtype_t *out, int depth);
 
+/* Scopes are ordered by scope id, matching SchemaLoader.
+ * 2 brands compare equal when their scope ids and bindings match. */
+static void sort_brand_scopes(brand_env_t *env) {
+  uint32_t i, j;
+  if (!env || !env->scopes)
+    return;
+  for (i = 1; i < env->nscopes; i++) {
+    brand_scope_t key = env->scopes[i];
+    j = i;
+    while (j > 0 && env->scopes[j - 1].scope_id > key.scope_id) {
+      env->scopes[j] = env->scopes[j - 1];
+      j--;
+    }
+    env->scopes[j] = key;
+  }
+}
+
+static int copy_scope_binds(const brand_scope_t *src, brand_scope_t *dst) {
+  uint32_t j;
+  dst->scope_id = src->scope_id;
+  dst->binds = NULL;
+  dst->nbinds = 0;
+  if (!src->nbinds)
+    return 0;
+  dst->binds = (rtype_t *)calloc(src->nbinds, sizeof(rtype_t));
+  if (!dst->binds)
+    return -1;
+  for (j = 0; j < src->nbinds; j++) {
+    if (clone_rtype(&src->binds[j], &dst->binds[j])) {
+      dst->nbinds = j;
+      return -1;
+    }
+  }
+  dst->nbinds = src->nbinds;
+  return 0;
+}
+
+static int ensure_brand_scope(brand_env_t *out, uint64_t sid,
+                              brand_scope_t **target) {
+  uint32_t j;
+  brand_scope_t *ns_arr;
+  for (j = 0; j < out->nscopes; j++) {
+    if (out->scopes[j].scope_id == sid) {
+      *target = &out->scopes[j];
+      return 0;
+    }
+  }
+  ns_arr = (brand_scope_t *)realloc(out->scopes,
+                                    (out->nscopes + 1) * sizeof(brand_scope_t));
+  if (!ns_arr)
+    return -1;
+  out->scopes = ns_arr;
+  *target = &out->scopes[out->nscopes];
+  memset(*target, 0, sizeof(**target));
+  (*target)->scope_id = sid;
+  out->nscopes++;
+  return 0;
+}
+
+/* The brand is the scopes named on this type.
+ * A parent scope is copied only when this brand says inherit.
+ * Other parent scopes stay off the key.
+ * A lap around a cycle meets the same struct id and the same brand. */
 static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
                              const brand_env_t *parent_env, brand_env_t *out,
                              int depth) {
   capnp_ptr_t scopes;
   uint32_t i, ns;
-  if (clone_brand_env(parent_env, out))
-    return -1;
+  memset(out, 0, sizeof(*out));
   if (!brand || brand->kind != CAPNP_PK_STRUCT)
     return 0;
   if (capnp_getp(brand, 0, &scopes) != CAPNP_OK ||
@@ -2457,45 +2519,56 @@ static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
       continue;
     sid = capnp_get_u64(&sc, 0, 0);
     swhich = schema_u16(&sc, 8);
-    if (swhich == 1) /* inherit */
+    if (ensure_brand_scope(out, sid, &target)) {
+      free_brand_env(out);
+      return -1;
+    }
+    if (swhich == 1) { /* inherit */
+      int found = 0;
+      if (parent_env) {
+        for (j = 0; j < parent_env->nscopes; j++) {
+          if (parent_env->scopes[j].scope_id != sid)
+            continue;
+          for (nb = 0; nb < target->nbinds; nb++)
+            free_rtype(&target->binds[nb]);
+          free(target->binds);
+          target->binds = NULL;
+          target->nbinds = 0;
+          if (copy_scope_binds(&parent_env->scopes[j], target)) {
+            free_brand_env(out);
+            return -1;
+          }
+          found = 1;
+          break;
+        }
+      }
+      if (!found) {
+        for (j = 0; j < target->nbinds; j++)
+          free_rtype(&target->binds[j]);
+        free(target->binds);
+        target->binds = NULL;
+        target->nbinds = 0;
+      }
       continue;
+    }
     if (capnp_getp(&sc, 0, &binds) != CAPNP_OK || binds.kind != CAPNP_PK_LIST)
       continue;
     nb = capnp_list_len(&binds);
-    for (j = 0; j < out->nscopes; j++) {
-      if (out->scopes[j].scope_id == sid) {
-        target = &out->scopes[j];
-        break;
-      }
-    }
-    if (!target) {
-      brand_scope_t *ns_arr = (brand_scope_t *)realloc(
-          out->scopes, (out->nscopes + 1) * sizeof(brand_scope_t));
-      if (!ns_arr) {
-        free_brand_env(out);
-        return -1;
-      }
-      out->scopes = ns_arr;
-      target = &out->scopes[out->nscopes++];
-      memset(target, 0, sizeof(*target));
-      target->scope_id = sid;
-    } else {
-      for (j = 0; j < target->nbinds; j++)
-        free_rtype(&target->binds[j]);
-      free(target->binds);
-      target->binds = NULL;
-      target->nbinds = 0;
-    }
+    for (j = 0; j < target->nbinds; j++)
+      free_rtype(&target->binds[j]);
+    free(target->binds);
+    target->binds = NULL;
+    target->nbinds = 0;
     if (nb > 0) {
       target->binds = (rtype_t *)calloc(nb, sizeof(rtype_t));
       if (!target->binds) {
         free_brand_env(out);
         return -1;
       }
-      target->nbinds = nb;
       for (j = 0; j < nb; j++) {
         capnp_ptr_t bnd, btype;
         target->binds[j].which = TY_ANY;
+        target->nbinds = j + 1;
         if (capnp_list_getp(&binds, j, &bnd) != CAPNP_OK)
           continue;
         if (schema_u16(&bnd, 0) == 1 &&
@@ -2510,6 +2583,7 @@ static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
       }
     }
   }
+  sort_brand_scopes(out);
   return 0;
 }
 
@@ -2555,11 +2629,10 @@ static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
   if (w == TY_STRUCT || w == TY_ENUM || w == TY_IFACE) {
     capnp_ptr_t br;
     out->type_id = capnp_get_u64(typ, 8, 0);
+    /* An absent brand is empty. Parent scopes are not copied onto it. */
     if (capnp_getp(typ, 0, &br) == CAPNP_OK && br.kind == CAPNP_PK_STRUCT) {
       if (merge_brand_proto(d, &br, env, &out->brand, depth + 1))
         return -1;
-    } else if (clone_brand_env(env, &out->brand)) {
-      return -1;
     }
   }
   return 0;
