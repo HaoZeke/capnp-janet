@@ -727,6 +727,10 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
+        "The walk enters each interface at most 1 time.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
         "The walk stops after 64 interfaces have been entered.",
     ),
     (
