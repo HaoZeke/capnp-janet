@@ -5404,7 +5404,7 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
 /* 0 on no edge, -1 on allocation failure.
  * immediate is 1 for a group or a flattened struct.
  * depend is 1 for a struct read after the handler is stored.
- * Json.Value keeps the special handler, so it is not an annotated handler. */
+ * Json.Value keeps the special handler and adds 0 edges. */
 static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
                           const brand_env_t *env, dyn_struct_t **sub,
                           brand_env_t *sub_brand, int *immediate, int *depend) {
@@ -5493,7 +5493,7 @@ static const char *struct_display_name(const dyn_struct_t *st) {
 }
 
 /* kind 0 is a normal field, a union tag, or a union value name.
- * kind 1 is flattened from a field that is not a union arm.
+ * kind 1 is flattened from an ordinary field.
  * kind 2 is flattened from a union arm.
  * JsonCodec inserts tags and ordinary fields.
  * A flattened name is upserted.
@@ -5654,7 +5654,10 @@ static int flat_nm_insert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
   return flat_nm_push(items, n, cap, name, 0);
 }
 
-/* 0 upserted. -1 the name is not 2 union arms. -2 allocation failed. */
+/* 0 upserted.
+ * -1 reports a repeated name.
+ * 2 union arms may share 1 name.
+ * -2 reports allocation failure. */
 static int flat_nm_upsert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
                           uint32_t *cap, const char *name, int kind) {
   int i;
@@ -5675,9 +5678,10 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
                             name_frame_t *stack);
 
 /* 0 when this struct's JSON names match JsonCodec.
- * -1 when a flattened type or a name is rejected.
- * -2 when allocation fails.
- * A repeated call for the same struct id and brand is a lookup. */
+ * -1 reports only struct types can be flattened, or a repeated name.
+ * -2 reports allocation failure.
+ * The handler key is the struct id plus the brand.
+ * A finished handler is reused. */
 static int flat_struct_require(capnp_dyn_t *d, const dyn_struct_t *st,
                                const brand_env_t *brand,
                                flat_name_cache_t *cache) {
