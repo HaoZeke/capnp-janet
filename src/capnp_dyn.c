@@ -7449,7 +7449,7 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
           return -1;
         if (use) {
           if (es->id == JSON_VALUE_TYPE_ID && json)
-            rc = build_json_value_struct(v->kids[i], &ob, depth + 1);
+            rc = build_json_value_struct(v->kids[i], &ob, depth);
           else
             rc = build_struct_from_vnode(d, es, &elem_rt->brand, v->kids[i],
                                          &ob, json, depth);

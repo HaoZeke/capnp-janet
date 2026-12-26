@@ -382,11 +382,45 @@ static void check_list_chain(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* json-value-list.bin is `capnp compile -o-` of
+ * using Json = import "/capnp/compat/json.capnp";
+ * struct Hold { kids @0 :List(Json.Value); }.
+ * The element is 1 struct. The list already counted 1 step, so the
+ * element adds 0 steps. 62 nested arrays decode. 63 nested arrays are a
+ * parse error, as in Cap'n Proto 1.6.1. */
+static void check_json_value_list(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  char *inner, *s;
+  snprintf(path, sizeof(path), "%s/json-value-list.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("json-value-list", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  inner = wrap_str("[", "]", 62, "null");
+  s = wrap_str("{\"kids\": [", "]}", 1, inner);
+  free(inner);
+  check_decode(d, "json-value-list62", "Hold", 1, s, 1, 0);
+  free(s);
+  inner = wrap_str("[", "]", 63, "null");
+  s = wrap_str("{\"kids\": [", "]}", 1, inner);
+  free(inner);
+  check_decode(d, "json-value-list63", "Hold", 1, s, 0, 1);
+  free(s);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
   check_nest(dir);
   check_union_chain(dir);
   check_list_chain(dir);
+  check_json_value_list(dir);
   return g_fail ? 1 : 0;
 }
