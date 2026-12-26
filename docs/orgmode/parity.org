@@ -235,11 +235,12 @@ Any list root then returns =CAPNP_ERR_DEPTH= from =capnp_canonicalize=.
 =capnp_canonicalize_framed= returns the same code.
 =capnp_message_set_root_flat= returns the same code.
 Each of those returns is at =depth_limit= 0.
-Four shapes are in that set.
-One is an out-of-bounds byte list.
-One is a truncated far text.
-One is a double-far list whose body exceeds the segment.
-One is a list with a negative offset. Reading those 4 returns =CAPNP_ERR_BOUNDS=,
+The set has 4 shapes.
+1 shape is an out-of-bounds byte list.
+1 shape is a truncated far text.
+1 shape is a double-far list whose body exceeds the segment.
+1 shape is a list with a negative offset.
+Reading those 4 returns =CAPNP_ERR_BOUNDS=,
 so =capnp_canonicalize_recover= is not called on them. An in-bounds list
 root still returns =CAPNP_ERR_DEPTH= from =capnp_canonicalize_recover=
 at that limit. Reading an in-bounds =Text= or =Data= root still

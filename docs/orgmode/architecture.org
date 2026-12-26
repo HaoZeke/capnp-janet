@@ -34,7 +34,7 @@ lifetime. =message-from-buffer= copies, so you may reuse the buffer.
 
 ** What packs see
 
-A pack opens a message through =capnp/*=. One C view covers every schema
+A pack opens a message through =capnp/*=. Janet functions read each schema
 field. Named readers live in hand-written Janet or
 in a module =capnpc-janet= emits from the schema.
 

@@ -372,7 +372,7 @@ page.
 * Pointer words
 
 These helpers load and store little-endian integers and pick fields out
-of one pointer word. The caller passes the address. Loads and stores
+of 1 pointer word. The caller passes the address. Loads and stores
 run for an address outside a segment. =capnp_load_le16= and
 =capnp_store_le16= use 2 bytes. =capnp_load_le32= and =capnp_store_le32=
 use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
