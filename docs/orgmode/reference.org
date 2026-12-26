@@ -536,13 +536,26 @@ connection must end with an Abort of its own. Send functions return
   =CAPNP_RPC_EXCEPTION_FAILED= (0), =CAPNP_RPC_EXCEPTION_OVERLOADED= (1),
   =CAPNP_RPC_EXCEPTION_DISCONNECTED= (2), or
   =CAPNP_RPC_EXCEPTION_UNIMPLEMENTED= (3). The reason is copied.
-  Returns 0 during a dispatch and during a restorer call when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.
-  Returns -1 outside those calls, when the reason is null, when the type is outside that range, or when the copy fails.
+  Returns 0 during a dispatch and during a restorer call when 3 conditions hold.
+  The reason is non-null.
+  The type is in 0 through 65535.
+  The copy succeeds.
+  Outside a dispatch and outside a restorer the return is -1.
+  A null reason returns -1.
+  A type outside that range returns -1.
+  A failed copy returns -1.
 - =capnp_rpc_fail_owned= :: =int capnp_rpc_fail_owned(int type, char *reason)=.
-  Records that exception without copying =reason=.
-  =reason= is a =malloc= string this call keeps and later frees.
-  Returns 0 during a dispatch and during a restorer call when the reason is non-null and the type is in 0 through 65535.
-  Returns -1 outside those calls, when the reason is null, or when the type is outside that range.
+  =reason= is a =malloc= string.
+  A 0 return stores that buffer as the recorded exception.
+  That stored buffer is freed later.
+  A -1 return frees a non-null =reason= before the call returns.
+  A -1 return leaves an earlier recorded exception in place.
+  Returns 0 during a dispatch and during a restorer call when 2 conditions hold.
+  The reason is non-null.
+  The type is in 0 through 65535.
+  Outside a dispatch and outside a restorer the return is -1.
+  A null reason returns -1.
+  A type outside that range returns -1.
 - =capnp_rpc_unimplemented= :: =int capnp_rpc_unimplemented(const char *interface_name, uint64_t interface_id, uint16_t method_id)=.
   =capnp_rpc_fail= with type unimplemented. The reason names the interface,
   the type id, and the method.
@@ -805,7 +818,8 @@ nil. An in-range index of a primitive list panics.
   A type above 65535 returns false from those calls and changes nothing.
   Returns false outside those calls and changes nothing.
   =capnp/rpc-fail= returns false from the fill function passed to =capnp/rpc-call= when that fill runs outside the handler and the restorer.
-  =capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.
+  =capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.
+  The type for that true result is 0 through 65535.
   A negative type returns false from that fill and changes nothing.
   A type above 65535 returns false from that fill and changes nothing.
   The Janet return value of that fill function is discarded.

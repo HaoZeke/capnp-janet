@@ -69,15 +69,20 @@ bb
 
 =capnpc-janet= reads the =CodeGeneratorRequest= that =capnp compile=
 writes. The plugin emits 1 importable Janet module per requested file.
-A struct in that file gets typed readers and builders.
+A scalar, enum, text, data, or struct field gets a reader and a builder.
+An interface field gets 0 readers and 0 builders.
 A union adds a selector.
 A group adds an initializer.
 A scalar default is an argument on its reader.
-A list adds a helper.
-An interface adds that interface id and its methods.
+A list of a scalar, an enum, text, a struct, or a list adds a helper.
+A list of an interface adds 1 reader and 0 builders.
+An interface declared in the requested file adds that interface id.
+The methods table is added when that interface or a superclass declares a method.
+The direct superclass ids are added when that interface declares a superclass.
 
 You copy 1 schema next to the plugin and compile it there.
 The plugin writes =codegen-features.janet= in that directory.
+That file has 0 interface forms.
 
 #+begin_src console
 $ cp schema/codegen-features.capnp build-janet/
@@ -128,7 +133,7 @@ You call =capnp_janet_register(env)= after =janet_init= when you
 amalgamate Janet.
 =(import capnp)= and then =janet -c= panics with
 =no registry value and cannot marshal=.
-The name =make-image-dict= is the =:value= table of that binding.
+The name =make-image-dict= is the =:value= table of the =make-image-dict= binding.
 That table is the one captured when =make-image= was defined.
 Replacing the =:value= entry leaves =make-image= on that captured table.
 The name reads the current =:value= entry.
@@ -144,13 +149,15 @@ It records a native =capnp/*= cfunction as a symbol only when
 That captured table maps the cfunction to a symbol.
 The marshaled value contains that cfunction.
 The image contains that mapped symbol.
-The name =load-image-dict= is the =:value= table of that binding.
-That table is the one captured when =load-image= was defined.
+The name =load-image-dict= is the =:value= table of the =load-image-dict= binding.
+The name reads the current =:value= entry.
+=load-image= keeps the table captured when =load-image= was defined.
+That captured table starts as that =:value= entry.
 Replacing the =:value= entry leaves =load-image= on that captured table.
+=(unmarshal image load-image-dict)= reads the current =:value= entry.
 =capnp_janet_register= leaves the native cfunctions out of that captured table.
 A missing registry entry unmarshals as nil.
-=capnp_janet_lookup_into= on the =:value= table of =load-image-dict=
-binds the call.
+=capnp_janet_lookup_into= on that captured table binds the call.
 =capnp_janet_lookup_into= on the =load-image-dict= binding stores each
 cfunction on the binding and leaves the =:value= table unchanged.
 =(unmarshal image (env-lookup env))= binds the call after

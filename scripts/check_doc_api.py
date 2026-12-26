@@ -160,6 +160,20 @@ FORBIDDEN = (
     "The same call on the =load-image-dict= binding stores each cfunction on the binding and leaves the =:value= table unchanged.",
     "=capnp_janet_register= leaves those cfunctions out of that file.",
     "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
+    "An interface adds that interface id and its methods.",
+    "A struct in that file gets typed readers and builders.",
+    "A list adds a helper.",
+    "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
+    "That table is the one captured when =load-image= was defined.",
+    "of that binding.",
+    "when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
+    "when the reason is null, when the type is outside that range, or when the copy fails.",
+    "when the reason is non-null and the type is in 0 through 65535.",
+    "when the reason is null, or when the type is outside that range.",
+    "and type is from 0 through 65535.",
+    "and does not copy it.",
+    "without copying =reason=.",
+    "keeps and later frees.",
 )
 
 # Corrected claims. Each must stay in the named page.
@@ -284,7 +298,11 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
-        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.",
+        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "The type for that true result is 0 through 65535.",
     ),
     (
         "docs/orgmode/guide.org",
@@ -390,7 +408,11 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.",
+        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The type for that true result is 0 through 65535.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -410,23 +432,59 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns 0 during a dispatch and during a restorer call when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
+        "Returns 0 during a dispatch and during a restorer call when 3 conditions hold.",
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns -1 outside those calls, when the reason is null, when the type is outside that range, or when the copy fails.",
+        "The reason is non-null.",
     ),
     (
         "docs/orgmode/reference.org",
-        "Records that exception without copying =reason=.",
+        "The type is in 0 through 65535.",
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns 0 during a dispatch and during a restorer call when the reason is non-null and the type is in 0 through 65535.",
+        "The copy succeeds.",
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns -1 outside those calls, when the reason is null, or when the type is outside that range.",
+        "A failed copy returns -1.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Outside a dispatch and outside a restorer the return is -1.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A null reason returns -1.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A type outside that range returns -1.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=reason= is a =malloc= string.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A 0 return stores that buffer as the recorded exception.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "That stored buffer is freed later.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A -1 return frees a non-null =reason= before the call returns.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A -1 return leaves an earlier recorded exception in place.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns 0 during a dispatch and during a restorer call when 2 conditions hold.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -534,7 +592,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "The name =make-image-dict= is the =:value= table of that binding.",
+        "The name =make-image-dict= is the =:value= table of the =make-image-dict= binding.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -570,15 +628,23 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "The name =load-image-dict= is the =:value= table of that binding.",
+        "The name =load-image-dict= is the =:value= table of the =load-image-dict= binding.",
     ),
     (
         "docs/orgmode/tutorial.org",
-        "That table is the one captured when =load-image= was defined.",
+        "=load-image= keeps the table captured when =load-image= was defined.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "That captured table starts as that =:value= entry.",
     ),
     (
         "docs/orgmode/tutorial.org",
         "Replacing the =:value= entry leaves =load-image= on that captured table.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "=(unmarshal image load-image-dict)= reads the current =:value= entry.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -590,7 +656,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
+        "=capnp_janet_lookup_into= on that captured table binds the call.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -610,7 +676,11 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "A struct in that file gets typed readers and builders.",
+        "A scalar, enum, text, data, or struct field gets a reader and a builder.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "An interface field gets 0 readers and 0 builders.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -626,11 +696,27 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "A list adds a helper.",
+        "A list of a scalar, an enum, text, a struct, or a list adds a helper.",
     ),
     (
         "docs/orgmode/tutorial.org",
-        "An interface adds that interface id and its methods.",
+        "A list of an interface adds 1 reader and 0 builders.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "An interface declared in the requested file adds that interface id.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The methods table is added when that interface or a superclass declares a method.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The direct superclass ids are added when that interface declares a superclass.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "That file has 0 interface forms.",
     ),
 )
 

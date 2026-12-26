@@ -2,8 +2,10 @@ capnp/rpc-fail returns true from the handler and from the restorer when type is 
 A negative type returns false from those calls and changes nothing.
 A type above 65535 returns false from those calls and changes nothing.
 It returns false outside those calls and changes nothing.
-capnp/rpc-fail returns false from the fill function passed to capnp/rpc-call when that fill runs outside the handler and the restorer.
-capnp/rpc-fail returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.
+A fill passed to capnp/rpc-call can run outside the handler and the restorer.
+capnp/rpc-fail returns false from that fill.
+capnp/rpc-fail returns true when that fill runs inside the handler or the restorer.
+The type for that true result is 0 through 65535.
 A negative type returns false from that fill and changes nothing.
 A type above 65535 returns false from that fill and changes nothing.
 The Janet return value of that fill function is discarded.
