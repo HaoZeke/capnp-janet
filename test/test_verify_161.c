@@ -684,6 +684,7 @@ static void check_flat_cycle(const char *dir) {
   rc = capnp_dyn_decode_json(d, "Cycle", "{\"v\":1}", 7, &msg, &mn);
   err = capnp_dyn_error(d);
   if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "[(can't stringify) != nullptr]") ||
       !strstr(err, "cyclic JSON flattening detected") ||
       !strstr(err, "flat-cycle.capnp:Cycle"))
     fail("flat-cycle", err && err[0] ? err : "cycle");
@@ -693,6 +694,7 @@ static void check_flat_cycle(const char *dir) {
   rc = capnp_dyn_decode_json(d, "Sibling", "{\"v\":1}", 7, &msg, &mn);
   err = capnp_dyn_error(d);
   if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "[(can't stringify) != nullptr]") ||
       !strstr(err, "cyclic JSON flattening detected") ||
       !strstr(err, "flat-cycle.capnp:Sibling"))
     fail("flat-cycle", err && err[0] ? err : "sibling");
@@ -702,6 +704,7 @@ static void check_flat_cycle(const char *dir) {
   rc = capnp_dyn_decode_json(d, "Dep", "{\"v\":1}", 7, &msg, &mn);
   err = capnp_dyn_error(d);
   if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "[(can't stringify) != nullptr]") ||
       !strstr(err, "cyclic JSON flattening detected") ||
       !strstr(err, "flat-cycle.capnp:DepItem"))
     fail("flat-cycle", err && err[0] ? err : "dep");
@@ -831,6 +834,67 @@ static void check_flat_union_chain(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* flat-more.bin is 1 request.
+ * Use holds Wrap(Wrap(Box)). The parameter is flattened.
+ * Clash flattens 2 structs that both expose v.
+ * BadList flattens a list.
+ * Cap'n Proto 1.6.1 keeps v, rejects the shared name, and rejects the list. */
+static void check_flat_more(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL, *msg = NULL;
+  size_t n = 0, mn = 0;
+  capnp_dyn_t *d = NULL;
+  const char *err;
+  const char *use_json = "{\"w\":{\"v\":1}}";
+  int rc;
+  snprintf(path, sizeof(path), "%s/flat-more.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("flat-more", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  rc = capnp_dyn_decode_json(d, "Use", use_json, strlen(use_json), &msg, &mn);
+  if (rc != CAPNP_OK || mn == 0)
+    fail("flat-more", capnp_dyn_error(d));
+  else {
+    capnp_message_t m;
+    capnp_ptr_t root;
+    char *json = NULL;
+    size_t jn = 0;
+    memset(&m, 0, sizeof(m));
+    if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK ||
+        capnp_root(&m, &root) != CAPNP_OK ||
+        capnp_dyn_encode_json_short(d, "Use", &root, &json, &jn) != CAPNP_OK ||
+        !json || strcmp(json, use_json) != 0)
+      fail("flat-more", json ? json : "use");
+    free(json);
+    capnp_message_free(&m);
+  }
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  rc = capnp_dyn_decode_json(d, "Clash", "{\"v\":1}", 7, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "flattened members have the same name and are not mutually "
+                   "exclusive"))
+    fail("flat-more", err && err[0] ? err : "clash");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  rc = capnp_dyn_decode_json(d, "BadList", "{}", 2, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "only struct types can be flattened") ||
+      !strstr(err, "fieldName = xs") ||
+      !strstr(err, "flat-more.capnp:BadList"))
+    fail("flat-more", err && err[0] ? err : "list");
+  free(msg);
+  capnp_dyn_free(d);
+}
+
 /* flat-brand.bin is 1 request.
  * Hold flattens Box(Hold), and Box flattens its parameter.
  * Cap'n Proto 1.6.1 rejects {"v":1} and writes 0 bytes.
@@ -916,5 +980,6 @@ int main(int argc, char **argv) {
   check_flat_cycle(dir);
   check_flat_union_chain(dir);
   check_flat_brand(dir);
+  check_flat_more(dir);
   return g_fail ? 1 : 0;
 }
