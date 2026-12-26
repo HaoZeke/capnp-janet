@@ -1,0 +1,7 @@
+offset-ok.bin	Ok	(x = 1)	ok	000000000200000000000000010000000100000000000000
+offset-wrap.bin	Bad	(x = 1)	err
+void-max.bin	VoidMax	()	ok	0000000001000000fcffffff00000000
+disc-wrap.bin	DiscBad	(a = void)	err
+group-mis-outer.bin	Outer	(g = (x = 1))	err
+group-mis-group.bin	Outer	(g = (x = 1))	err
+group-nest.bin	Outer	(mid = (inner = (x = 7)))	ok	00000000040000000000000003000000000000000000000000000000000000000700000000000000

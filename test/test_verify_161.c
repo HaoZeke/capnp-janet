@@ -1,0 +1,296 @@
+/* Independent check of the Cap'n Proto 1.6.1 cutoffs.
+ *
+ * Schema rows in fixtures/verify161/expect.txt were produced by
+ * scripts/verify_161_oracle.cc against C++ 1.6.1. Text and JSON rows
+ * are the lexer and JsonCodec limits measured with that same release:
+ * 64 bare groups encode, 65 is a parse error, a leaf under 63 groups
+ * is a parse error, and JSON depth 64 is a parse error while 63 nested
+ * lists are a type error.
+ */
+#include <capnp-janet/capnp_dyn.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_fail;
+
+static void fail(const char *name, const char *why) {
+  fprintf(stderr, "%s FAIL %s\n", name, why ? why : "");
+  g_fail = 1;
+}
+
+static int read_file(const char *path, uint8_t **out, size_t *n) {
+  FILE *fp = fopen(path, "rb");
+  long sz;
+  uint8_t *p;
+  if (!fp)
+    return -1;
+  if (fseek(fp, 0, SEEK_END) != 0) {
+    fclose(fp);
+    return -1;
+  }
+  sz = ftell(fp);
+  if (sz < 0) {
+    fclose(fp);
+    return -1;
+  }
+  rewind(fp);
+  p = (uint8_t *)malloc((size_t)sz + 1u);
+  if (!p) {
+    fclose(fp);
+    return -1;
+  }
+  if (fread(p, 1, (size_t)sz, fp) != (size_t)sz) {
+    free(p);
+    fclose(fp);
+    return -1;
+  }
+  fclose(fp);
+  p[sz] = 0;
+  *out = p;
+  *n = (size_t)sz;
+  return 0;
+}
+
+static int parse_hex(const char *hex, uint8_t **out, size_t *n) {
+  size_t len = strlen(hex);
+  size_t i;
+  uint8_t *p;
+  if (len % 2u)
+    return -1;
+  p = (uint8_t *)malloc(len / 2u + 1u);
+  if (!p)
+    return -1;
+  for (i = 0; i < len; i += 2u) {
+    unsigned v = 0;
+    if (sscanf(hex + i, "%2x", &v) != 1) {
+      free(p);
+      return -1;
+    }
+    p[i / 2u] = (uint8_t)v;
+  }
+  *out = p;
+  *n = len / 2u;
+  return 0;
+}
+
+static void check_row(const char *dir, const char *file, const char *type,
+                      const char *text, const char *kind, const char *hex) {
+  char path[512];
+  uint8_t *req = NULL;
+  uint8_t *msg = NULL;
+  uint8_t *want = NULL;
+  size_t rn = 0, mn = 0, wn = 0;
+  capnp_dyn_t *d = NULL;
+  int rc;
+  snprintf(path, sizeof(path), "%s/%s", dir, file);
+  if (read_file(path, &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+    fail(file, "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  rc = capnp_dyn_decode_text(d, type, text, strlen(text), &msg, &mn);
+  if (strcmp(kind, "err") == 0) {
+    if (rc == CAPNP_OK)
+      fail(file, "accepted");
+  } else if (rc != CAPNP_OK) {
+    fail(file, capnp_dyn_error(d));
+  } else if (parse_hex(hex, &want, &wn) || mn != wn || !msg ||
+             memcmp(msg, want, wn) != 0) {
+    fail(file, "wire");
+  }
+  free(want);
+  free(msg);
+  capnp_dyn_free(d);
+}
+
+static void check_expect(const char *dir) {
+  char path[512];
+  uint8_t *buf = NULL;
+  size_t n = 0;
+  char *p, *line;
+  snprintf(path, sizeof(path), "%s/expect.txt", dir);
+  if (read_file(path, &buf, &n)) {
+    fail("expect", "read");
+    return;
+  }
+  p = (char *)buf;
+  while (p && *p) {
+    char *file, *type, *text, *kind, *hex, *tab;
+    line = p;
+    p = strchr(p, '\n');
+    if (p)
+      *p++ = 0;
+    if (!line[0] || line[0] == '#')
+      continue;
+    file = line;
+    tab = strchr(line, '\t');
+    if (!tab)
+      break;
+    *tab = 0;
+    type = tab + 1;
+    tab = strchr(type, '\t');
+    if (!tab)
+      break;
+    *tab = 0;
+    text = tab + 1;
+    tab = strchr(text, '\t');
+    if (!tab)
+      break;
+    *tab = 0;
+    kind = tab + 1;
+    tab = strchr(kind, '\t');
+    if (tab) {
+      *tab = 0;
+      hex = tab + 1;
+    } else {
+      hex = "";
+    }
+    if (!file || !type || !text || !kind) {
+      fail("expect", "row");
+      break;
+    }
+    check_row(dir, file, type, text, kind, hex);
+  }
+  free(buf);
+}
+
+static char *wrap(char open, char close, int n, const char *leaf) {
+  size_t leaf_n = leaf ? strlen(leaf) : 0;
+  size_t total = (size_t)n * 2u + leaf_n + 1u;
+  char *s = (char *)malloc(total);
+  int i;
+  if (!s)
+    return NULL;
+  for (i = 0; i < n; i++)
+    s[i] = open;
+  if (leaf_n)
+    memcpy(s + n, leaf, leaf_n);
+  for (i = 0; i < n; i++)
+    s[n + (int)leaf_n + i] = close;
+  s[total - 1u] = 0;
+  return s;
+}
+
+static int is_parse(const char *err) {
+  return err && (strncmp(err, "text:", 5) == 0 || strncmp(err, "json:", 5) == 0);
+}
+
+static void check_decode(capnp_dyn_t *d, const char *name, const char *type,
+                         int json, const char *text, int want_ok,
+                         int want_parse) {
+  uint8_t *msg = NULL;
+  size_t n = 0;
+  int rc = json ? capnp_dyn_decode_json(d, type, text, strlen(text), &msg, &n)
+                : capnp_dyn_decode_text(d, type, text, strlen(text), &msg, &n);
+  const char *err = capnp_dyn_error(d);
+  if (want_ok) {
+    if (rc != CAPNP_OK)
+      fail(name, err && err[0] ? err : "rejected");
+  } else if (rc == CAPNP_OK) {
+    fail(name, "accepted");
+  } else if (want_parse) {
+    if (!is_parse(err))
+      fail(name, err && err[0] ? err : "not a parse error");
+  } else if (is_parse(err)) {
+    fail(name, err);
+  }
+  free(msg);
+}
+
+static void check_nest(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  char *s;
+  int i;
+  snprintf(path, sizeof(path), "%s/nest.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("nest", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  s = wrap('(', ')', 64, NULL);
+  check_decode(d, "bare64", "Box", 0, s, 1, 0);
+  free(s);
+  s = wrap('(', ')', 65, NULL);
+  check_decode(d, "bare65", "Box", 0, s, 0, 1);
+  free(s);
+  s = wrap('(', ')', 4000, NULL);
+  check_decode(d, "bare4000", "Box", 0, s, 0, 1);
+  free(s);
+  {
+    char *inner = wrap('(', ')', 62, "1");
+    char *text = (char *)malloc(strlen(inner) + 8u);
+    snprintf(text, strlen(inner) + 8u, "(v = %s)", inner);
+    check_decode(d, "paren62", "Scal", 0, text, 1, 0);
+    free(text);
+    free(inner);
+    inner = wrap('(', ')', 63, "1");
+    text = (char *)malloc(strlen(inner) + 8u);
+    snprintf(text, strlen(inner) + 8u, "(v = %s)", inner);
+    check_decode(d, "paren63", "Scal", 0, text, 0, 1);
+    free(text);
+    free(inner);
+  }
+  {
+    char *inner = wrap('[', ']', 62, "1");
+    char *text = (char *)malloc(strlen(inner) + 10u);
+    snprintf(text, strlen(inner) + 10u, "(xs = %s)", inner);
+    check_decode(d, "brack62", "Scal", 0, text, 0, 0);
+    free(text);
+    free(inner);
+    inner = wrap('[', ']', 63, "1");
+    text = (char *)malloc(strlen(inner) + 10u);
+    snprintf(text, strlen(inner) + 10u, "(xs = %s)", inner);
+    check_decode(d, "brack63", "Scal", 0, text, 0, 1);
+    free(text);
+    free(inner);
+  }
+  s = (char *)malloc(64u * 8u);
+  s[0] = 0;
+  strcpy(s, "()");
+  for (i = 1; i < 64; i++) {
+    char *next = (char *)malloc(strlen(s) + 8u);
+    snprintf(next, strlen(s) + 8u, "(v = %s)", s);
+    free(s);
+    s = next;
+  }
+  check_decode(d, "box64", "Box", 0, s, 1, 0);
+  {
+    char *next = (char *)malloc(strlen(s) + 8u);
+    snprintf(next, strlen(s) + 8u, "(v = %s)", s);
+    free(s);
+    s = next;
+  }
+  check_decode(d, "box65", "Box", 0, s, 0, 1);
+  free(s);
+  {
+    char *inner = wrap('[', ']', 63, "1");
+    char *text = (char *)malloc(strlen(inner) + 12u);
+    snprintf(text, strlen(inner) + 12u, "{\"xs\": %s}", inner);
+    check_decode(d, "json63", "Scal", 1, text, 0, 0);
+    free(text);
+    free(inner);
+    inner = wrap('[', ']', 64, "1");
+    text = (char *)malloc(strlen(inner) + 12u);
+    snprintf(text, strlen(inner) + 12u, "{\"xs\": %s}", inner);
+    check_decode(d, "json64", "Scal", 1, text, 0, 1);
+    free(text);
+    free(inner);
+  }
+  capnp_dyn_free(d);
+}
+
+int main(int argc, char **argv) {
+  const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
+  check_expect(dir);
+  check_nest(dir);
+  return g_fail ? 1 : 0;
+}

@@ -364,6 +364,17 @@ test_dyn = executable(
   include_directories: test_inc,
   dependencies: dyn_deps,
 )
+test_verify_161 = executable(
+  'test_verify_161',
+  'test/test_verify_161.c',
+  include_directories: test_inc,
+  dependencies: dyn_deps,
+)
+test(
+  'verify_161',
+  test_verify_161,
+  args: [meson.project_source_root() / 'test/fixtures/verify161'],
+)
 
 # Linked from the objects so the test can count capnp_list_get_struct.
 test_schema_parity = executable(
