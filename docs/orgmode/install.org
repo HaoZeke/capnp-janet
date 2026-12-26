@@ -18,7 +18,7 @@ The script's shebang is =janet=, so =janet= has to be on =PATH=.
 =janet --install= writes into =(dyn :syspath)=.
 Set =JANET_PATH= to 1 directory and that directory becomes =(dyn :syspath)=.
 When =JANET_PATH= lists more than 1 directory, Janet 1.38 through 1.41 store the last entry in =(dyn :syspath)=.
-Janet 1.42 stores the first entry.
+Janet 1.42 and later store the first entry.
 Janet searches every entry. A module only in the compiled-in directory is absent from that search.
 Leave =JANET_PATH= unset for a writable compiled-in directory.
 For a read-only compiled-in directory, set =JANET_PATH= and keep it for later imports.
