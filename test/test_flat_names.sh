@@ -411,3 +411,47 @@ short_match "$work/disc.capnp" Foo "$(cat "$work/disc.capnp.json")"
 short_match "$work/enum.capnp" H "$(cat "$work/enum.capnp.json")"
 short_match "$work/val.capnp" Foo "$(cat "$work/val.capnp.json")"
 short_match "$work/tag.capnp" Foo "$(cat "$work/tag.capnp.json")"
+
+# p4 locks a $Json.name of 120 characters on enumerant red.
+# An enumerant name of 96 characters is the row from the alternate heap patch.
+e96=$(python3 -c 'print("e"*96)')
+cat >"$work/enum96.capnp" <<EOF
+@0xe4a8c0ffee260071;
+using Json = import "/capnp/compat/json.capnp";
+enum Color { ${e96} @0; blue @1; }
+struct Hold { c @0 :Color; }
+EOF
+short_match "$work/enum96.capnp" Hold "{\"c\":\"${e96}\"}"
+
+# A type parameter name of 96 characters stays the full text.
+# Cap'n Proto 1.6.1 keeps that name. The flattened leaf is v.
+p96=$(python3 -c 'print("P"*96)')
+cat >"$work/param96.capnp" <<EOF
+@0xe4a8c0ffee260072;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(${p96}) { inner @0 :${p96} \$Json.flatten(); }
+struct Hold { w @0 :Wrap(Leaf) \$Json.flatten(); }
+EOF
+short_match "$work/param96.capnp" Hold '{"v":1}'
+
+# 10 flattened Wrap structs used to leave the parameter as AnyPointer.
+# 15 used to stop in the schema size walk. Cap'n Proto 1.6.1 writes the leaf.
+cat >"$work/chain.capnp" <<'EOF'
+@0xe4a8c0ffee260073;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T $Json.flatten(); }
+EOF
+nest() {
+  local n=$1 typ=Leaf
+  local i=0
+  while [[ $i -lt $n ]]; do
+    typ="Wrap(${typ})"
+    i=$((i + 1))
+  done
+  printf '%s' "$typ"
+}
+short_match "$work/chain.capnp" "$(nest 10)" '{"v":1}'
+short_match "$work/chain.capnp" "$(nest 15)" '{"v":1}'
+short_match "$work/chain.capnp" "$(nest 48)" '{"v":1}'

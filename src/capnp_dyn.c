@@ -161,7 +161,9 @@ typedef struct {
   uint32_t cap;
   dyn_field_t *fields;
   uint32_t nparams;
-  char (*params)[96];
+  /* A type parameter name is the full text.
+   * A 96 byte array kept 95 bytes. */
+  char **params;
   disc_opts_t disc_opts;
   capnp_ptr_t node_ptr;
 } dyn_struct_t;
@@ -651,6 +653,17 @@ static void release_fields(dyn_struct_t *st) {
   st->cap = 0;
 }
 
+static void free_param_names(dyn_struct_t *st) {
+  uint32_t i;
+  if (!st || !st->params)
+    return;
+  for (i = 0; i < st->nparams; i++)
+    free(st->params[i]);
+  free(st->params);
+  st->params = NULL;
+  st->nparams = 0;
+}
+
 /* Drop the struct just added by load_struct_node. Sibling nodes stay. */
 static void drop_last_struct(capnp_dyn_t *d) {
   dyn_struct_t *st;
@@ -660,7 +673,7 @@ static void drop_last_struct(capnp_dyn_t *d) {
   release_fields(st);
   free(st->disc_opts.name);
   free(st->disc_opts.value_name);
-  free(st->params);
+  free_param_names(st);
   memset(st, 0, sizeof(*st));
 }
 
@@ -1096,15 +1109,17 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   if (params.kind == CAPNP_PK_LIST) {
     uint32_t np = capnp_list_len(&params);
     if (np > 0) {
-      st->params = (char (*)[96])calloc(np, sizeof(*st->params));
+      st->params = (char **)calloc(np, sizeof(*st->params));
       if (!st->params)
         return CAPNP_ERR_ALLOC;
       st->nparams = np;
       for (i = 0; i < np; i++) {
         capnp_ptr_t p;
-        if (capnp_list_getp(&params, i, &p) == CAPNP_OK)
-          snprintf(st->params[i], sizeof(st->params[i]), "%s",
-                   node_text(&p, 0));
+        if (capnp_list_getp(&params, i, &p) != CAPNP_OK)
+          continue;
+        st->params[i] = name_dup(node_text(&p, 0));
+        if (!st->params[i])
+          return CAPNP_ERR_ALLOC;
       }
     }
   }
@@ -2523,7 +2538,7 @@ void capnp_dyn_free(capnp_dyn_t *d) {
     release_fields(&d->structs[i]);
     free(d->structs[i].disc_opts.name);
     free(d->structs[i].disc_opts.value_name);
-    free(d->structs[i].params);
+    free_param_names(&d->structs[i]);
   }
   for (i = 0; i < d->nenums; i++)
     free_enum_vals(&d->enums[i]);
