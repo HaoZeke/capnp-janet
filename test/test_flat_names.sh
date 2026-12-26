@@ -141,6 +141,66 @@ if ! grep -F "type already has a different registered handler" "$work/jv-ora.err
   exit 1
 fi
 
+# The annotated Json.Value handler is stored before its dependency runs.
+# A later repeated name is inserted row already exists in table.
+# An earlier field named array is flattened members.
+# A cycle after the flattened Json.Value stays a cycle.
+cat >"$work/jv-order.capnp" <<'EOF'
+@0xe4a8c0ffee260074;
+using Json = import "/capnp/compat/json.capnp";
+struct Late {
+  j @0 :Json.Value $Json.flatten();
+  array @1 :Int32;
+}
+struct Early {
+  array @0 :Int32;
+  j @1 :Json.Value $Json.flatten();
+}
+struct Hold {
+  j @0 :Json.Value $Json.flatten();
+  n @1 :Hold $Json.flatten();
+}
+struct Inner {
+  v @0 :Int32;
+  v2 @1 :Int32 $Json.name("v");
+}
+struct Dep {
+  n @0 :Inner;
+  j @1 :Json.Value $Json.flatten();
+}
+EOF
+ora_err() {
+  local typ=$1 json=$2 needle=$3
+  printf '%s' "$json" | capnp convert -I"$CAPNP_INC" --no-standard-import \
+    json:binary "$work/jv-order.capnp" "$typ" >"$work/ora.bin" 2>"$work/ora.err" || true
+  if [[ -s $work/ora.bin ]]; then
+    echo "flat-names $typ oracle wrote bytes" >&2
+    exit 1
+  fi
+  if ! grep -F "$needle" "$work/ora.err" >/dev/null; then
+    echo "flat-names $typ oracle" >&2
+    cat "$work/ora.err" >&2
+    exit 1
+  fi
+}
+reject "$work/jv-order.capnp" Late '{}' "inserted row already exists in table"
+if grep -F "different registered handler" "$work/got.txt" >/dev/null; then
+  echo "flat-names Late reported the handler" >&2
+  exit 1
+fi
+ora_err Late '{}' "inserted row already exists in table"
+reject "$work/jv-order.capnp" Early '{}' \
+  "flattened members have the same name and are not mutually exclusive"
+ora_err Early '{}' "flattened members have the same name and are not mutually exclusive"
+reject "$work/jv-order.capnp" Hold '{}' "cyclic JSON flattening detected"
+if grep -F "different registered handler" "$work/got.txt" >/dev/null; then
+  echo "flat-names Hold reported the handler" >&2
+  exit 1
+fi
+ora_err Hold '{}' "cyclic JSON flattening detected"
+reject "$work/jv-order.capnp" Dep '{}' "inserted row already exists in table"
+ora_err Dep '{}' "inserted row already exists in table"
+
 cat >"$work/flat-repeat.capnp" <<'EOF'
 @0xe4a8c0ffee260041;
 using Json = import "/capnp/compat/json.capnp";

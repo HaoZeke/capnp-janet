@@ -5701,7 +5701,10 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
 /* 0 on no edge, -1 on allocation failure.
  * immediate is 1 for a group or a flattened struct.
  * depend is 1 for a struct read after the handler is stored.
- * Json.Value keeps the special handler and adds 0 edges. */
+ * A flattened Json.Value is 1 annotated handler.
+ * Its List(Value) field is a dependency of that handler.
+ * The special handler conflicts with that dependency, after this
+ * handler's fields have been recorded. */
 static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
                           const brand_env_t *env, dyn_struct_t **sub,
                           brand_env_t *sub_brand, int *immediate, int *depend) {
@@ -5732,7 +5735,7 @@ static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
     return 0;
   }
   *sub = find_struct_id(d, ft.type_id);
-  if (!*sub || (*sub)->id == JSON_VALUE_TYPE_ID) {
+  if (!*sub) {
     free_rtype(&ft);
     return 0;
   }
@@ -6048,16 +6051,6 @@ static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
       memset(&ft.brand, 0, sizeof(ft.brand));
       free_rtype(&ft);
     }
-    /* Json.Value keeps the special handler.
-     * A flattened Json.Value asks for a second handler.
-     * Cap'n Proto 1.6.1 reports that the type already has a different handler.
-     * The byte count is 0. */
-    if (sub->id == JSON_VALUE_TYPE_ID) {
-      dyn_set_err(d, "expected existing == replacement; "
-                     "type already has a different registered handler");
-      free_brand_env(&child_brand);
-      return -1;
-    }
     if (!flat_name_find(cache, sub, &child_brand)) {
       int cr = flat_names_build(d, sub, &child_brand, cache, stack);
       if (cr) {
@@ -6190,6 +6183,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   flat_name_cache_t ncache;
   uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0, qh = 0;
   dyn_struct_t *hit = NULL;
+  int json_value_annotated = 0;
   int rc = 0;
 
   memset(&ncache, 0, sizeof(ncache));
@@ -6220,6 +6214,20 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
       flat_cyc_node_t item = queue[qh];
       memset(&queue[qh], 0, sizeof(queue[qh]));
       qh++;
+      /* The annotated handler is stored before this dependency runs.
+       * handleByAnnotation then registers the special handler.
+       * A plain Json.Value field never stored that annotated handler. */
+      if (item.st && item.st->id == JSON_VALUE_TYPE_ID) {
+        if (json_value_annotated) {
+          dyn_set_err(d, "expected existing == replacement; "
+                         "type already has a different registered handler");
+          free_brand_env(&item.brand);
+          rc = -1;
+          break;
+        }
+        free_brand_env(&item.brand);
+        continue;
+      }
       if (!item.st || cyc_has(done, ndone, item.st, &item.brand)) {
         free_brand_env(&item.brand);
         continue;
@@ -6365,6 +6373,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           break;
         }
       }
+      if (fr->st && fr->st->id == JSON_VALUE_TYPE_ID)
+        json_value_annotated = 1;
       if (cyc_grow(&done, &dcap, ndone + 1u)) {
         rc = -2;
         break;
