@@ -91,3 +91,47 @@
 (assert (= (length (capnp/text-view empty-msg 0)) 0) "empty text view")
 (assert (= (capnp/get-text empty-msg 0) "") "empty owned text")
 (assert (= (length (capnp/data-view empty-msg 1)) 0) "empty data view")
+
+(defn panics? [f]
+  (not (get (protect (f)) 0)))
+
+(defn bool-numbers [values]
+  (def b (capnp/new-builder))
+  (def root (capnp/init-root b 0 1))
+  (capnp/set-list-bool root 0 values)
+  (capnp/finish-builder b))
+
+(defn bool-bytes [buf &opt n]
+  (def b (capnp/new-builder))
+  (def root (capnp/init-root b 0 1))
+  (if n
+    (capnp/list-bytes root 0 :bool buf n)
+    (capnp/list-bytes root 0 :bool buf))
+  (capnp/finish-builder b))
+
+(def three @[true false true])
+(def from-bools (bool-numbers three))
+(def blist (capnp/getp (capnp/root (capnp/message-view-buffer from-bools)) 0))
+(assert (= 3 (capnp/list-len blist)) "3 bools")
+(def braw (capnp/list-bytes blist))
+(assert (= :buffer (type braw)) "list-bytes returns a buffer")
+(assert (= 1 (length braw)) "3 bools are 1 byte")
+(assert (= 5 (braw 0)) "bits 0 and 2")
+(assert (panics? (fn [] (bool-bytes braw))) "bool write needs a count")
+(def round (bool-bytes braw (capnp/list-len blist)))
+(assert (= (string from-bools) (string round)) "bool round trip")
+(def masked (bool-bytes @"\xff" 3))
+(def mlist (capnp/getp (capnp/root (capnp/message-view-buffer masked)) 0))
+(assert (= 3 (capnp/list-len mlist)) "masked length")
+(assert (= 7 ((capnp/list-bytes mlist) 0)) "unused high bits cleared")
+(assert (= (string masked) (string (bool-numbers @[true true true])))
+        "masked bits match 3 numbers")
+(def wide (buffer/new-filled 16 9))
+(capnp/list-bytes blist wide)
+(assert (= 1 (length wide)) "dest length becomes the payload")
+(def odd (capnp/new-builder))
+(def odd-root (capnp/init-root odd 0 1))
+(assert (panics? (fn [] (capnp/list-bytes odd-root 0 :u16 @"\x01")))
+        "odd u16 length")
+(assert (= odd-root (capnp/list-bytes odd-root 0 :u8 @"ab"))
+        "write returns the body")

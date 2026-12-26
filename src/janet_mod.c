@@ -1601,9 +1601,8 @@ static Janet cfun_list_bytes(int32_t argc, Janet *argv) {
     if (argc == 5) {
       nitems = janet_getuinteger(argv, 4);
     } else if (esize == CAPNP_SZ_BIT) {
-      if ((size_t)bytes.len > UINT32_MAX / 8u)
-        janet_panicf("%s: list is too large", where);
-      nitems = (uint32_t)bytes.len * 8u;
+      /* 1 byte holds 8 elements, so the byte length is not the count. */
+      janet_panicf("%s: a bool list needs an element count", where);
     } else if (width == 0 || (size_t)bytes.len % width != 0 ||
                (size_t)bytes.len / width > UINT32_MAX) {
       janet_panicf("%s: buffer length is not a multiple of the element width",
@@ -3053,12 +3052,14 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/list-get-f64 list index &opt default)"},
     {"list-bytes", cfun_list_bytes,
      "(capnp/list-bytes list &opt dest)\n\n"
-     "Copy a primitive list into a buffer of raw little-endian bytes. "
-     "dest, when passed, is overwritten.\n\n"
+     "Return a buffer of the raw little-endian bytes. dest, when passed, "
+     "must be a buffer, and its length becomes the payload size.\n\n"
      "(capnp/list-bytes body pointer-index kind bytes &opt count)\n\n"
-     "Write that buffer. kind is :bool, :i8, :u8, :i16, :u16, :i32, :u32, "
-     ":i64, :u64, :f32, or :f64. A bool buffer is packed least-significant "
-     "bit first."},
+     "Write that buffer and return the body. kind is :bool, :i8, :u8, "
+     ":i16, :u16, :i32, :u32, :i64, :u64, :f32, or :f64. count is the "
+     "element count. A bool list requires count, because 1 byte holds 8 "
+     "elements. Other kinds infer count when the byte length is a multiple "
+     "of the width. Bits are packed least-significant bit first."},
     {"new-builder", cfun_new_builder,
      "(capnp/new-builder &opt first-segment-words)\n\n"
      "Create a growable message arena."},
