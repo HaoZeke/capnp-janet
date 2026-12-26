@@ -906,6 +906,62 @@ match "$work/disc-name.capnp" UOk '{"tag":"a","x":1}'
 match "$work/disc-name.capnp" UShare '{"tag":"b","x":2}'
 match "$work/disc-name.capnp" UKeep '{"a":1,"tag":"b","v":2}'
 
+# A non-flattened union has no default tag name.
+# The field name is that default only after flatten.
+json_same() {
+  local src=$1 typ=$2 json=$3
+  compile "$src"
+  "$helper" "$work/req.bin" "$typ" "$json" "$work/lib.json" short >"$work/got.txt"
+  local rc
+  rc=$(awk '/^rc /{print $2}' "$work/got.txt")
+  if [[ $rc != 0 ]]; then
+    echo "flat-names $typ short rc $rc" >&2
+    cat "$work/got.txt" >&2
+    exit 1
+  fi
+  printf '%s' "$json" | capnp convert -I"$CAPNP_INC" --no-standard-import \
+    json:binary "$src" "$typ" >"$work/ora.bin"
+  capnp convert -I"$CAPNP_INC" --no-standard-import \
+    binary:json "$src" "$typ" <"$work/ora.bin" >"$work/ora.json"
+  python3 - "$typ" "$work/ora.json" "$work/lib.json" <<'PY'
+import json, sys
+typ, ora, lib = sys.argv[1:]
+a = json.dumps(json.load(open(ora)), separators=(",", ":"), ensure_ascii=False)
+b = json.dumps(json.load(open(lib)), separators=(",", ":"), ensure_ascii=False)
+if a != b:
+    sys.stderr.write("flat-names %s json %s != %s\n" % (typ, b, a))
+    raise SystemExit(1)
+PY
+}
+cat >"$work/bare-union.capnp" <<'EOF'
+@0xe4a8c0ffee2600e8;
+using Json = import "/capnp/compat/json.capnp";
+struct Bare {
+  x @0 :Int32;
+  u :union $Json.discriminator(valueName = "v") {
+    a @1 :Int32;
+    b @2 :Text;
+  }
+}
+struct Named {
+  x @0 :Int32;
+  u :union $Json.discriminator(name = "tag", valueName = "v") {
+    a @1 :Int32;
+    b @2 :Text;
+  }
+}
+struct FlatU {
+  u :union $Json.flatten() $Json.discriminator() {
+    a @0 :Int32;
+    b @1 :Text;
+  }
+  z @2 :Int32;
+}
+EOF
+json_same "$work/bare-union.capnp" Bare '{"x":1,"u":{"v":5}}'
+json_same "$work/bare-union.capnp" Named '{"x":1,"u":{"tag":"a","v":4}}'
+json_same "$work/bare-union.capnp" FlatU '{"u":"b","b":"q","z":1}'
+
 # Flattened Wrap structs inside Hold.
 # Cap'n Proto 1.6.1 writes 112, 144, 152, 416, and 520 bytes.
 # The counts are 10, 14, 15, 48, and 61.

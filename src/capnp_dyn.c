@@ -5630,7 +5630,10 @@ static int encode_json_field_item(buf_t *b, capnp_dyn_t *d,
     dyn_struct_t *g = find_struct_id(d, f->group_id);
     if (!g)
       return buf_str(b, "{}");
-    return encode_json_struct(b, d, g, &item->env, s, &f->sub_disc, f->name,
+    /* A group that is not flattened has no default tag name.
+     * The field name is that default only after $Json.flatten.
+     * The flattened walk passes the field name itself. */
+    return encode_json_struct(b, d, g, &item->env, s, &f->sub_disc, NULL,
                               indent, multiline, 1, pretty, depth + 1);
   }
   if (resolve_field_type(d, f, &item->env, &ft))
