@@ -95,7 +95,8 @@ With =build-janet= on =JANET_PATH=:
            (codegen-features/CodegenFeatures-get-count decoded)))
 #+end_src
 
-The program prints -70001.
+The =assert= form exits 0.
+The console command prints -70001.
 
 #+begin_src console
 $ pixi run -e janet -- env JANET_PATH=build-janet janet -e '(import capnp) (import codegen-features) (def builder (capnp/new-builder)) (def root (codegen-features/CodegenFeatures-init-root builder)) (codegen-features/CodegenFeatures-set-count root -70001) (def decoded (:root (capnp/message-from-buffer (capnp/finish-builder builder)))) (print (codegen-features/CodegenFeatures-get-count decoded))'
