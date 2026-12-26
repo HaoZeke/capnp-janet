@@ -515,3 +515,36 @@ nest() {
 short_match "$work/chain.capnp" "$(nest 10)" '{"v":1}'
 short_match "$work/chain.capnp" "$(nest 15)" '{"v":1}'
 short_match "$work/chain.capnp" "$(nest 48)" '{"v":1}'
+
+# A flattened name on a non-flattened arm is the flatten handler assert.
+# The same name with no tag stays ignored. The flattened arm still decodes.
+cat >"$work/arm.capnp" <<'EOF'
+@0xe4a8c0ffee260075;
+using Json = import "/capnp/compat/json.capnp";
+struct Box { v @0 :Int32; }
+struct U $Json.discriminator("tag") {
+  union {
+    a @0 :Box $Json.flatten();
+    b @1 :Int32;
+  }
+}
+EOF
+reject "$work/arm.capnp" U '{"tag":"b","b":1,"v":9}' \
+  "expected fields[variant.getIndex()].flattenHandler != nullptr"
+printf '%s' '{"tag":"b","b":1,"v":9}' | capnp convert -I"$CAPNP_INC" \
+  --no-standard-import json:binary "$work/arm.capnp" U >"$work/ora.bin" \
+  2>"$work/ora.err" || true
+if [[ -s $work/ora.bin ]]; then
+  echo "flat-names arm oracle wrote bytes" >&2
+  exit 1
+fi
+if ! grep -F "flattenHandler != nullptr" "$work/ora.err" >/dev/null; then
+  echo "flat-names arm oracle" >&2
+  cat "$work/ora.err" >&2
+  exit 1
+fi
+reject "$work/arm.capnp" U '{"v":9,"tag":"b"}' \
+  "expected fields[variant.getIndex()].flattenHandler != nullptr"
+match "$work/arm.capnp" U '{"v":9}'
+match "$work/arm.capnp" U '{"tag":"a","v":4}'
+match "$work/arm.capnp" U '{"tag":"b","b":1}'

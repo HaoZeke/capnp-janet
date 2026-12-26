@@ -9975,7 +9975,11 @@ decode_field_again:
         }
       }
       if (!af || !af->json_flatten) {
-        result = 1;
+        /* json.c++ asserts the active arm's flatten handler.
+         * A flattened name from another arm is not ignored. */
+        dyn_set_err(d, "expected fields[variant.getIndex()].flattenHandler "
+                       "!= nullptr");
+        result = -1;
         goto decode_field_out;
       }
       sub_key = key + strlen(af->flatten_prefix);
