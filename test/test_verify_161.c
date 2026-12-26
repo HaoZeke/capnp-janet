@@ -181,6 +181,25 @@ static char *wrap(char open, char close, int n, const char *leaf) {
   return s;
 }
 
+static char *wrap_str(const char *open, const char *close, int n,
+                      const char *leaf) {
+  size_t on = strlen(open), cn = strlen(close), ln = strlen(leaf);
+  size_t total = (size_t)n * (on + cn) + ln + 1u;
+  char *s = (char *)malloc(total);
+  char *p = s;
+  int i;
+  if (!s)
+    return NULL;
+  for (i = 0; i < n; i++, p += on)
+    memcpy(p, open, on);
+  memcpy(p, leaf, ln);
+  p += ln;
+  for (i = 0; i < n; i++, p += cn)
+    memcpy(p, close, cn);
+  *p = 0;
+  return s;
+}
+
 static int is_parse(const char *err) {
   return err && (strncmp(err, "text:", 5) == 0 || strncmp(err, "json:", 5) == 0);
 }
@@ -294,9 +313,44 @@ static void check_nest(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* union-chain.bin is `capnp compile -o-` of
+ * struct Node { u :union { leaf @0 :Void; next @1 :Node; } }.
+ * Each level is 2 parentheses or 2 JSON objects. Cap'n Proto 1.6.1
+ * decodes 31 levels in text and in JSON, and 32 levels are a parse error.
+ * A struct inside a union group is 1 step, as in text. */
+static void check_union_chain(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  char *s;
+  snprintf(path, sizeof(path), "%s/union-chain.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("union-chain", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  s = wrap_str("(u = (next = ", "))", 31, "()");
+  check_decode(d, "union-text31", "Node", 0, s, 1, 0);
+  free(s);
+  s = wrap_str("(u = (next = ", "))", 32, "()");
+  check_decode(d, "union-text32", "Node", 0, s, 0, 1);
+  free(s);
+  s = wrap_str("{\"u\": {\"next\": ", "}}", 31, "{}");
+  check_decode(d, "union-json31", "Node", 1, s, 1, 0);
+  free(s);
+  s = wrap_str("{\"u\": {\"next\": ", "}}", 32, "{}");
+  check_decode(d, "union-json32", "Node", 1, s, 0, 1);
+  free(s);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
   check_nest(dir);
+  check_union_chain(dir);
   return g_fail ? 1 : 0;
 }

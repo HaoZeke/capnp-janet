@@ -7822,7 +7822,7 @@ static int adopt_json_group(capnp_dyn_t *d, const dyn_struct_t *g,
     return -1;
   if (capnp_builder_scratch_struct(dst->b, g->dwords, g->pwords, &ob))
     return -1;
-  rc = build_struct_from_vnode(d, g, env, v, &ob, 1, depth + 1);
+  rc = build_struct_from_vnode(d, g, env, v, &ob, 1, depth);
   if (!rc)
     rc = adopt_group_body(d, g, lay ? lay : g, env, &ob, g->dwords, dst,
                           depth + 1);
