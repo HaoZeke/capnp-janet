@@ -241,9 +241,10 @@ starts at =max(1, first_words)= and clamps that count to
 =CAPNP_BUILDER_MAX_SEGMENT_WORDS=. An object is placed in its pointer's
 segment when the remaining capacity covers the object. Otherwise the
 requested count includes the 1-word landing pad as its first word, and
-the object goes in a segment that has room or in a new segment. When
-the current segment is already at =max_seg_words=, the landing pad is a
-2-word double far in another segment. =force_single= grows the last segment in place. Wire segment
+the object goes in a segment that has room or in a new segment. A
+2-word double far is the landing pad in another segment. The builder
+writes that pad when the object plus 1 word exceeds =max_seg_words=.
+=force_single= grows the last segment in place. Wire segment
 ids are 0-based. Setters store the bits they are given. A byte inside
 the segment and past the data section returns =CAPNP_OK= and writes
 those bytes. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes
