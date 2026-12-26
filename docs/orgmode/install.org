@@ -3,17 +3,21 @@
 
 * jpm
 
+You install the Janet module with =jpm=. You need a system Janet with
+=jpm= and a C11 compiler.
+
 #+begin_src console
 $ jpm install https://github.com/HaoZeke/capnp-janet.git
 # after it is listed on janet-lang/pkgs:
 $ jpm install capnp
 #+end_src
 
-Then =(import capnp)=. Needs a system Janet with =jpm= and a C11 compiler.
+Then you =(import capnp)=.
 
 * bundle (Janet 1.36+)
 
-Same =project.janet=, via =bundle/init.janet= and =spork/declare-cc=.
+The bundle installer uses the same =project.janet=, through
+=bundle/init.janet= and =spork/declare-cc=. You need =spork=.
 
 #+begin_src console
 $ janet --install .
@@ -30,7 +34,8 @@ $ pixi run test
 
 * Bare Meson
 
-Meson 1.2 or newer. Debian bookworm's apt package is 1.0.1 and cannot configure this tree.
+You need Meson 1.2 or newer. Debian bookworm's apt package is 1.0.1 and
+cannot configure this tree. =meson.build= states the requirement.
 
 #+begin_src console
 $ meson setup build
@@ -38,20 +43,26 @@ $ meson compile -C build
 $ meson test -C build
 #+end_src
 
-Optional Janet module: configure with a =janet= pkg-config package
-visible, or =-Djanet=enabled=.
+You build the optional Janet module when a =janet= pkg-config package is
+visible, or when you pass =-Djanet=enabled=. The option defaults to =auto=.
 
 * C embed
 
-=examples/hello.c= builds a struct and reads it back. Link
-=libcapnp_janet= (pkg-config name =capnp-janet=).
+=examples/hello.c= uses the C API. It builds a struct with 1 data word and
+1 pointer word, writes a =u32= and a text pointer, and reads them back.
+You link =libcapnp_janet=. The pkg-config name is =capnp-janet=.
+
+You zero a =capnp_message_t=, or you call =capnp_message_init=, before
+=from_flat=, =view_flat=, =from_segments=, or =capnp_message_free=. A
+later parse frees the previous buffer when the message is already live.
+A zero =ready= field means the struct owns nothing.
 
 #+INCLUDE: "../../examples/hello.c" src c
 
 * Downstream C consumers
 
-=scripts/packaging-smoke.sh= links one consumer four ways. Continuous
-integration runs that script.
+You run =scripts/packaging-smoke.sh= to link 1 consumer in 4 ways.
+Continuous integration runs that script.
 
 1. CMake =add_subdirectory= on this tree.
 2. CMake =find_package(capnp_janet)= after =cmake --install=.
@@ -59,6 +70,8 @@ integration runs that script.
 4. A Meson subproject that falls back to =capnp_janet_dep=.
 
 * Janet
+
+This is the Janet API, after =(import capnp)=:
 
 #+begin_src janet
 (import capnp)
@@ -73,24 +86,10 @@ integration runs that script.
 (print (capnp/get-text root 0))      # hello
 #+end_src
 
-Lists come from a decoded message, such as the shipped =capnp encode= golden:
+List indexing is in the [[file:guide.org][guide]]. Embedders that
+amalgamate Janet call =capnp_janet_register(env)= after =janet_init=.
+See =src/janet_mod.c= and the [[file:architecture.org][architecture]] page.
 
-#+begin_src janet
-(def people (capnp/getp
-              (capnp/root (capnp/message-from-buffer
-                            (slurp "test/fixtures/addressbook_alice_bob.bin")))
-              0))
-(print (length people))                 # 2
-(print (:text (in people 0) 0))         # Alice
-#+end_src
-
-Embedders that amalgamate Janet call =capnp_janet_register(env)= after
-=janet_init= (see =src/janet_mod.c=).
-
-* Goldens
-
-Regenerate fixtures (needs system =capnp=):
-
-#+begin_src console
-$ ./scripts/gen-sample-fixtures.sh
-#+end_src
+You regenerate the =capnp encode= fixtures with
+=./scripts/gen-sample-fixtures.sh=. The
+[[file:contributing.org][contributing]] page lists the check mode.

@@ -13,7 +13,7 @@ Context7: /haozeke/capnp-janet
 - [Install](https://capnp-janet.rgoswami.me/install.html): pixi, Meson, C embed, Janet module
 - [Tutorial](https://capnp-janet.rgoswami.me/tutorial.html): first buffer, AddressBook, register
 - [Architecture](https://capnp-janet.rgoswami.me/architecture.html): C layers, zero-copy, .jimage packs
-- [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, RPC
+- [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, RPC how-to
 - [Reference](https://capnp-janet.rgoswami.me/reference.html): C and Janet entry points
 - [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.4.0 features and tests
 - [Contributing](https://capnp-janet.rgoswami.me/contributing.html): layout, tests, releases
@@ -50,6 +50,10 @@ pixi install && pixi run configure && pixi run build && pixi run test
 (def items (capnp/getp root 1))
 (print (capnp/list-get-text items 1))
 ```
+
+## RPC
+
+`examples/rpc_adder.janet` and `examples/rpc_adder.c` bootstrap `schema/adder.capnp` `Adder` and call `add(20, 22)`. The answer is 42. `examples/run_rpc_socket.sh` runs that call over TCP and over a Unix socket. The C++ peer is `interop/rpc_peer_server.c++`, using `TwoPartyVatNetwork` and `RpcSystem`. `meson test -C build-janet rpc_interop_cpp` runs it.
 
 ## C embed
 

@@ -1,6 +1,10 @@
 #+title: Tutorial
 #+options: toc:2 num:nil
 
+You build one message and read it back. The first program uses the Janet
+API. The C program is =examples/hello.c=, included on the
+[[file:install.org][install]] page.
+
 * Build
 
 #+begin_src console
@@ -10,12 +14,14 @@ $ pixi run build
 $ pixi run test
 #+end_src
 
-Bare Meson: =meson setup build && meson compile -C build && meson test -C build=.
+With Meson 1.2 or newer you run =meson setup build=, then
+=meson compile -C build=, then =meson test -C build=.
 
-* Janet: arena builder
+* Janet: one message
 
-The arena builder writes nested values without rebuilding the message. After
-=(import capnp)= (or after the host calls =capnp_janet_register=):
+=(import capnp)= loads the module. A host that amalgamates Janet calls
+=capnp_janet_register= first. You write the root and its nested values in
+one arena. This root has 1 data word and 2 pointer words.
 
 #+begin_src janet
 (import capnp)
@@ -34,20 +40,23 @@ The arena builder writes nested values without rebuilding the message. After
 (print (capnp/list-get-text items 1)) # bb
 #+end_src
 
-=message-from-buffer= copies so the Janet buffer may be reused.
+=message-from-buffer= copies the bytes, so you may reuse the Janet buffer.
 =message-view-buffer= aliases the caller's buffer and keeps it GC-marked
 for the view lifetime.
 
-The typed setters take the schema default as an optional final argument and
-store =value XOR default=, matching Cap'n Proto's data-field encoding. Use
-=init-struct=, =init-struct-list=, and =struct-list-at= for nested structs.
+A typed setter takes the schema default as an optional final argument and
+stores =value XOR default=. You use =init-struct=, =init-struct-list=, and
+=struct-list-at= for nested structs. The [[file:guide.org][guide]] shows
+those calls.
 
-* Generated helpers
+* Codegen
 
-=capnpc-janet= consumes the standard =CodeGeneratorRequest= from =capnp
-compile=. The plugin emits an importable Janet module with typed readers,
-builders, union selectors, group initializers, scalar defaults, interfaces,
-and list helpers:
+=capnpc-janet= reads the =CodeGeneratorRequest= that =capnp compile=
+writes. The plugin emits one importable Janet module per requested file.
+The module has typed readers, builders, union selectors, group
+initializers, scalar defaults, interfaces, and list helpers.
+
+You copy a schema next to the plugin and compile it:
 
 #+begin_src console
 $ cp schema/codegen-features.capnp build/
@@ -70,27 +79,23 @@ With =build= on =JANET_PATH=:
            (codegen-features/CodegenFeatures-get-count decoded)))
 #+end_src
 
-=test/test_codegen.sh= generates modules from the shipped schemas and executes
+=test/test_codegen.sh= generates modules from the shipped schemas and runs
 =test/generated_builder_smoke.janet= when Janet and =capnp.so= are present.
 
 * AddressBook
 
-=test/test_addressbook.c= sets fields in schema order and =memcmp=s
-=test/fixtures/addressbook_alice_bob.bin= from official =capnp encode=.
-That comparison is about allocation order. Canonical bytes are checked
-by =test/test_differential.sh= and do not depend on it.
-Regenerate goldens with =./scripts/gen-sample-fixtures.sh= (needs
-=capnp= on =PATH=).
-
-Schema: =schema/addressbook.capnp= (Alice / Bob, phones, employment
-union). Packed and canonical goldens sit next to the unpacked =.bin=.
+=schema/addressbook.capnp= is the Alice and Bob book, with phones and an
+employment union. =test/test_addressbook.c= sets fields in schema order
+and compares =test/fixtures/addressbook_alice_bob.bin= with official
+=capnp encode=. That comparison checks allocation order.
+=test/test_differential.sh= checks canonical bytes, which do not depend on
+that order. You regenerate the fixtures with
+=./scripts/gen-sample-fixtures.sh= when =capnp= is on =PATH=.
+=examples/read_addressbook.janet= reads the golden. The guide includes it.
 
 * C embed
 
-=examples/hello.c= is a complete write and read. Embedders that
-amalgamate Janet call =capnp_janet_register(env)= after =janet_init=.
-Compiled =.jimage= packs cannot store the native =capnp/*= cfunctions.
-The host re-registers them, then unmarshals. See
-[[file:architecture.org][architecture]] and [[file:guide.org][the guide]].
-
-#+INCLUDE: "../../examples/hello.c" src c
+You call =capnp_janet_register(env)= after =janet_init= when you
+amalgamate Janet. A compiled =.jimage= does not store the native
+=capnp/*= cfunctions. You register them again, then you unmarshal. The
+[[file:architecture.org][architecture]] page describes that order.
