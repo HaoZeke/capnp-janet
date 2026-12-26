@@ -763,6 +763,8 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
  * and `word` walks that element's pointer section. The tag on the wire
  * supplies the element size when the run ends. Sixty-four frames is the
  * nesting limit. */
+enum { PAD_ROLE_NODE = 1, PAD_ROLE_FIELDS = 2 };
+
 struct pad_fr {
   uint32_t word;
   uint32_t left;
@@ -770,6 +772,15 @@ struct pad_fr {
   int depth;
   uint32_t seg;
   int mode;
+  uint32_t elem;
+  uint16_t pindex;
+  uint8_t role;
+};
+
+struct pad_boost {
+  const uint32_t *idx;
+  uint32_t n;
+  int depth;
 };
 
 static int copy_on(const capnp_message_t *m) {
@@ -851,7 +862,8 @@ static void pads_add(capnp_message_t *m, uint64_t n) {
 }
 __attribute__((noinline, optimize("Os"))) static int
 sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
-        uint32_t word, uint32_t left, uint32_t tag, int depth, int mode) {
+        uint32_t word, uint32_t left, uint32_t tag, int depth, int mode,
+        uint8_t role) {
   if (!left)
     return 0;
   /* 512 covers a schema type nested past the data limit of 64.
@@ -861,7 +873,8 @@ sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
     { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return 1;
   }
-  fr[(*sp)++] = (struct pad_fr){word, left, tag, depth, seg, mode};
+  fr[(*sp)++] =
+      (struct pad_fr){word, left, tag, depth, seg, mode, 0, 0, role};
   return 0;
 }
 __attribute__((noinline, optimize("Os"))) static int
@@ -940,7 +953,8 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
 }
 __attribute__((noinline, optimize("Os"))) static int
 sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
-                  int depth, uint64_t *give, struct pad_fr *fr, int *sp) {
+                  int depth, uint64_t *give, struct pad_fr *fr, int *sp,
+                  uint8_t role) {
   uint64_t tag, tword, actual;
   uint32_t oseg, count, elems, step;
   size_t oword, words = 0;
@@ -968,7 +982,8 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     hold_add(m, (uint64_t)words);
     if (!pw || oword > SIZE_MAX - dw)
       return pw ? 1 : 0;
-    return sz_push(m, fr, sp, oseg, (uint32_t)(oword + dw), pw, 0, depth, 0);
+    return sz_push(m, fr, sp, oseg, (uint32_t)(oword + dw), pw, 0, depth, 0,
+                   role);
   }
   if (kind != CAPNP_WK_LIST) {
     if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP)
@@ -987,7 +1002,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     if (sz_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es))
       return 1;
     *give += count;
-    return sz_push(m, fr, sp, oseg, (uint32_t)oword, count, 0, depth, 0);
+    return sz_push(m, fr, sp, oseg, (uint32_t)oword, count, 0, depth, 0, role);
   }
   if (es != CAPNP_SZ_COMPOSITE) {
     if (list_body_words(es, count, &words) ||
@@ -1025,22 +1040,40 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   if (!pw || !elems || oword > SIZE_MAX - 1u - dw)
     return pw && elems ? 1 : 0;
   return sz_push(m, fr, sp, oseg, (uint32_t)(oword + 1u + dw), pw, (uint32_t)oword,
-                 depth, 1);
+                 depth, 1, role);
 }
-__attribute__((noinline, optimize("Os"))) int
-capnp_struct_pads(const capnp_ptr_t *node) {
+static int pad_boost_elem(const struct pad_boost *b, uint32_t elem) {
+  uint32_t lo, hi;
+  if (!b || !b->n || !b->idx)
+    return 0;
+  lo = 0;
+  hi = b->n;
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2u;
+    if (b->idx[mid] < elem)
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  return lo < b->n && b->idx[lo] == elem;
+}
+
+__attribute__((noinline, optimize("Os"))) static int
+pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
   capnp_message_t *m;
   struct pad_fr fr[512];
   int sp = 0, depth;
   uint64_t give;
+  uint8_t root_role;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return 0;
   m = node->msg;
   capnp_amp_clear(m);
   depth = node->depth_left > 0 ? node->depth_left - 1 : 0;
   give = (uint64_t)node->dwords + (uint64_t)node->pwords;
+  root_role = boost && boost->n ? (uint8_t)PAD_ROLE_NODE : 0;
   if (sz_push(m, fr, &sp, node->seg, (uint32_t)(node->word + node->dwords),
-              node->pwords, 0, depth, 0))
+              node->pwords, 0, depth, 0, root_role))
     return 1;
   while (sp) {
     struct pad_fr *f = &fr[sp - 1];
@@ -1077,6 +1110,8 @@ capnp_struct_pads(const capnp_ptr_t *node) {
       }
       f->word += dw;
       f->left = pw;
+      f->pindex = 0;
+      f->elem = done;
       continue;
     }
     if (bounds_word(m, f->seg, f->word))
@@ -1086,14 +1121,43 @@ capnp_struct_pads(const capnp_ptr_t *node) {
     w = read_word(m, f->seg, f->word);
     pword = f->word++;
     f->left--;
-    if (sz_ptr(m, f->seg, pword, w, f->depth, &give, fr, &sp))
-      return 1;
+    {
+      int use = f->depth;
+      uint8_t child = 0;
+      /* Node.struct.fields is pointer 3. Field.type is pointer 2.
+       * That type is the flattened chain. Other pointers keep this depth. */
+      if (f->role == PAD_ROLE_NODE && f->pindex == 3)
+        child = PAD_ROLE_FIELDS;
+      if (f->role == PAD_ROLE_FIELDS && f->pindex == 2 && boost &&
+          use < boost->depth && pad_boost_elem(boost, f->elem))
+        use = boost->depth;
+      if (sz_ptr(m, f->seg, pword, w, use, &give, fr, &sp, child))
+        return 1;
+      f->pindex++;
+    }
   }
   /* StructReader::totalSize, then unread of that word count. The
    * display name's body is part of the count. copyToUnchecked reads
    * the objects again, and validate reads the name on the copy. */
   pads_add(m, give);
   return 0;
+}
+
+__attribute__((noinline, optimize("Os"))) int
+capnp_struct_pads(const capnp_ptr_t *node) {
+  return pads_walk(node, NULL);
+}
+
+__attribute__((noinline, optimize("Os"))) int
+capnp_struct_pads_boost(const capnp_ptr_t *node, const uint32_t *idx,
+                        uint32_t n, int depth) {
+  struct pad_boost b;
+  if (!n || !idx || depth <= 0)
+    return pads_walk(node, NULL);
+  b.idx = idx;
+  b.n = n;
+  b.depth = depth;
+  return pads_walk(node, &b);
 }
 
 static void acc_add(uint64_t *dst, uint64_t n) {

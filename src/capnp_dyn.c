@@ -60,8 +60,9 @@ enum {
  * brand-depth-32 and ann-nest21 report nestingLimit > 0.
  * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
-/* The struct size walk retries at 512.
+/* A flattened field type is walked at 512.
  * 15 flattened Wrap structs sit past the reader limit of 64.
+ * A type on another field keeps that limit.
  * An interface brand and an annotation nest keep that limit.
  * A data message keeps the reader limit of 64. */
 #define SCHEMA_DEPTH_LIMIT 512
@@ -2298,16 +2299,22 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
-/* 1 when a field of this struct carries $Json.flatten.
- * The nested type itself is not read. */
-static int node_has_flatten(const capnp_ptr_t *node) {
+/* Field indexes that carry $Json.flatten, in list order.
+ * The nested type itself is not read. 0 is ok, -1 is alloc. */
+static int collect_flat_fields(const capnp_ptr_t *node, uint32_t **out,
+                               uint32_t *nflat) {
   capnp_ptr_t fields, f, anns, ann;
-  uint32_t i, n, j, na;
+  uint32_t i, n, j, na, cap = 0;
+  *out = NULL;
+  *nflat = 0;
   if (!node || capnp_get_struct_list(node, 3, &fields) ||
       fields.kind != CAPNP_PK_LIST)
     return 0;
   n = capnp_list_len(&fields);
   for (i = 0; i < n; i++) {
+    int hit = 0;
+    uint32_t ncap;
+    uint32_t *p;
     if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
       continue;
     if (capnp_getp(&f, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
@@ -2316,9 +2323,32 @@ static int node_has_flatten(const capnp_ptr_t *node) {
     for (j = 0; j < na; j++) {
       if (capnp_list_getp(&anns, j, &ann) != CAPNP_OK)
         continue;
-      if (capnp_get_u64(&ann, 0, 0) == JSON_FLATTEN_ANN_ID)
-        return 1;
+      if (capnp_get_u64(&ann, 0, 0) == JSON_FLATTEN_ANN_ID) {
+        hit = 1;
+        break;
+      }
     }
+    if (!hit)
+      continue;
+    if (*nflat == cap) {
+      ncap = cap ? cap * 2u : 4u;
+      if (ncap < cap) {
+        free(*out);
+        *out = NULL;
+        *nflat = 0;
+        return -1;
+      }
+      p = (uint32_t *)realloc(*out, (size_t)ncap * sizeof(*p));
+      if (!p) {
+        free(*out);
+        *out = NULL;
+        *nflat = 0;
+        return -1;
+      }
+      *out = p;
+      cap = ncap;
+    }
+    (*out)[(*nflat)++] = i;
   }
   return 0;
 }
@@ -2402,36 +2432,28 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     name_budget = d->msg.traversal_left;
     if (node.kind == CAPNP_PK_STRUCT) {
       uint64_t budget = d->msg.traversal_left;
-      /* The annotation read is not the size walk. A type nest without
-       * $Json.flatten keeps the depth fault from that walk. */
-      int flattened = node_has_flatten(&node);
+      uint32_t *flat_idx = NULL;
+      uint32_t nflat = 0;
+      int flat_rc = 0;
+      /* The annotation read is not the size walk.
+       * Field.type of a $Json.flatten field is walked at 512.
+       * A type nest on another field keeps the depth fault. */
+      if (which == ND_STRUCT)
+        flat_rc = collect_flat_fields(&node, &flat_idx, &nflat);
       d->msg.traversal_left = budget;
       capnp_amp_clear(&d->msg);
       capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
-      if (capnp_struct_pads(&node)) {
-        capnp_fault_t fault = capnp_load_fault(&d->msg);
-        /* A flattened struct chain is nested past 64.
-         * A type nest without $Json.flatten keeps the reader fault.
-         * An interface brand and an annotation nest keep this limit. */
-        if (fault.what == CAPNP_FAULT_DEPTH && which == ND_STRUCT &&
-            flattened) {
-          capnp_ptr_t sized = node;
-          capnp_amp_clear(&d->msg);
-          capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
-          d->msg.traversal_left = budget;
-          if (sized.depth_left < SCHEMA_DEPTH_LIMIT)
-            sized.depth_left = SCHEMA_DEPTH_LIMIT;
-          if (capnp_struct_pads(&sized)) {
-            fault_text(&w);
-            rejected = 1;
-          } else
-            capnp_load_held(node.msg, 1);
-        } else {
-          fault_text(&w);
-          rejected = 1;
-        }
+      if (flat_rc) {
+        free(flat_idx);
+        rc = -1;
+        goto done;
+      }
+      if (capnp_struct_pads_boost(&node, flat_idx, nflat, SCHEMA_DEPTH_LIMIT)) {
+        fault_text(&w);
+        rejected = 1;
       } else
         capnp_load_held(node.msg, 1);
+      free(flat_idx);
     }
     w.node_i = i;
     if (which == ND_STRUCT || which == ND_ENUM) {
