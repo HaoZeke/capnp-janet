@@ -2451,7 +2451,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       uint32_t *flat_idx = NULL;
       uint32_t nflat = 0;
       int flat_rc = 0;
-      /* The annotation read is not the size walk.
+      /* The size walk starts from the counter saved before the annotation read.
        * Field.type of a $Json.flatten field is walked at 512.
        * A type nest on another field keeps the depth fault. */
       if (which == ND_STRUCT)
