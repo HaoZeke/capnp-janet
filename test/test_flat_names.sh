@@ -1251,6 +1251,27 @@ if ! grep -F "too many generic type bindings for JSON" "$work/got.txt" >/dev/nul
   exit 1
 fi
 
+# 1 binary eval of that const follows the JSON eval on the same dyn object.
+# The dyn error from that JSON eval must be empty.
+"$helper" evalkeep "$work/req.bin" ex "$work/lib.bin" >"$work/got.txt"
+rc=$(awk '/^rc /{print $2}' "$work/got.txt")
+src=$(awk '/^struct_rc /{print $2}' "$work/got.txt")
+mrc=$(awk '/^miss_rc /{print $2}' "$work/got.txt")
+if [[ $rc != 2 || $src != 0 || $mrc != 2 ]]; then
+  echo "flat-names evalkeep rc $rc struct $src miss $mrc" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
+if [[ ! -f $work/lib.bin || $(wc -c <"$work/lib.bin") -eq 0 ]]; then
+  echo "flat-names evalkeep wrote 0 bytes" >&2
+  exit 1
+fi
+if [[ -n $(sed -n 's/^struct_err //p' "$work/got.txt") || -n $(sed -n 's/^miss_err //p' "$work/got.txt") ]]; then
+  echo "flat-names evalkeep stale error" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
+
 # Fat repeats T 4096 times in 1 field type. The third brand would copy more
 # than 16000000 bindings, so the copy itself stops at the limit.
 pair12=T

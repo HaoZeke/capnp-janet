@@ -11389,6 +11389,7 @@ int capnp_dyn_eval_struct(capnp_dyn_t *d, const char *expr, uint8_t **out,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *out_len = 0;
+  dyn_set_err(d, "");
   value_depth = dyn_max_depth;
   rc = resolve_eval_expr(d, expr, &ev);
   if (rc)

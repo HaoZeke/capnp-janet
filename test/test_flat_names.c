@@ -274,6 +274,48 @@ int main(int argc, char **argv) {
     capnp_dyn_free(d);
     return 0;
   }
+  if (argc == 5 && strcmp(argv[1], "evalkeep") == 0) {
+    char *json = NULL;
+    size_t jn = 0;
+    uint8_t *bin = NULL;
+    size_t bn = 0;
+    const char *err;
+    if (read_file(argv[2], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+      fprintf(stderr, "flat-names init\n");
+      free(req);
+      capnp_dyn_free(d);
+      return 1;
+    }
+    free(req);
+    rc = capnp_dyn_eval_ex(d, argv[3], 1, 1, &json, &jn);
+    err = capnp_dyn_error(d);
+    printf("rc %d\nerr %s\n", rc, err ? err : "");
+    free(json);
+    bin = NULL;
+    bn = 0;
+    rc = capnp_dyn_eval_struct(d, argv[3], &bin, &bn);
+    err = capnp_dyn_error(d);
+    printf("struct_rc %d\nstruct_err %s\n", rc, err ? err : "");
+    out = fopen(argv[4], "wb");
+    if (!out || (bn && fwrite(bin, 1, bn, out) != bn)) {
+      fprintf(stderr, "flat-names write\n");
+      if (out)
+        fclose(out);
+      free(bin);
+      capnp_dyn_free(d);
+      return 1;
+    }
+    fclose(out);
+    free(bin);
+    bin = NULL;
+    bn = 0;
+    rc = capnp_dyn_eval_struct(d, "missing", &bin, &bn);
+    err = capnp_dyn_error(d);
+    printf("miss_rc %d\nmiss_err %s\n", rc, err ? err : "");
+    free(bin);
+    capnp_dyn_free(d);
+    return 0;
+  }
   if (argc != 5 && argc != 6)
     return 2;
   if (read_file(argv[1], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
