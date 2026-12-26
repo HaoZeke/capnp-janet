@@ -325,10 +325,11 @@ The path has to fit in =sockaddr_un.sun_path=. A longer path makes the
 listen or dial call panic.
 
 =examples/rpc_socket.janet= is the host and the client. The host reads
-the Bootstrap and the Call. =add= returns a struct and no capability, so
-the Return sets =noFinishNeeded=. =capnp/rpc-finish= then drops the local
-copy and sends no frame. A result that contains a capability does send
-Finish, and the host reads that frame too.
+2 frames, the Bootstrap and the Call. =add= returns a struct and no
+capability, so the Return sets =noFinishNeeded=. =capnp/rpc-finish=
+then drops the local copy and sends no frame. A result that contains
+a capability leaves that bit clear, so =capnp/rpc-finish= sends 1
+Finish frame. This host does not read that frame.
 
 #+INCLUDE: "../../examples/rpc_socket.janet" src janet
 
