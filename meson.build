@@ -376,6 +376,23 @@ test(
   args: [meson.project_source_root() / 'test/fixtures/verify161'],
 )
 
+test_flat_encode_chain = executable(
+  'test_flat_encode_chain',
+  'test/test_flat_encode_chain.c',
+  include_directories: test_inc,
+  dependencies: dyn_deps,
+)
+test(
+  'flat_encode_chain',
+  bash,
+  args: [
+    meson.project_source_root() / 'test/test_flat_encode_chain.sh',
+    test_flat_encode_chain.full_path(),
+  ],
+  depends: [test_flat_encode_chain],
+  timeout: 180,
+)
+
 # Linked from the objects so the test can count capnp_list_get_struct.
 test_schema_parity = executable(
   'test_schema_parity',
