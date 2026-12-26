@@ -5814,6 +5814,8 @@ typedef struct flat_nm flat_nm_t;
 typedef struct flat_cyc_node {
   dyn_struct_t *st;
   brand_env_t brand;
+  /* An enum dependency has no struct. */
+  dyn_enum_t *en;
   uint32_t i;
   int state;
   /* Names recorded for this handler before it is stored.
@@ -6174,6 +6176,91 @@ static int flat_nm_upsert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
   return flat_nm_push(items, n, cap, name, kind);
 }
 
+/* One dependency list. The next list sits above its caller. */
+typedef struct dep_span {
+  uint32_t next;
+  uint32_t end;
+} dep_span_t;
+
+static int span_push(dep_span_t **spans, uint32_t *n, uint32_t *cap,
+                     uint32_t next, uint32_t end) {
+  dep_span_t *ni;
+  uint32_t ncap;
+  if (next >= end)
+    return 0;
+  if (*n == *cap) {
+    ncap = *cap ? *cap * 2u : 8u;
+    if (*cap > UINT32_MAX / 2u)
+      return -1;
+    ni = (dep_span_t *)realloc(*spans, (size_t)ncap * sizeof(*ni));
+    if (!ni)
+      return -1;
+    *spans = ni;
+    *cap = ncap;
+  }
+  (*spans)[*n].next = next;
+  (*spans)[*n].end = end;
+  (*n)++;
+  return 0;
+}
+
+/* 0 when this enum's JSON names are unique.
+ * -1 reports a repeated enumerant name.
+ * -2 reports allocation failure.
+ * AnnotatedEnumHandler inserts 1 name per enumerant. */
+static int flat_enum_names(capnp_dyn_t *d, const dyn_enum_t *en) {
+  flat_nm_t *items = NULL;
+  uint32_t n = 0, cap = 0, i;
+  int rc = 0;
+  if (!en)
+    return 0;
+  for (i = 0; rc == 0 && i < en->nvals; i++) {
+    const char *nm = en->vals[i].json_name ? en->vals[i].json_name : "";
+    rc = flat_nm_insert(d, &items, &n, &cap, nm);
+  }
+  flat_nm_free(items, n);
+  return rc;
+}
+
+/* 0 when the enum is queued, or the field is not an enum.
+ * -1 reports allocation failure.
+ * List elements unwrap to the enum.
+ * A repeated enum stays 1 dependency. */
+static int flat_queue_enum(capnp_dyn_t *d, const dyn_field_t *f,
+                           const brand_env_t *env, flat_cyc_node_t **queue,
+                           uint32_t *qcap, uint32_t *nq, dyn_enum_t **edone,
+                           uint32_t nedone) {
+  rtype_t ft;
+  dyn_enum_t *en;
+  uint32_t i;
+  if (!f || f->is_group || !f->has_type_proto)
+    return 0;
+  if (resolve_field_type(d, f, env, &ft))
+    return -1;
+  if (ft.which != TY_ENUM) {
+    free_rtype(&ft);
+    return 0;
+  }
+  en = find_enum_id(d, ft.type_id);
+  free_rtype(&ft);
+  if (!en)
+    return 0;
+  for (i = 0; i < nedone; i++) {
+    if (edone[i] == en)
+      return 0;
+  }
+  for (i = 0; i < *nq; i++) {
+    if ((*queue)[i].en == en)
+      return 0;
+  }
+  if (cyc_grow(queue, qcap, *nq + 1u))
+    return -1;
+  memset(&(*queue)[*nq], 0, sizeof((*queue)[*nq]));
+  (*queue)[*nq].en = en;
+  (*nq)++;
+  return 0;
+}
+
 static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
                             const brand_env_t *brand, flat_name_cache_t *cache,
                             name_frame_t *stack);
@@ -6385,10 +6472,16 @@ static int flat_note_field(capnp_dyn_t *d, flat_cyc_node_t *fr,
 static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
                            const brand_env_t *root_brand) {
   flat_cyc_node_t *stack = NULL, *done = NULL, *queue = NULL;
+  dep_span_t *spans = NULL;
+  dyn_enum_t **edone = NULL;
   flat_name_cache_t ncache;
-  uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0, qh = 0;
+  uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0;
+  uint32_t nspan = 0, spancap = 0, nedone = 0, edcap = 0;
+  uint32_t child_base = 0;
   dyn_struct_t *hit = NULL;
   int json_value_annotated = 0;
+  int walking_dep = 0;
+  int span_ready = 0;
   int rc = 0;
 
   memset(&ncache, 0, sizeof(ncache));
@@ -6402,6 +6495,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   if (!stack || !done) {
     free(stack);
     free(done);
+    free(spans);
+    free(edone);
     flat_name_cache_free(&ncache);
     return -2;
   }
@@ -6409,16 +6504,65 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   if (clone_brand_env(root_brand, &stack[0].brand)) {
     free(stack);
     free(done);
+    free(spans);
+    free(edone);
     flat_name_cache_free(&ncache);
     return -2;
   }
   nfr = 1;
-  while (nfr > 0 || qh < nq) {
+  /* handleByAnnotation finishes 1 dependency before the next sibling.
+   * A nested dependency is its own list.
+   * An enum dependency inserts its enumerant names. */
+  while (nfr > 0 || !span_ready || nspan > 0) {
     flat_cyc_node_t *fr;
     if (nfr == 0) {
-      flat_cyc_node_t item = queue[qh];
-      memset(&queue[qh], 0, sizeof(queue[qh]));
-      qh++;
+      flat_cyc_node_t item;
+      uint32_t idx;
+      if (walking_dep) {
+        if (span_push(&spans, &nspan, &spancap, child_base, nq)) {
+          rc = -2;
+          break;
+        }
+        walking_dep = 0;
+      }
+      if (!span_ready) {
+        if (span_push(&spans, &nspan, &spancap, 0, nq)) {
+          rc = -2;
+          break;
+        }
+        span_ready = 1;
+      }
+      while (nspan > 0 && spans[nspan - 1].next >= spans[nspan - 1].end)
+        nspan--;
+      if (nspan == 0)
+        break;
+      idx = spans[nspan - 1].next++;
+      item = queue[idx];
+      memset(&queue[idx], 0, sizeof(queue[idx]));
+      if (item.en) {
+        int er = flat_enum_names(d, item.en);
+        if (er) {
+          rc = er;
+          break;
+        }
+        if (nedone == edcap) {
+          uint32_t ncap = edcap ? edcap * 2u : 8u;
+          dyn_enum_t **ni;
+          if (edcap > UINT32_MAX / 2u) {
+            rc = -2;
+            break;
+          }
+          ni = (dyn_enum_t **)realloc(edone, (size_t)ncap * sizeof(*ni));
+          if (!ni) {
+            rc = -2;
+            break;
+          }
+          edone = ni;
+          edcap = ncap;
+        }
+        edone[nedone++] = item.en;
+        continue;
+      }
       /* The annotated handler is stored before this dependency runs.
        * handleByAnnotation then registers the special handler.
        * A plain Json.Value field never stored that annotated handler. */
@@ -6437,6 +6581,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         free_brand_env(&item.brand);
         continue;
       }
+      child_base = nq;
+      walking_dep = 1;
       stack[0] = item;
       stack[0].i = 0;
       stack[0].state = 0;
@@ -6512,11 +6658,17 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
             }
             queue[nq].st = sub;
             queue[nq].brand = edge;
+            queue[nq].en = NULL;
             queue[nq].i = 0;
             queue[nq].state = 0;
             memset(&edge, 0, sizeof(edge));
             nq++;
           }
+        }
+        if (flat_queue_enum(d, f, &fr->brand, &queue, &qcap, &nq, edone,
+                            nedone)) {
+          rc = -2;
+          break;
         }
         if (immediate && sub) {
           if (cyc_has(stack, nfr, sub, &edge)) {
@@ -6598,6 +6750,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   free(stack);
   free(done);
   free(queue);
+  free(spans);
+  free(edone);
   flat_name_cache_free(&ncache);
   return rc;
 }

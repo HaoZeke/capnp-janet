@@ -201,6 +201,98 @@ ora_err Hold '{}' "cyclic JSON flattening detected"
 reject "$work/jv-order.capnp" Dep '{}' "inserted row already exists in table"
 ora_err Dep '{}' "inserted row already exists in table"
 
+ora_on() {
+  local src=$1 typ=$2 json=$3 needle=$4
+  printf '%s' "$json" | capnp convert -I"$CAPNP_INC" --no-standard-import \
+    json:binary "$src" "$typ" >"$work/ora.bin" 2>"$work/ora.err" || true
+  if [[ -s $work/ora.bin ]]; then
+    echo "flat-names $typ oracle wrote bytes" >&2
+    exit 1
+  fi
+  if ! grep -F "$needle" "$work/ora.err" >/dev/null; then
+    echo "flat-names $typ oracle" >&2
+    cat "$work/ora.err" >&2
+    exit 1
+  fi
+}
+
+# A dependency finishes its own dependencies before the next sibling.
+# The nested name error stays inserted row.
+# The nested cycle stays cyclic JSON flattening detected.
+# A repeated enumerant name is inserted row.
+cat >"$work/dep-order.capnp" <<'EOF'
+@0xe4a8c0ffee2600c1;
+using Json = import "/capnp/compat/json.capnp";
+struct Inner {
+  v @0 :Int32;
+  v2 @1 :Int32 $Json.name("v");
+}
+struct A { n @0 :Inner; }
+struct NestHold {
+  a @0 :A;
+  j @1 :Json.Value $Json.flatten();
+}
+struct C { n @0 :C $Json.flatten(); }
+struct A2 { c @0 :C; }
+struct NestCyc {
+  a @0 :A2;
+  j @1 :Json.Value $Json.flatten();
+}
+struct B {
+  v @0 :Int32;
+  v2 @1 :Int32 $Json.name("v");
+}
+struct NestLate {
+  a @0 :A2;
+  b @1 :B;
+}
+enum E {
+  a @0;
+  b @1 $Json.name("a");
+}
+struct EnumHold { e @0 :E; }
+struct EnumList { es @0 :List(E); }
+struct EnumBefore {
+  e @0 :E;
+  a @1 :A2;
+}
+struct EnumGroup {
+  g :group { e @0 :E; }
+}
+enum F { red @0; blue @1 $Json.name("bleu"); }
+struct EnumOk { e @0 :F; es @1 :List(F); }
+EOF
+reject "$work/dep-order.capnp" NestHold '{}' "inserted row already exists in table"
+if grep -F "different registered handler" "$work/got.txt" >/dev/null; then
+  echo "flat-names NestHold reported the handler" >&2
+  exit 1
+fi
+ora_on "$work/dep-order.capnp" NestHold '{}' "inserted row already exists in table"
+reject "$work/dep-order.capnp" NestCyc '{}' "cyclic JSON flattening detected"
+if grep -F "different registered handler" "$work/got.txt" >/dev/null; then
+  echo "flat-names NestCyc reported the handler" >&2
+  exit 1
+fi
+ora_on "$work/dep-order.capnp" NestCyc '{}' "cyclic JSON flattening detected"
+reject "$work/dep-order.capnp" NestLate '{}' "cyclic JSON flattening detected"
+if grep -F "inserted row already exists in table" "$work/got.txt" >/dev/null; then
+  echo "flat-names NestLate reported the later row" >&2
+  exit 1
+fi
+ora_on "$work/dep-order.capnp" NestLate '{}' "cyclic JSON flattening detected"
+reject "$work/dep-order.capnp" EnumHold '{}' "inserted row already exists in table"
+ora_on "$work/dep-order.capnp" EnumHold '{}' "inserted row already exists in table"
+reject "$work/dep-order.capnp" EnumList '{}' "inserted row already exists in table"
+ora_on "$work/dep-order.capnp" EnumList '{}' "inserted row already exists in table"
+reject "$work/dep-order.capnp" EnumBefore '{}' "inserted row already exists in table"
+if grep -F "cyclic JSON flattening detected" "$work/got.txt" >/dev/null; then
+  echo "flat-names EnumBefore reported the cycle" >&2
+  exit 1
+fi
+ora_on "$work/dep-order.capnp" EnumBefore '{}' "inserted row already exists in table"
+reject "$work/dep-order.capnp" EnumGroup '{}' "inserted row already exists in table"
+ora_on "$work/dep-order.capnp" EnumGroup '{}' "inserted row already exists in table"
+match "$work/dep-order.capnp" EnumOk '{"e":"bleu","es":["red","bleu"]}'
 cat >"$work/flat-repeat.capnp" <<'EOF'
 @0xe4a8c0ffee260041;
 using Json = import "/capnp/compat/json.capnp";
