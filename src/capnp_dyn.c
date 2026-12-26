@@ -6731,6 +6731,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         }
         if (flat_queue_enum(d, f, &fr->brand, &queue, &qcap, &nq, edone,
                             nedone)) {
+          /* The field brand is still here when the enum queue fails. */
+          free_brand_env(&edge);
           rc = -2;
           break;
         }
