@@ -6249,7 +6249,9 @@ static int flat_enum_names(capnp_dyn_t *d, const dyn_enum_t *en) {
 /* 0 when the enum is queued, or the field is not an enum.
  * -1 reports allocation failure.
  * List elements unwrap to the enum.
- * A repeated enum stays 1 dependency. */
+ * An enum that already has a handler is not queued again.
+ * A copy that is only queued, and not yet run, is not that handler.
+ * The nested copy still runs before the next sibling. */
 static int flat_queue_enum(capnp_dyn_t *d, const dyn_field_t *f,
                            const brand_env_t *env, flat_cyc_node_t **queue,
                            uint32_t *qcap, uint32_t *nq, dyn_enum_t **edone,
@@ -6271,10 +6273,6 @@ static int flat_queue_enum(capnp_dyn_t *d, const dyn_field_t *f,
     return 0;
   for (i = 0; i < nedone; i++) {
     if (edone[i] == en)
-      return 0;
-  }
-  for (i = 0; i < *nq; i++) {
-    if ((*queue)[i].en == en)
       return 0;
   }
   if (cyc_grow(queue, qcap, *nq + 1u))
@@ -6589,7 +6587,18 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
       item = queue[idx];
       memset(&queue[idx], 0, sizeof(queue[idx]));
       if (item.en) {
-        int er = flat_enum_names(d, item.en);
+        uint32_t ei;
+        int seen = 0;
+        int er;
+        for (ei = 0; ei < nedone; ei++) {
+          if (edone[ei] == item.en) {
+            seen = 1;
+            break;
+          }
+        }
+        if (seen)
+          continue;
+        er = flat_enum_names(d, item.en);
         if (er) {
           rc = er;
           break;
@@ -6698,8 +6707,10 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           break;
         }
         if (depend && sub) {
-          if (!cyc_has(done, ndone, sub, &edge) &&
-              !cyc_has(queue, nq, sub, &edge)) {
+          /* A struct already in the queue can belong to a later sibling.
+           * handleByAnnotation still runs this nested copy first.
+           * A finished handler is the only copy that is skipped. */
+          if (!cyc_has(done, ndone, sub, &edge)) {
             if (cyc_grow(&queue, &qcap, nq + 1u)) {
               free_brand_env(&edge);
               rc = -2;

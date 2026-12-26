@@ -293,6 +293,61 @@ ora_on "$work/dep-order.capnp" EnumBefore '{}' "inserted row already exists in t
 reject "$work/dep-order.capnp" EnumGroup '{}' "inserted row already exists in table"
 ora_on "$work/dep-order.capnp" EnumGroup '{}' "inserted row already exists in table"
 match "$work/dep-order.capnp" EnumOk '{"e":"bleu","es":["red","bleu"]}'
+
+# A nested dependency runs even when the parent also queues that type later.
+# The nested enumerant error stays inserted row.
+# The later cycle stays unreached.
+cat >"$work/dep-dup.capnp" <<'EOF'
+@0xe4a8c0ffee2600e7;
+using Json = import "/capnp/compat/json.capnp";
+struct C { n @0 :C $Json.flatten(); }
+enum Ebad { a @0; b @1 $Json.name("a"); }
+struct Shared { e @0 :Ebad; }
+struct Child { s @0 :Shared; }
+struct Mid { ch @0 :Child; }
+struct EChild { e @0 :Ebad; }
+struct GChild { g :group { s @0 :Shared; } }
+struct LChild { ss @0 :List(Shared); }
+struct LLChild { ss @0 :List(List(Ebad)); }
+struct Dup {
+  c @0 :Child;
+  cyc @1 :C;
+  s @2 :Shared;
+}
+struct DupMid {
+  c @0 :Mid;
+  cyc @1 :C;
+  s @2 :Shared;
+}
+struct DupEnum {
+  c @0 :EChild;
+  cyc @1 :C;
+  e @2 :Ebad;
+}
+struct DupGroup {
+  c @0 :GChild;
+  cyc @1 :C;
+  s @2 :Shared;
+}
+struct DupList {
+  c @0 :LChild;
+  cyc @1 :C;
+  s @2 :Shared;
+}
+struct DupEnumList {
+  c @0 :LLChild;
+  cyc @1 :C;
+  e @2 :Ebad;
+}
+EOF
+for typ in Dup DupMid DupEnum DupGroup DupList DupEnumList; do
+  reject "$work/dep-dup.capnp" "$typ" '{}' "inserted row already exists in table"
+  if grep -F "cyclic JSON flattening detected" "$work/got.txt" >/dev/null; then
+    echo "flat-names $typ reported the cycle" >&2
+    exit 1
+  fi
+  ora_on "$work/dep-dup.capnp" "$typ" '{}' "inserted row already exists in table"
+done
 cat >"$work/flat-repeat.capnp" <<'EOF'
 @0xe4a8c0ffee260041;
 using Json = import "/capnp/compat/json.capnp";
