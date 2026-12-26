@@ -237,7 +237,8 @@ integer readers when the bytes are absent.
 * Builder
 
 =capnp_builder_init= starts at 1024 words. =capnp_builder_init_sized=
-starts at =max(1, first_words)=. An object is placed in its pointer's
+starts at =max(1, first_words)= and clamps that count to
+=CAPNP_BUILDER_MAX_SEGMENT_WORDS=. An object is placed in its pointer's
 segment when the remaining capacity covers the object. Otherwise the
 requested count includes the 1-word landing pad as its first word, and
 the object goes in a segment that has room or in a new segment. When
@@ -539,8 +540,9 @@ connection must end with an Abort of its own. Send functions return
 - =capnp_rpc_stream_init= :: =void capnp_rpc_stream_init(capnp_rpc_stream_t *s, int window)=.
   A =window= below 1 selects 65536 bytes.
 - =capnp_rpc_stream_send= :: =int capnp_rpc_stream_send(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, uint16_t params_dwords, uint16_t params_pwords, capnp_rpc_fill_fn fill, void *fill_ctx)=.
-  Returns =CAPNP_ERR_ARG= when the byte window is full or the stream has
-  failed. Outstanding calls stay unfinished.
+  Returns =CAPNP_ERR_ARG= when 64 calls are already outstanding, when
+  the byte window is full, or when the stream has failed. Outstanding
+  calls stay unfinished.
 - =capnp_rpc_stream_finish= :: =int capnp_rpc_stream_finish(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)=.
   Sends Finish for each outstanding call. A call that is still
   unanswered, or that failed, returns =CAPNP_ERR_ARG=. Feed each Return
@@ -549,8 +551,10 @@ connection must end with an Abort of its own. Send functions return
 * Transport
 
 =capnp_link_t= embeds a connection. Allocate the link on the heap. The
-send callback writes the socket. A frame, segment table included, may
-hold at most =CAPNP_DEFAULT_TRAVERSAL_WORDS= words.
+send callback writes the socket. =capnp_read_frame_alloc= and
+=capnp_rpc_recv_fd= refuse a frame, segment table included, above
+=CAPNP_DEFAULT_TRAVERSAL_WORDS= words. =capnp_read_frame= stops at the
+caller buffer.
 
 - =capnp_listen_tcp= :: =int capnp_listen_tcp(const char *host, uint16_t port, int *fd, uint16_t *bound_port)=.
   Port 0 selects an ephemeral port and writes it to =bound_port=.
@@ -561,9 +565,12 @@ hold at most =CAPNP_DEFAULT_TRAVERSAL_WORDS= words.
 - =capnp_write_all= :: =int capnp_write_all(int fd, const uint8_t *data, size_t len)=.
   Writes every byte or returns =CAPNP_ERR_IO=.
 - =capnp_read_frame= :: =int capnp_read_frame(int fd, uint8_t *buf, size_t cap, size_t *out_len)=.
-  One framed message into =buf=. A short buffer returns =CAPNP_ERR_BOUNDS=.
+  One framed message into =buf=. A null buffer, a null =out_len=, or a
+  =cap= below 8 returns =CAPNP_ERR_ARG=. A buffer of at least 8 bytes
+  that cannot hold the frame returns =CAPNP_ERR_BOUNDS=.
 - =capnp_read_frame_alloc= :: =int capnp_read_frame_alloc(int fd, uint8_t **out, size_t *out_len)=.
-  Same read into =malloc= memory the caller frees.
+  Same framing into =malloc= memory the caller frees. A frame above the
+  traversal word limit returns =CAPNP_ERR_BOUNDS= before the body is read.
 - =capnp_link_from_fd= :: =int capnp_link_from_fd(capnp_link_t *link, int fd)=.
 - =capnp_link_dial_tcp= :: =int capnp_link_dial_tcp(capnp_link_t *link, const char *host, uint16_t port)=.
 - =capnp_link_dial_unix= :: =int capnp_link_dial_unix(capnp_link_t *link, const char *path)=.
@@ -633,8 +640,10 @@ Pointer methods:
 - =f64-at=
 - =text-at=
 
-A message answers to =root=. A list pointer answers to =length= and
-indexing. It also answers to iteration. An index past the end is nil.
+A message answers to =root=. A list pointer answers to =length=.
+Indexing and iteration call =capnp_list_getp=. An index past the end is
+nil. An in-range index of a list that is not a pointer list or a
+composite list panics.
 
 - =capnp/message-from-buffer= :: =(capnp/message-from-buffer buf)=. Copy.
   Panics with a framing error.
@@ -700,8 +709,12 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/set-text= :: =(capnp/set-text body pointer-index value)=.
 - =capnp/set-data= :: =(capnp/set-data body pointer-index value)=.
 - =capnp/clear-pointer= :: =(capnp/clear-pointer body pointer-index)=.
-  Returns the body after clearing. A bad pointer word returns an error
-  and leaves the words in place.
+  Returns the body after a clear. The call panics, and leaves the words
+  in place, when the pointer index is past the section, the pointer word
+  is an unknown kind, a pointer-list element runs past the allocation,
+  the body is larger than the allocation, or the walk already holds 65
+  pointer frames. A shorter cycle clears the pointer words and returns
+  the body.
 - =capnp/set-list-bool= :: =(capnp/set-list-bool body pointer-index values)=.
 - =capnp/set-list-i8= :: =(capnp/set-list-i8 body pointer-index values)=.
 - =capnp/set-list-u8= :: =(capnp/set-list-u8 body pointer-index values)=.
