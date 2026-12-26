@@ -1245,7 +1245,7 @@ EOF
 reject "$work/fat.capnp" Root '{"w":7}' \
   "too many generic type bindings for JSON"
 
-# 3 uses of a struct that flattens 40 Wrap structs is a finite chain of 120.
+# 3 uses of 1 struct that flattens 40 Wrap structs form 1 finite chain of 120.
 wrap40=T
 for _ in $(seq 1 40); do
   wrap40="Wrap(${wrap40})"
