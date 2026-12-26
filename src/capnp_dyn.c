@@ -8329,7 +8329,9 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
   return rc;
 }
 typedef struct {
-  uint64_t id;
+  const capnp_builder_t *b;
+  uint32_t seg;
+  size_t word;
   uint32_t disc_byte;
 } union_seen_t;
 
@@ -8339,19 +8341,27 @@ typedef struct {
   uint32_t cap;
 } union_seen_set_t;
 
-static int has_union_seen(const union_seen_set_t *us, const dyn_struct_t *st) {
+/* JsonCodec identifies a union by the discriminant in that body.
+ * A flattened struct has its own body, so the same disc_byte is a
+ * different union. A second tag for one discriminant still fails. */
+static int has_union_seen(const union_seen_set_t *us, const capnp_bptr_t *body,
+                          const dyn_struct_t *st) {
   uint32_t i;
+  if (!us || !body || !st || !st->disc_count)
+    return 0;
   for (i = 0; i < us->count; i++) {
-    if (us->items[i].id == st->id ||
-        (st->disc_count && us->items[i].disc_byte == st->disc_byte))
+    if (us->items[i].b == body->b && us->items[i].seg == body->seg &&
+        us->items[i].word == body->word &&
+        us->items[i].disc_byte == st->disc_byte)
       return 1;
   }
   return 0;
 }
 
-static int mark_union_seen(union_seen_set_t *us, const dyn_struct_t *st) {
+static int mark_union_seen(union_seen_set_t *us, const capnp_bptr_t *body,
+                           const dyn_struct_t *st) {
   /* json.c++ inserts the tag and throws when that row exists. */
-  if (has_union_seen(us, st))
+  if (has_union_seen(us, body, st))
     return -1;
   if (us->count == us->cap) {
     uint32_t ncap = us->cap ? us->cap * 2u : 8u;
@@ -8362,7 +8372,9 @@ static int mark_union_seen(union_seen_set_t *us, const dyn_struct_t *st) {
     us->items = ni;
     us->cap = ncap;
   }
-  us->items[us->count].id = st->id;
+  us->items[us->count].b = body->b;
+  us->items[us->count].seg = body->seg;
+  us->items[us->count].word = body->word;
   us->items[us->count].disc_byte = st->disc_byte;
   us->count++;
   return 0;
@@ -8680,7 +8692,7 @@ decode_field_again:
           goto decode_field_out;
         }
         clear_field_wire(d, st, uf, env, body, NULL, depth + 1);
-        if (mark_union_seen(unions_seen, st)) {
+        if (mark_union_seen(unions_seen, body, st)) {
           result = -1;
           goto decode_field_out;
         }
@@ -8695,7 +8707,7 @@ decode_field_again:
   if (dopts.present && dopts.has_value_name &&
       strcmp(key, dopts.value_name) == 0) {
     uint16_t active = 0xffff;
-    if (!has_union_seen(unions_seen, st)) {
+    if (!has_union_seen(unions_seen, body, st)) {
       result = 0; /* retry after union tag is seen */
       goto decode_field_out;
     }
@@ -8826,7 +8838,7 @@ decode_field_again:
       uint16_t active;
       const dyn_field_t *af = NULL;
       uint32_t j;
-      if (!has_union_seen(unions_seen, st)) {
+      if (!has_union_seen(unions_seen, body, st)) {
         result = 0; /* wait for union tag */
         goto decode_field_out;
       }

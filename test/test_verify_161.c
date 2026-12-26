@@ -722,6 +722,115 @@ static void check_flat_cycle(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* flat-union-chain.bin is 1 request.
+ * Hold flattens Mid, and Mid flattens Box.
+ * Each of those 3 structs has 1 union.
+ * The 3 discriminants sit at byte 0 of 3 bodies.
+ * Pair flattens 2 fields of 1 struct type.
+ * Cap'n Proto 1.6.1 decodes both shapes.
+ * A second tag for 1 discriminant is a parse error. */
+static void check_flat_union_chain(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL, *msg = NULL, *want = NULL;
+  size_t n = 0, mn = 0, wn = 0;
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m;
+  capnp_ptr_t root;
+  char *json = NULL;
+  size_t jn = 0;
+  const char *err;
+  int rc;
+  snprintf(path, sizeof(path), "%s/flat-union-chain.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("flat-union", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  if (capnp_dyn_decode_json(d, "Hold",
+                            "{\"hold\":\"hgo\",\"mid\":\"mgo\",\"box\":\"v\",\"v\":1}",
+                            42, &msg, &mn) != CAPNP_OK) {
+    fail("flat-union", capnp_dyn_error(d));
+    capnp_dyn_free(d);
+    free(msg);
+    return;
+  }
+  snprintf(path, sizeof(path), "%s/flat-union-hold.bin", dir);
+  if (read_file(path, &want, &wn) || mn != wn || !msg ||
+      memcmp(msg, want, wn) != 0)
+    fail("flat-union", "hold wire");
+  free(want);
+  want = NULL;
+  memset(&m, 0, sizeof(m));
+  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK ||
+      capnp_root(&m, &root) != CAPNP_OK ||
+      capnp_dyn_encode_json_short(d, "Hold", &root, &json, &jn) != CAPNP_OK ||
+      !json || strcmp(json, "{\"hold\":\"hgo\",\"mid\":\"mgo\",\"box\":\"v\",\"v\":1}") != 0)
+    fail("flat-union", json ? json : "hold encode");
+  free(json);
+  json = NULL;
+  capnp_message_free(&m);
+  free(msg);
+  msg = NULL;
+  if (capnp_dyn_decode_json(d, "Pair",
+                            "{\"xtag\":\"a\",\"xa\":1,\"ytag\":\"b\",\"yb\":2}", 37,
+                            &msg, &mn) != CAPNP_OK) {
+    fail("flat-union", capnp_dyn_error(d));
+    capnp_dyn_free(d);
+    free(msg);
+    return;
+  }
+  snprintf(path, sizeof(path), "%s/flat-union-pair.bin", dir);
+  if (read_file(path, &want, &wn) || mn != wn || !msg ||
+      memcmp(msg, want, wn) != 0)
+    fail("flat-union", "pair wire");
+  free(want);
+  want = NULL;
+  memset(&m, 0, sizeof(m));
+  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK ||
+      capnp_root(&m, &root) != CAPNP_OK ||
+      capnp_dyn_encode_json_short(d, "Pair", &root, &json, &jn) != CAPNP_OK ||
+      !json || strcmp(json, "{\"xtag\":\"a\",\"xa\":1,\"ytag\":\"b\",\"yb\":2}") != 0)
+    fail("flat-union", json ? json : "pair encode");
+  free(json);
+  json = NULL;
+  capnp_message_free(&m);
+  free(msg);
+  msg = NULL;
+  if (capnp_dyn_decode_json(d, "Once", "{\"tag\":\"a\",\"a\":1}", 17, &msg, &mn) !=
+      CAPNP_OK) {
+    fail("flat-union", capnp_dyn_error(d));
+    capnp_dyn_free(d);
+    free(msg);
+    return;
+  }
+  snprintf(path, sizeof(path), "%s/flat-union-once.bin", dir);
+  if (read_file(path, &want, &wn) || mn != wn || !msg ||
+      memcmp(msg, want, wn) != 0)
+    fail("flat-union", "once wire");
+  free(want);
+  free(msg);
+  msg = NULL;
+  rc = capnp_dyn_decode_json(d, "Once", "{\"tag\":\"a\",\"tag\":\"b\"}", 21, &msg,
+                             &mn);
+  err = capnp_dyn_error(d);
+  if (rc == CAPNP_OK || mn != 0 || !err || !err[0])
+    fail("flat-union", "repeat once");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  rc = capnp_dyn_decode_json(
+      d, "Hold",
+      "{\"hold\":\"hgo\",\"hold\":\"hskip\",\"mid\":\"mgo\",\"box\":\"v\",\"v\":1}",
+      57, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc == CAPNP_OK || mn != 0 || !err || !err[0])
+    fail("flat-union", "repeat hold");
+  free(msg);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
@@ -733,5 +842,6 @@ int main(int argc, char **argv) {
   check_json_value_flat(dir);
   check_flat_chain(dir);
   check_flat_cycle(dir);
+  check_flat_union_chain(dir);
   return g_fail ? 1 : 0;
 }
