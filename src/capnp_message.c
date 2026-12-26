@@ -855,7 +855,8 @@ sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
   if (!left)
     return 0;
   /* 512 covers a schema type nested past the data limit of 64.
-   * A data message keeps depth 64 and does not call this walk. */
+   * Schema nodes use this walk.
+   * A data message keeps depth 64. */
   if (*sp >= 512)
     { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return 1;

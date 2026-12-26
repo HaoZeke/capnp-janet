@@ -516,7 +516,7 @@ short_match "$work/chain.capnp" "$(nest 10)" '{"v":1}'
 short_match "$work/chain.capnp" "$(nest 15)" '{"v":1}'
 short_match "$work/chain.capnp" "$(nest 48)" '{"v":1}'
 
-# A flattened name on a non-flattened arm is the flatten handler assert.
+# A flattened name on the other union arm is the flatten handler assert.
 # The same name with no tag stays ignored. The flattened arm still decodes.
 cat >"$work/arm.capnp" <<'EOF'
 @0xe4a8c0ffee260075;

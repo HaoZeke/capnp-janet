@@ -58,7 +58,7 @@ enum {
  * JSON_MAX_DEPTH stays 64.
  * capnpc-c++ reads a CodeGeneratorRequest at the reader limit of 64.
  * brand-depth-32 and ann-nest21 report nestingLimit > 0.
- * A data message keeps that limit. */
+ * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
@@ -10084,7 +10084,7 @@ decode_field_again:
       }
       if (!af || !af->json_flatten) {
         /* json.c++ asserts the active arm's flatten handler.
-         * A flattened name from another arm is not ignored. */
+         * A flattened name from another arm returns the flatten handler assert. */
         dyn_set_err(d, "expected fields[variant.getIndex()].flattenHandler "
                        "!= nullptr");
         result = -1;
