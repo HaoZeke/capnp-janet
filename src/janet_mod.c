@@ -27,6 +27,9 @@ typedef struct {
 typedef struct {
   capnp_ptr_t ptr;
   Janet message_abs;
+  /* The message when it aliases a Janet buffer, or NULL. make_ptr sets
+   * it once, so a read of an owned message does no rebind work. */
+  capnp_msg_wrap *view;
 } capnp_ptr_wrap;
 
 typedef struct {
@@ -250,6 +253,12 @@ static Janet make_ptr(Janet msg_abs, const capnp_ptr_t *p) {
   capnp_ptr_wrap *w = janet_abstract(&ptr_type, sizeof(capnp_ptr_wrap));
   w->ptr = *p;
   w->message_abs = msg_abs;
+  w->view = NULL;
+  if (janet_checktype(msg_abs, JANET_ABSTRACT)) {
+    capnp_msg_wrap *m = (capnp_msg_wrap *)janet_unwrap_abstract(msg_abs);
+    if (janet_abstract_type(m) == &msg_type && m->view_buf)
+      w->view = m;
+  }
   return janet_wrap_abstract(w);
 }
 
@@ -276,16 +285,6 @@ static void rebind_view(capnp_msg_wrap *w) {
   }
 }
 
-static void rebind_message(Janet message_abs) {
-  capnp_msg_wrap *w;
-  if (!janet_checktype(message_abs, JANET_ABSTRACT))
-    return;
-  w = (capnp_msg_wrap *)janet_unwrap_abstract(message_abs);
-  if (janet_abstract_type(w) != &msg_type)
-    return;
-  rebind_view(w);
-}
-
 static capnp_msg_wrap *get_msg(Janet *argv, int32_t n) {
   capnp_msg_wrap *w = (capnp_msg_wrap *)janet_getabstract(argv, n, &msg_type);
   rebind_view(w);
@@ -294,7 +293,8 @@ static capnp_msg_wrap *get_msg(Janet *argv, int32_t n) {
 
 static capnp_ptr_wrap *get_ptr(Janet *argv, int32_t n) {
   capnp_ptr_wrap *w = (capnp_ptr_wrap *)janet_getabstract(argv, n, &ptr_type);
-  rebind_message(w->message_abs);
+  if (w->view)
+    rebind_view(w->view);
   return w;
 }
 
@@ -1889,7 +1889,8 @@ static int ptr_get(void *p, Janet key, Janet *out) {
   if (w->ptr.kind != CAPNP_PK_LIST)
     janet_panicf("capnp/ptr: cannot index a %s, only a list",
                  ptr_kind_name(&w->ptr));
-  rebind_message(w->message_abs);
+  if (w->view)
+    rebind_view(w->view);
   int32_t i = (int32_t)janet_unwrap_number(key);
   int32_t n = (int32_t)capnp_list_len(&w->ptr);
   if (i < 0 || i >= n)
