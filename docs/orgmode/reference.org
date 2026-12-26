@@ -707,8 +707,9 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/list-get-u64= :: =(capnp/list-get-u64 list index &opt default)=.
 - =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
 - =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
-- =capnp/list-bytes= :: =(capnp/list-bytes list)= copies a primitive list
-  into one buffer of raw little-endian bytes, including a bit list.
+- =capnp/list-bytes= :: =(capnp/list-bytes list &opt dest)= copies a
+  primitive list into one buffer of raw little-endian bytes, including a
+  bit list. =dest=, when passed, is overwritten with those bytes.
   =(capnp/list-bytes body pointer-index kind bytes &opt count)= writes that
   buffer. =kind= is =:bool=, =:i8=, =:u8=, =:i16=, =:u16=, =:i32=, =:u32=,
   =:i64=, =:u64=, =:f32=, or =:f64=. A bool buffer is packed

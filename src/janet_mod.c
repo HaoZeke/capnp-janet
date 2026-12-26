@@ -1384,7 +1384,7 @@ static int list_bytes_kind(const uint8_t *kw, int *esize, size_t *width) {
 
 static Janet cfun_list_bytes(int32_t argc, Janet *argv) {
   const char *where = "capnp/list-bytes";
-  if (argc == 1) {
+  if (argc == 1 || argc == 2) {
     capnp_ptr_wrap *list = get_ptr(argv, 0);
     const capnp_ptr_t *p = &list->ptr;
     const capnp_segment_t *seg;
@@ -1394,17 +1394,20 @@ static Janet cfun_list_bytes(int32_t argc, Janet *argv) {
       janet_panicf("%s: not a primitive list", where);
     if (nbytes > (size_t)INT32_MAX)
       janet_panicf("%s: list exceeds Janet's buffer limit", where);
-    out = janet_buffer(nbytes ? (int32_t)nbytes : 0);
-    if (!nbytes)
+    if (!nbytes) {
+      out = argc == 2 ? janet_getbuffer(argv, 1) : janet_buffer(0);
+      janet_buffer_setcount(out, 0);
       return janet_wrap_buffer(out);
+    }
     if (!p->msg || p->seg >= p->msg->nsegs ||
         p->word >= p->msg->segs[p->seg].words)
       janet_panicf("%s: list is out of range", where);
     seg = &p->msg->segs[p->seg];
     if (nbytes > (seg->words - p->word) * (size_t)CAPNP_WORD_BYTES)
       janet_panicf("%s: list is out of range", where);
-    janet_buffer_push_bytes(out, seg->data + p->word * CAPNP_WORD_BYTES,
-                            (int32_t)nbytes);
+    out = argc == 2 ? janet_getbuffer(argv, 1) : janet_buffer((int32_t)nbytes);
+    janet_buffer_setcount(out, (int32_t)nbytes);
+    memcpy(out->data, seg->data + p->word * CAPNP_WORD_BYTES, nbytes);
     return janet_wrap_buffer(out);
   }
 
@@ -2861,8 +2864,9 @@ static const JanetReg capnp_cfuns[] = {
     {"list-get-f64", cfun_list_get_f64,
      "(capnp/list-get-f64 list index &opt default)"},
     {"list-bytes", cfun_list_bytes,
-     "(capnp/list-bytes list)\n\n"
-     "Copy a primitive list into a buffer of raw little-endian bytes.\n\n"
+     "(capnp/list-bytes list &opt dest)\n\n"
+     "Copy a primitive list into a buffer of raw little-endian bytes. "
+     "dest, when passed, is overwritten.\n\n"
      "(capnp/list-bytes body pointer-index kind bytes &opt count)\n\n"
      "Write that buffer. kind is :bool, :i8, :u8, :i16, :u16, :i32, :u32, "
      ":i64, :u64, :f32, or :f64. A bool buffer is packed least-significant "
