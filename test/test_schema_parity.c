@@ -569,8 +569,10 @@ static void check_super(const char *dir) {
       {"brand-fzero.bin", "BadIface", "()", 2, "[0 != nullptr]",
        "far pointer to unknown segment"},
       {"brand-depth-32.bin", "Later", "(x = 1)", 0, NULL, NULL},
-      {"brand-depth-32.bin", "BadIface", "()", 2, "nestingLimit > 0",
-       "too deeply-nested"},
+      /* A schema request uses a nesting budget of 512.
+       * Cap'n Proto 1.6.1 loads this node at the compiler limit.
+       * The text decode is unknown type. */
+      {"brand-depth-32.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388575.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388576.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388594.bin", "BadIface", "()", 1, NULL, NULL},
@@ -614,8 +616,9 @@ static void check_super(const char *dir) {
       {"super-farzcomp8388584.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-dfarzcomp8388583.bin", "BadIface", "()", 1, NULL, NULL},
       {"ann-nest20.bin", "BadIface", "()", 1, NULL, NULL},
-      {"ann-nest21.bin", "BadIface", "()", 2, "nestingLimit > 0",
-       "too deeply-nested"},
+      /* 21 annotation nests are inside the schema budget of 512.
+       * The text decode matches the 20 nest row. */
+      {"ann-nest21.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-self.bin", "BadIface", "()", 2, "nestingLimit > 0",
        "too deeply-nested"},
       {"super-self.bin", "Later", "(x = 1)", 0, NULL, NULL},
