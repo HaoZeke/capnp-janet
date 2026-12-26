@@ -1059,6 +1059,37 @@ EOF
 edge_live 15 76
 edge_live 61 168
 
+# Pair carries 2 bindings. A failed copy of its brand returns an allocation
+# error and leaves 0 live blocks. The first count that returns 0 ends the loop.
+cat >"$work/pairbrand.capnp" <<'EOF'
+@0xe4a8c0ffee260092;
+struct Pair(T, U) { x @0 :T; y @1 :U; }
+struct Root { w @0 :Int32; g @1 :Pair(Pair(Text, Data), Text); }
+EOF
+compile "$work/pairbrand.capnp"
+at=0
+while :; do
+  prc=0
+  "$helper" alloc "$work/req.bin" Root '{"w":3,"g":{"x":{"x":"x"}}}' "$at" \
+    >"$work/pair.txt" 2>/dev/null || prc=$?
+  if [[ $prc == 77 ]]; then
+    break
+  fi
+  if [[ $prc != 0 ]] || ! grep -Fx "live 0" "$work/pair.txt" >/dev/null; then
+    echo "flat-names pair brand allocation $at exit $prc" >&2
+    cat "$work/pair.txt" >&2
+    exit 1
+  fi
+  if grep -Fx "rc 0" "$work/pair.txt" >/dev/null; then
+    break
+  fi
+  at=$((at + 1))
+  if [[ $at -gt 2000 ]]; then
+    echo "flat-names pair brand allocation did not finish" >&2
+    exit 1
+  fi
+done
+
 # A Hold field of 14 nested Wrap structs still encodes.
 # 15 reports nestingLimit > 0 and writes 0 bytes.
 # capnpc-c++ exits 1 at 15 and reports the same sentence.

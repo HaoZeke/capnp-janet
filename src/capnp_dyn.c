@@ -315,7 +315,6 @@ static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
   dst->nscopes = src->nscopes;
   for (i = 0; i < src->nscopes; i++) {
     dst->scopes[i].scope_id = src->scopes[i].scope_id;
-    dst->scopes[i].nbinds = src->scopes[i].nbinds;
     if (src->scopes[i].nbinds) {
       dst->scopes[i].binds =
           (rtype_t *)calloc(src->scopes[i].nbinds, sizeof(rtype_t));
@@ -323,6 +322,7 @@ static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
         free_brand_env(dst);
         return -1;
       }
+      dst->scopes[i].nbinds = src->scopes[i].nbinds;
       for (j = 0; j < src->scopes[i].nbinds; j++) {
         if (clone_rtype(&src->scopes[i].binds[j], &dst->scopes[i].binds[j])) {
           free_brand_env(dst);
