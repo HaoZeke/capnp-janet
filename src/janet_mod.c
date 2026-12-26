@@ -598,8 +598,10 @@ typedef struct {
   const uint8_t *data;
   size_t len;
   size_t offset;
-  /* Snapshot for a pointer Janet 1.40.1 would not retarget, and for a
-   * pointer whose next byte is outside the allocation. buffer/push,
+  /* Snapshot when the pointer is not borrowed. An aliased pointer is
+   * borrowed only at byte 0 of the buffer, and only when the next byte
+   * is inside that buffer and is 0. An owned pointer is borrowed when
+   * the next byte is inside the message and is 0. buffer/push,
    * buffer/push-string, buffer/push-at, and buffer/blit retarget a
    * bytes view only when the pointer is byte 0 of the destination.
    * buffer/format reads the bytes callback with strlen, so the
@@ -736,7 +738,10 @@ static int borrow_terminated(capnp_bytes_view *w, const uint8_t *src) {
   size_t cap;
   /* Janet 1.40.1 retargets a bytes view only when the pointer is byte 0
    * of the destination. buffer/push, buffer/push-string, buffer/push-at,
-   * and buffer/blit do that. An interior pointer is copied. */
+   * and buffer/blit do that. An aliased pointer is copied unless it is
+   * byte 0 and the next byte is inside the buffer and is 0. An owned
+   * pointer is copied unless the next byte is inside the message and
+   * is 0. */
   if (w->buf) {
     if (src != w->buf->data)
       return 0;
