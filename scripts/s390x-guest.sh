@@ -12,7 +12,9 @@ stage)
     test "$#" -eq 4
     root=${3%/}
     mkdir -p "$ram"/{bin,dev,etc,lib,proc,sys,test,tmp}
-    cp "$4" "$guest/kernel"
+    # The package protects its kernel with mode 0600. QEMU runs outside
+    # the staging container as an unprivileged user.
+    install -m 0644 "$4" "$guest/kernel"
     cp -L "$root/usr/lib/ld64.so.1" "$ram/lib/"
     for lib in libc.so.6 libm.so.6 libgcc_s.so.1; do
         cp -L "$root/usr/lib/s390x-linux-gnu/$lib" "$ram/lib/"
