@@ -6,16 +6,14 @@
 
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 /* Length, xor of the first word, xor of the last byte. */
 static uint64_t sig_flat(const uint8_t *p, size_t n) {
   uint64_t s = (uint64_t)n;
-  uint64_t w;
-  if (n >= 8) {
-    memcpy(&w, p, 8);
-    s ^= w;
-  }
+  /* Little-endian first word, so the locked values match the harness
+   * on a big-endian host too. */
+  if (n >= 8)
+    s ^= capnp_load_le64(p);
   if (n)
     s ^= p[n - 1];
   return s;
