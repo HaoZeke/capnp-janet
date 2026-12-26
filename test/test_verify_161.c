@@ -621,6 +621,70 @@ static void check_flat_chain(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* flat-cycle.bin is 1 request.
+ * Cycle flattens Cycle. Sibling flattens Sibling and Box.
+ * Dep points at DepItem, and DepItem flattens DepItem.
+ * Plain points at Plain and has no flatten annotation.
+ * Diamond reaches Mid through Left and through Right.
+ * A repeated struct id on the handler stack is cyclic JSON flattening.
+ * Cap'n Proto 1.6.1 returns that error and writes 0 bytes.
+ * Plain and Diamond still decode. */
+static void check_flat_cycle(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL, *msg = NULL;
+  size_t n = 0, mn = 0;
+  capnp_dyn_t *d = NULL;
+  const char *err;
+  int rc;
+  snprintf(path, sizeof(path), "%s/flat-cycle.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("flat-cycle", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  rc = capnp_dyn_decode_json(d, "Cycle", "{\"v\":1}", 7, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "cyclic JSON flattening detected") ||
+      !strstr(err, "flat-cycle.capnp:Cycle"))
+    fail("flat-cycle", err && err[0] ? err : "cycle");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  rc = capnp_dyn_decode_json(d, "Sibling", "{\"v\":1}", 7, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "cyclic JSON flattening detected") ||
+      !strstr(err, "flat-cycle.capnp:Sibling"))
+    fail("flat-cycle", err && err[0] ? err : "sibling");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  rc = capnp_dyn_decode_json(d, "Dep", "{\"v\":1}", 7, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "cyclic JSON flattening detected") ||
+      !strstr(err, "flat-cycle.capnp:DepItem"))
+    fail("flat-cycle", err && err[0] ? err : "dep");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "Plain", "{\"v\":1}", 7, &msg, &mn) != CAPNP_OK ||
+      mn != 32)
+    fail("flat-cycle", "plain");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "Diamond", "{\"lv\":1,\"rv\":2}", 16, &msg,
+                            &mn) != CAPNP_OK ||
+      mn != 64)
+    fail("flat-cycle", "diamond");
+  free(msg);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
@@ -631,5 +695,6 @@ int main(int argc, char **argv) {
   check_json_value_list(dir);
   check_json_value_flat(dir);
   check_flat_chain(dir);
+  check_flat_cycle(dir);
   return g_fail ? 1 : 0;
 }

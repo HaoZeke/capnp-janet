@@ -5127,6 +5127,196 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
   free_json_list(&jl);
   return buf_ch(b, '}');
 }
+/* The struct id a field reaches, after list elements.
+ * through_list is 1 when any element step was a list. */
+static dyn_struct_t *flat_field_struct(const capnp_dyn_t *d, const dyn_field_t *f,
+                                      int *through_list) {
+  capnp_ptr_t cur;
+  int depth = 0;
+
+  if (through_list)
+    *through_list = 0;
+  if (!f)
+    return NULL;
+  if (f->is_group)
+    return find_struct_id(d, f->group_id);
+  if (!f->has_type_proto)
+    return NULL;
+  cur = f->type_proto;
+  while (depth <= TYPE_MAX_DEPTH && cur.kind == CAPNP_PK_STRUCT) {
+    uint16_t w = capnp_get_u16(&cur, 0, 0xffff);
+    capnp_ptr_t el;
+    if (w == TY_STRUCT)
+      return find_struct_id(d, capnp_get_u64(&cur, 8, 0));
+    if (w != TY_LIST)
+      return NULL;
+    if (through_list)
+      *through_list = 1;
+    if (capnp_getp(&cur, 0, &el) != CAPNP_OK || el.kind != CAPNP_PK_STRUCT)
+      return NULL;
+    cur = el;
+    depth++;
+  }
+  return NULL;
+}
+
+/* JsonCodec::loadAnnotatedHandler stores a null handler, then reads fields.
+ * A group loads during that read. A flattened struct loads during that read.
+ * A repeated struct id on that stack is cyclic JSON flattening.
+ * Cap'n Proto 1.6.1 reports the cycle and writes 0 bytes.
+ * A handler that has finished is reused.
+ * 1 struct reached by 2 branches stays acyclic.
+ * A field that is not flattened is read after the handler is stored.
+ * The frames live on the heap, with 1 slot per schema struct.
+ * Returns 0 when the graph has no cycle, -1 on a cycle, -2 on allocation. */
+static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root) {
+  typedef struct flat_cyc_fr {
+    dyn_struct_t *st;
+    uint32_t i;
+    int state;
+  } flat_cyc_fr_t;
+  uint8_t *color;
+  flat_cyc_fr_t *frs;
+  dyn_struct_t **queue;
+  dyn_struct_t *hit;
+  uint32_t limit, nfr, nq, qcap, qh;
+  int rc;
+
+  if (!d || !root)
+    return 0;
+  limit = d->nstructs ? d->nstructs : 1u;
+  color = (uint8_t *)calloc(limit, 1);
+  frs = (flat_cyc_fr_t *)calloc(limit, sizeof(*frs));
+  queue = NULL;
+  nfr = 0;
+  nq = 0;
+  qcap = 0;
+  qh = 0;
+  hit = NULL;
+  rc = 0;
+  if (!color || !frs) {
+    free(color);
+    free(frs);
+    return -2;
+  }
+  frs[0].st = root;
+  frs[0].state = 0;
+  nfr = 1;
+  while (nfr > 0 || qh < nq) {
+    flat_cyc_fr_t *fr;
+    uint32_t ix;
+    if (nfr == 0) {
+      dyn_struct_t *st = queue[qh++];
+      uint32_t sx;
+      if (!st)
+        continue;
+      sx = (uint32_t)(st - d->structs);
+      if (sx >= limit || color[sx] != 0)
+        continue;
+      frs[0].st = st;
+      frs[0].i = 0;
+      frs[0].state = 0;
+      nfr = 1;
+    }
+    fr = &frs[nfr - 1];
+    if (fr->state == 0) {
+      ix = fr->st ? (uint32_t)(fr->st - d->structs) : limit;
+      if (!fr->st || ix >= limit || color[ix] == 2) {
+        nfr--;
+        continue;
+      }
+      if (color[ix] == 1) {
+        hit = fr->st;
+        break;
+      }
+      color[ix] = 1;
+      fr->i = 0;
+      fr->state = 1;
+    }
+    if (fr->state == 2) {
+      fr->i++;
+      fr->state = 1;
+    }
+    if (fr->state == 1) {
+      int pushed = 0;
+      while (fr->i < fr->st->nfields) {
+        const dyn_field_t *f = &fr->st->fields[fr->i];
+        int through = 0;
+        dyn_struct_t *sub = flat_field_struct(d, f, &through);
+        int immediate = 0;
+        if (sub && sub->id == JSON_VALUE_TYPE_ID)
+          sub = NULL;
+        if (sub && f->is_group)
+          immediate = 1;
+        else if (sub && f->json_flatten && !through)
+          immediate = 1;
+        if (sub && !immediate) {
+          if (nq == qcap) {
+            uint32_t ncap = qcap ? qcap * 2u : 8u;
+            dyn_struct_t **nqitems;
+            if (qcap > UINT32_MAX / 2u) {
+              rc = -2;
+              break;
+            }
+            nqitems = (dyn_struct_t **)realloc(queue, (size_t)ncap * sizeof(*queue));
+            if (!nqitems) {
+              rc = -2;
+              break;
+            }
+            queue = nqitems;
+            qcap = ncap;
+          }
+          queue[nq++] = sub;
+        }
+        if (immediate) {
+          uint32_t sx = (uint32_t)(sub - d->structs);
+          if (sx < limit && color[sx] == 1) {
+            hit = sub;
+            break;
+          }
+          if (sx < limit && color[sx] == 0) {
+            fr->state = 2;
+            frs[nfr].st = sub;
+            frs[nfr].i = 0;
+            frs[nfr].state = 0;
+            nfr++;
+            pushed = 1;
+            break;
+          }
+        }
+        fr->i++;
+      }
+      if (rc || hit)
+        break;
+      if (pushed)
+        continue;
+      ix = (uint32_t)(fr->st - d->structs);
+      if (ix < limit)
+        color[ix] = 2;
+      nfr--;
+    }
+  }
+  if (hit && !rc) {
+    char msg[640];
+    const char *shown = hit->name[0] ? hit->name : hit->short_name;
+    if (hit->node_ptr.kind == CAPNP_PK_STRUCT) {
+      const char *disp = node_text(&hit->node_ptr, 0);
+      if (disp && disp[0])
+        shown = disp;
+    }
+    snprintf(msg, sizeof(msg),
+             "expected existing != nullptr; cyclic JSON flattening detected; "
+             "schema.getProto().getDisplayName() = %s",
+             shown ? shown : "");
+    dyn_set_err(d, msg);
+    rc = -1;
+  }
+  free(color);
+  free(frs);
+  free(queue);
+  return rc;
+}
+
 /* With @wire_err set, a walk that met reader errors keeps its output and
  * reports the first error there. */
 static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
@@ -5171,6 +5361,13 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
                  type_name ? type_name : "");
     }
     return CAPNP_ERR_KIND;
+  }
+  if (json) {
+    int cy = flat_json_cycle(d, st);
+    if (cy) {
+      free_rtype(&rt);
+      return cy == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
+    }
   }
   memset(&b, 0, sizeof(b));
   if (json) {
@@ -8780,6 +8977,13 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
       dyn_set_err(d, why ? why : "unknown type");
     }
     return CAPNP_ERR_KIND;
+  }
+  if (json) {
+    int cy = flat_json_cycle(d, st);
+    if (cy) {
+      free_rtype(&rt);
+      return cy == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
+    }
   }
 
   memset(&sc, 0, sizeof(sc));
