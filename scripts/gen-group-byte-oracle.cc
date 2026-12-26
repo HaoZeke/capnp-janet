@@ -1,9 +1,9 @@
-/* Byte oracle for the group builder. Rows come from Cap'n Proto 1.4.0.
+/* Byte oracle for the group builder. Rows come from Cap'n Proto 1.6.1.
  *
  * Kind 1 is MallocMessageBuilder with a first segment of `a` words, an
  * AnyPointer struct of 3 data words and 0 pointer words, and text "hi"
  * at pointer index `b`. A zero length means that slot is outside the
- * first segment, so 1.4.0 writes no message.
+ * first segment, so 1.6.1 writes no message.
  * Kind 2 is JsonCodec::decode of Hold for y = `a`.
  * Kind 3 is that message copied with setRoot, which is what
  * capnp convert json:binary writes.

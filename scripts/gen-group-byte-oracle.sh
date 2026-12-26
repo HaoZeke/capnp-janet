@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate test/fixtures/schema-parity/group-byte-oracle.bin.
 #
-# capnp on PATH must be 1.4.0, with the matching pkg-config. CAPNP_SRC
+# capnp on PATH must be 1.6.1, with the matching pkg-config. CAPNP_SRC
 # is the capnproto c++/src tree, which has the private arena header the
 # sized rows include. Pass `--check` to compare.
 set -euo pipefail
@@ -40,9 +40,9 @@ if [[ $cli_ver != "$pcver" ]]; then
   exit 1
 fi
 case $ver in
-  *'1.4.0'*) ;;
+  *'1.6.1'*) ;;
   *)
-    echo "gen-group-byte-oracle: need capnp 1.4.0, have $ver" >&2
+    echo "gen-group-byte-oracle: need capnp 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

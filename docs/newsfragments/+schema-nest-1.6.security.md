@@ -1,0 +1,1 @@
+Schema load rejects a field or discriminant offset that wraps a 32-bit size check, and a group must be scoped to the struct that contains it. Nested group sizes reach that struct. Text and JSON nesting limits match Cap'n Proto 1.6.1.

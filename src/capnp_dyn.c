@@ -56,6 +56,10 @@ enum {
 #define TYPE_MAX_DEPTH 64
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
+/* Compiler lexer cap for parentheses and brackets. It is not the reader
+ * nesting limit: capnp encode still rejects the 65th group when message
+ * nesting has been lifted. */
+#define TEXT_LEX_DEPTH 64
 /* Nesting allowed while encoding a value or parsing and building one from
  * text; set from `dyn_max_depth` on entry to each public call. */
 static _Thread_local int value_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
@@ -158,6 +162,14 @@ typedef struct {
   char msg[384];
 } dyn_reject_t;
 
+/* group id -> the struct that references it. Recorded after that struct
+ * validates. A group has one enclosing struct. */
+typedef struct dyn_gscope {
+  uint64_t group_id;
+  uint64_t parent_id;
+  struct dyn_gscope *next;
+} dyn_gscope_t;
+
 struct capnp_dyn {
   capnp_message_t msg;
   capnp_ptr_t nodes_list;
@@ -187,6 +199,7 @@ struct capnp_dyn {
   uint32_t nrejects;
   uint32_t rcap;
   struct capnp_load_st load;
+  dyn_gscope_t *gscopes;
 };
 
 /* Member sizes. 368 counts the error buffer and the load record. */
@@ -196,7 +209,7 @@ _Static_assert(sizeof(struct capnp_dyn) ==
                        sizeof(dyn_enum_t *) + sizeof(uint32_t) * 2 + 368 +
                        sizeof(char *) + sizeof(uint64_t) + sizeof(const char *) +
                        sizeof(size_t) + sizeof(dyn_reject_t *) +
-                       sizeof(uint32_t) * 2,
+                       sizeof(uint32_t) * 2 + sizeof(dyn_gscope_t *),
                "loader allocation size");
 
 static int buf_add(buf_t *b, const char *s, size_t n) {
@@ -669,14 +682,18 @@ static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
   }
 }
 
-/* fieldBits * (offset + 1) and the pointer form, both uint32 products. */
+/* fieldBits * (offset + 1) and the pointer form. schema-loader.c++ uses a
+ * uint64 product so an offset near 2^32 cannot wrap into range. */
 static int slot_offset_oob(const dyn_struct_t *st, const capnp_ptr_t *field,
                            uint32_t offset) {
-  uint32_t bits = 0, is_ptr = 0, next;
-  slot_width(field, &bits, &is_ptr);
-  next = offset + 1u;
-  if (bits * next > (uint32_t)st->dwords * 64u ||
-      is_ptr * next > (uint32_t)st->pwords)
+  uint32_t bits32 = 0, is_ptr32 = 0;
+  uint64_t bits, is_ptr, next;
+  slot_width(field, &bits32, &is_ptr32);
+  bits = bits32;
+  is_ptr = is_ptr32;
+  next = (uint64_t)offset + 1u;
+  if (bits * next > (uint64_t)st->dwords * 64u ||
+      is_ptr * next > (uint64_t)st->pwords)
     return 1;
   return 0;
 }
@@ -705,7 +722,23 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
       ld->early++;
     return;
   }
-  raise_struct_size(sc, dw, pw);
+  /* A group shares its enclosing scope's storage. Growing one grows every
+   * scope above it, up to the struct that owns the words. The walk stops
+   * when a scope does not grow, matching applyStructSizeRequirement. */
+  for (;;) {
+    int grew = sc->dwords < dw || sc->pwords < pw;
+    dyn_struct_t *up;
+    raise_struct_size(sc, dw, pw);
+    if (!grew || !sc->is_group || sc->scope_id == 0)
+      return;
+    up = find_struct_id(d, sc->scope_id);
+    if (!up) {
+      if (ld && ld->early < UINT32_MAX)
+        ld->early++;
+      return;
+    }
+    sc = up;
+  }
 }
 
 static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
@@ -827,7 +860,7 @@ static int commit_struct(capnp_dyn_t *d, dyn_struct_t *st) {
     return 0;
   sc = find_struct_id(d, st->scope_id);
   if (sc) {
-    raise_struct_size(sc, st->dwords, st->pwords);
+    require_struct_size(d, st->scope_id, st->dwords, st->pwords);
     return 0;
   }
   if (prior_decl(d, st->scope_id, &kind, &nm) && kind != ND_STRUCT) {
@@ -856,10 +889,68 @@ static int finish_load(capnp_dyn_t *d, dyn_struct_t *st) {
   return cr < 0 ? CAPNP_ERR_ALLOC : CAPNP_OK;
 }
 
+static dyn_gscope_t *find_gscope(const capnp_dyn_t *d, uint64_t group_id) {
+  dyn_gscope_t *g;
+  if (!d)
+    return NULL;
+  for (g = d->gscopes; g; g = g->next)
+    if (g->group_id == group_id)
+      return g;
+  return NULL;
+}
+
+/* A struct may reference a group only when that group is scoped to it.
+ * A node that has not loaded yet is checked when it does. */
+static int group_ref_ok(const capnp_dyn_t *d, uint64_t group_id,
+                        uint64_t parent_id) {
+  dyn_gscope_t *b;
+  dyn_struct_t *st;
+  if (parent_id == 0 || group_id == parent_id)
+    return 0;
+  b = find_gscope(d, group_id);
+  if (b && b->parent_id != parent_id)
+    return 0;
+  if (find_enum_id((capnp_dyn_t *)d, group_id))
+    return 0;
+  st = find_struct_id(d, group_id);
+  if (st && !(st->is_group && st->scope_id == parent_id))
+    return 0;
+  return 1;
+}
+
+static int group_node_consistent(const capnp_dyn_t *d, const capnp_ptr_t *node) {
+  uint64_t id = capnp_get_u64(node, 0, 0);
+  dyn_gscope_t *b = find_gscope(d, id);
+  if (!b)
+    return 1;
+  if (capnp_get_u16(node, 12, 0xffff) != ND_STRUCT)
+    return 0;
+  return capnp_get_bool(node, 224, 0) &&
+         capnp_get_u64(node, 16, 0) == b->parent_id;
+}
+
+static int record_gscope(capnp_dyn_t *d, uint64_t group_id, uint64_t parent_id) {
+  dyn_gscope_t *g;
+  if (find_gscope(d, group_id))
+    return 0;
+  g = (dyn_gscope_t *)malloc(sizeof(*g));
+  if (!g)
+    return -1;
+  g->group_id = group_id;
+  g->parent_id = parent_id;
+  g->next = d->gscopes;
+  d->gscopes = g;
+  return 0;
+}
+
+static void free_u64s(void *p) { free(*(uint64_t **)p); }
+
 static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_struct_t *st;
   capnp_ptr_t fields, params;
   uint32_t i, n;
+  uint64_t *pend __attribute__((cleanup(free_u64s))) = NULL;
+  uint32_t np = 0, pc = 0;
   int rc = add_struct(d, &st);
   if (rc)
     return rc;
@@ -888,17 +979,16 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   apply_pending_groups(d, st);
   st->disc_count = capnp_get_u16(node, 30, 0);
   {
-    /* schema-loader.c++: a one-member union is invalid, and
-     * (discriminantOffset + 1) * 16 is a uint32 product. The product
-     * wraps, so a large offset can still pass. */
-    uint32_t disc_off = capnp_get_u32(node, 32, 0);
-    uint32_t data_bits = (uint32_t)st->dwords * 64u;
+    /* (discriminantOffset + 1) * 16. The product is 64-bit so a large
+     * offset cannot wrap into the data section. */
+    uint64_t disc_off = capnp_get_u32(node, 32, 0);
+    uint64_t data_bits = (uint64_t)st->dwords * 64u;
     if (st->disc_count == 1 ||
         (st->disc_count > 0 && (disc_off + 1u) * 16u > data_bits)) {
       drop_last_struct(d);
       return CAPNP_OK;
     }
-    st->disc_byte = disc_off * 2u;
+    st->disc_byte = (uint32_t)(disc_off * 2u);
   }
   st->is_group = capnp_get_bool(node, 224, 0);
   load_struct_annotations(node, st);
@@ -1045,6 +1135,27 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           drop_last_struct(d);
           return CAPNP_OK;
         }
+        if (!group_ref_ok(d, df->group_id, st->id)) {
+          note_reject(d, st->name, st->id,
+                      "group field's type is not a group scoped to this struct");
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        if (np == pc) {
+          uint32_t ncap = pc ? pc * 2u : 4u;
+          uint64_t *npnd =
+              (uint64_t *)realloc(pend, (size_t)ncap * sizeof(*npnd));
+          if (!npnd) {
+            free(saw);
+            free(saw_disc);
+            return CAPNP_ERR_ALLOC;
+          }
+          pend = npnd;
+          pc = ncap;
+        }
+        pend[np++] = df->group_id;
         continue;
       }
       if (fwhich == 0) {
@@ -1094,7 +1205,19 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     drop_last_struct(d);
     return CAPNP_OK;
   }
-  return finish_load(d, st);
+  {
+    uint64_t parent = st->id;
+    uint32_t nbefore = d->nstructs;
+    int fr = finish_load(d, st);
+    uint32_t gi;
+    if (fr != CAPNP_OK || d->nstructs != nbefore)
+      return fr;
+    for (gi = 0; gi < np; gi++) {
+      if (record_gscope(d, pend[gi], parent))
+        return CAPNP_ERR_ALLOC;
+    }
+    return CAPNP_OK;
+  }
 }
 
 static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
@@ -2013,6 +2136,13 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       if (ld)
         ld->load_i = i;
     }
+    if (!group_node_consistent(d, &node)) {
+      const char *dname = node_text(&node, 0);
+      const char *colon = strrchr(dname, ':');
+      note_reject(d, colon ? colon + 1 : dname, id,
+                  "group node does not belong to the struct that references it");
+      continue;
+    }
     if (is_ph(d, id) && which != ND_STRUCT) {
       const char *dname = node_text(&node, 0);
       const char *colon = strrchr(dname, ':');
@@ -2257,6 +2387,11 @@ void capnp_dyn_free(capnp_dyn_t *d) {
   free(d->structs);
   free(d->enums);
   free(d->rejects);
+  while (d->gscopes) {
+    dyn_gscope_t *g = d->gscopes;
+    d->gscopes = g->next;
+    free(g);
+  }
   clear_load_ids(d);
   free(d->err_ext);
   capnp_message_free(&d->msg);
@@ -5828,7 +5963,10 @@ static vnode_t *parse_text_items(scan_t *sc, int tuple) {
   if (!arr)
     return NULL;
   sc->i++; /* consume '(' or '[' */
-  if (++sc->depth > value_depth) {
+  /* One count for this parenthesis or bracket. The 64th group lexes.
+   * The 65th does not. A token inside the group is counted by
+   * text_leaf_limited, so a leaf under 63 groups is the 64th token. */
+  if (++sc->depth > TEXT_LEX_DEPTH) {
     sc->fatal = 1;
     free_vnode(arr);
     return NULL;
@@ -6180,9 +6318,22 @@ static vnode_t *parse_text_expr(scan_t *sc) {
   return v;
 }
 
+/* The compiler lexer counts every token, including the leaf inside a
+ * parenthesized or bracketed list. Depth here is the number of groups
+ * already open. A leaf at that depth is one token deeper. */
+static int text_leaf_limited(scan_t *sc) {
+  if (sc->depth >= TEXT_LEX_DEPTH) {
+    sc->fatal = 1;
+    return 1;
+  }
+  return 0;
+}
+
 static vnode_t *parse_text_base(scan_t *sc) {
   int c = tpeek(sc);
   if (c == 0)
+    return NULL;
+  if (c != '(' && c != '[' && text_leaf_limited(sc))
     return NULL;
   if (c == '.' && text_dot(sc)) {
     char id[128];
@@ -7715,7 +7866,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
       memset(&empty, 0, sizeof(empty));
       empty.dwords = st->dwords;
       empty.pwords = st->pwords;
-      rc = build_struct_from_vnode(d, &empty, env, v, body, json, depth + 1);
+      rc = build_struct_from_vnode(d, &empty, env, v, body, json, depth);
       if (rc)
         note_builder_failure(d, body);
       if (json)
@@ -7730,7 +7881,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
       if (d->err[0])
         rc = -1;
       else
-        rc = build_struct_from_vnode(d, &view, env, v, body, 0, depth + 1);
+        rc = build_struct_from_vnode(d, &view, env, v, body, 0, depth);
     }
     if (json && v->kind != VK_OBJ)
       value_bad = 1;
@@ -7894,13 +8045,13 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
           rc = -1;
         else
           rc = build_struct_from_vnode(d, cs, &ft.brand, v, &child, json,
-                                       depth + 1);
+                                       depth);
       } else if (capnp_builder_scratch_struct(slot.b, cs->dwords, cs->pwords,
                                               &child)) {
         rc = -1;
       } else {
         rc = build_struct_from_vnode(d, cs, &ft.brand, v, &child, json,
-                                     depth + 1);
+                                     depth);
         if (!rc && capnp_builder_place_struct(&slot, &child, cs->dwords,
                                               cs->pwords))
           rc = -1;

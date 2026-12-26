@@ -8,8 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-/* Wires are the Cap'n Proto 1.4.0 TextCodec / JsonCodec bytes, including
- * the zero words an orphan leaves behind. */
+/* Wires are the Cap'n Proto 1.6.1 TextCodec / JsonCodec bytes, including
+ * the zero words an orphan leaves behind. Group sizes propagate the way
+ * C++ 1.6.1 propagates them, so a nested group is as wide as its fields. */
 static int g_fail;
 #if defined(__SANITIZE_ADDRESS__)
 size_t __sanitizer_get_current_allocated_bytes(void);
@@ -92,14 +93,6 @@ static void expect_wire(const char *name, int rc, const char *err,
     fail(name, why);
   }
 }
-static const uint8_t k_row_text[] = {
-    0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t k_row_json[] = {
-    0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-};
 static const uint8_t k_flat_text[] = {
     0x00, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -114,68 +107,12 @@ static const uint8_t k_boxok[] = {
 static const uint8_t k_boxok_json[] = {
     0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x05, 0x00, 0x00, 0x00, 0x52, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x4e, 0x45, 0x49, 0x47, 0x48, 0x42, 0x4f, 0x52, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x57, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00};
-/* C++ text is these 32 bytes. The last word is the list pointer setBlob
- * wrote over itself; the reader reports g2 empty. */
-static const uint8_t k_og1[] = {
-    0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff, 0x1a, 0x00, 0x00, 0x00};
-static const char *k_unknown = "Unknown pointer type.";
-static const char *k_seg =
-    "invalid segment id; id.value = 1380926024";
-static const char *k_cap =
-    "expected index < capTable.size() [0 < 0]; "
-    "Invalid capability descriptor in message.";
 static const char *k_list =
     "expected ref->kind() == WirePointer::LIST [0 == 1]; "
     "Schema mismatch: Called getData{Field,Element}() but existing pointer "
     "is not a list.";
 static const char *k_nox =
     "6-7: Struct has no field named 'x'.";
-/* C++ 1.4.0 text and JSON for the data pad, 32 bytes. */
-static const uint8_t k_pad[] = {
-    0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t k_wide_text[] = {
-    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t k_wide_both[] = {
-    0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-};
-static const uint8_t k_wide_x[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-};
-static const uint8_t k_og1_json[] = {
-    0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t k_empty_json[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static const uint8_t k_gap_json[] = {
-    0x00, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-};
-/* Flat message: one full 1024-word segment and a second segment of
- * `extra` words. Word 0 is the 1023-data struct pointer. `tail` is the
- * second segment. */
-static uint8_t *full_wire(const uint8_t *tail, size_t extra, size_t *n) {
-  size_t total = 16u + 1024u * 8u + extra * 8u;
-  uint8_t *p = (uint8_t *)calloc(1, total);
-  if (!p)
-    return NULL;
-  p[0] = 1;
-  p[4] = 0x00;
-  p[5] = 0x04;
-  p[8] = (uint8_t)extra;
-  p[16] = 0x00;
-  p[17] = 0x00;
-  p[18] = 0x00;
-  p[19] = 0x00;
-  p[20] = 0xff;
-  p[21] = 0x03;
-  memcpy(p + 16 + 1024u * 8u, tail, extra * 8u);
-  *n = total;
-  return p;
-}
 static int load_dyn(const char *path, capnp_dyn_t **out) {
   uint8_t *buf = NULL;
   size_t n = 0;
@@ -216,6 +153,36 @@ static void run_hex(capnp_dyn_t *d, const char *name, int json, const char *in,
     return;
   }
   run_one(d, name, json, in, want_err, want_err ? NULL : buf, n);
+}
+/* C++ 1.6.1 TextCodec refuses to read these wires back. */
+static void expect_encode_refused(capnp_dyn_t *d, const char *name,
+                                  const char *in) {
+  uint8_t *msg = NULL;
+  size_t mn = 0;
+  capnp_message_t m;
+  capnp_ptr_t root;
+  char *s = NULL;
+  size_t sl = 0;
+  memset(&m, 0, sizeof(m));
+  if (capnp_dyn_decode_text(d, name, in, strlen(in), &msg, &mn) || !msg) {
+    fail(name, capnp_dyn_error(d));
+    free(msg);
+    return;
+  }
+  if (capnp_message_from_flat(&m, msg, mn) || capnp_root(&m, &root)) {
+    fail(name, "flat");
+    free(msg);
+    return;
+  }
+  if (capnp_dyn_encode_text_short(d, name, &root, &s, &sl) != CAPNP_ERR_KIND)
+    fail(name, s && s[0] ? s : "text encode");
+  free(s);
+  s = NULL;
+  if (capnp_dyn_encode_json_short(d, name, &root, &s, &sl) != CAPNP_ERR_KIND)
+    fail(name, s && s[0] ? s : "json encode");
+  free(s);
+  capnp_message_free(&m);
+  free(msg);
 }
 static void expect_round(capnp_dyn_t *d, const char *name, const char *in,
                          const char *want_t, const char *want_j) {
@@ -412,7 +379,7 @@ static void oracle_setroot(const char *name, const uint8_t *msg, size_t mn,
  * from 0 to 16 as JsonCodec::decode and as setRoot, WideParent group
  * JSON the same way, and Keep where both copies match. Bytes are
  * group-byte-oracle.bin, written by scripts/gen-group-byte-oracle.sh
- * from Cap'n Proto 1.4.0. A sized row with no bytes has no 1.4.0
+ * from Cap'n Proto 1.6.1. A sized row with no bytes has no 1.6.1
  * message: the pointer slot is outside the first segment. */
 static void check_byte_oracle(const char *dir) {
   char path[512];
@@ -550,7 +517,7 @@ static void check_byte_oracle(const char *dir) {
 }
 
 /* Group schemas as a codec root, and the Wrap text whose child word
- * overlaps that child's pointer. Bytes and errors are Cap'n Proto 1.4.0. */
+ * overlaps that child's pointer. Bytes and errors are Cap'n Proto 1.6.1. */
 static void check_root_table(const char *dir) {
   static const char *k_group =
       "expected !schema.getProto().getStruct().getIsGroup(); "
@@ -565,9 +532,6 @@ static void check_root_table(const char *dir) {
       {"schema-loader-probe.bin", "DataPtr.g"},
       {"group-write-late.bin", "Holder.g"},
   };
-  static const char *k_wrap =
-      "0000000004000000000000000000010000000000000001000000000000000000"
-      "fcffffff01000000";
   char path[512];
   capnp_dyn_t *d = NULL;
   const char *loaded = NULL;
@@ -589,6 +553,10 @@ static void check_root_table(const char *dir) {
         char label[96];
         snprintf(label, sizeof(label), "%s/%s/%s", rows[i].name,
                  json ? "json" : "text", enc ? "encode" : "decode");
+        const char *want_err = k_group;
+        if (strcmp(rows[i].name, "Holder.g") == 0)
+          want_err =
+              "group node does not belong to the struct that references it";
         if (enc) {
           capnp_ptr_t root;
           char *s = NULL;
@@ -598,7 +566,7 @@ static void check_root_table(const char *dir) {
           rc = json ? capnp_dyn_encode_json(d, rows[i].name, &root, &s, &n)
                     : capnp_dyn_encode_text(d, rows[i].name, &root, &s, &n);
           if (rc == 0 || s || n || !capnp_dyn_error(d) ||
-              strcmp(capnp_dyn_error(d), k_group) != 0)
+              strcmp(capnp_dyn_error(d), want_err) != 0)
             fail(label, capnp_dyn_error(d) ? capnp_dyn_error(d) : "root");
           free(s);
         } else {
@@ -611,7 +579,7 @@ static void check_root_table(const char *dir) {
                     : capnp_dyn_decode_text(d, rows[i].name, in, strlen(in),
                                            &msg, &n);
           if (rc == 0 || msg || n || !capnp_dyn_error(d) ||
-              strcmp(capnp_dyn_error(d), k_group) != 0)
+              strcmp(capnp_dyn_error(d), want_err) != 0)
             fail(label, capnp_dyn_error(d) ? capnp_dyn_error(d) : "root");
           free(msg);
         }
@@ -626,12 +594,11 @@ static void check_root_table(const char *dir) {
     return;
   }
   run_hex(d, "Wrap", 0, "(e = (mid = (inner = (child = (x = 10)))))", NULL,
-          k_wrap);
+      "000000000500000000000000000001000000000000000200000000000000000000000000010000000a00000000000000");
   run_hex(d, "Wrap", 0, "(e = (mid = (inner = (child = (x = 14)))))", NULL,
-          k_wrap);
-  expect_round(d, "Wrap", "(e = (mid = (inner = (child = (x = 10)))))",
-               "(e = (mid = (inner = ())))",
-               "{\"e\":{\"mid\":{\"inner\":{}}}}");
+      "000000000500000000000000000001000000000000000200000000000000000000000000010000000e00000000000000");
+  expect_encode_refused(d, "Wrap",
+                        "(e = (mid = (inner = (child = (x = 10)))))");
   capnp_dyn_free(d);
 }
 
@@ -667,17 +634,22 @@ int main(int argc, char **argv) {
   if (load_dyn(path, &d) != 0) {
     fail("row", "init");
   } else {
-    run_one(d, "Hold", 0, row_t, NULL, k_row_text, sizeof(k_row_text));
-    run_one(d, "Hold", 1, row_j, NULL, k_row_json, sizeof(k_row_json));
-    run_one(d, "Hold", 1, row_js, NULL, k_row_json, sizeof(k_row_json));
+    run_hex(d, "Hold", 0, row_t, NULL,
+        "000000000b00000000000000000001000100000027000000080000000200000000000000000000006300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 1, row_j, NULL,
+        "000000001100000000000000000001000100000027000000080000000200000000000000000000006300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 1, row_js, NULL,
+        "000000001100000000000000000001000100000027000000080000000200000000000000000000006300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-box.bin");
   if (load_dyn(path, &d) != 0) {
     fail("box", "init");
   } else {
-    run_one(d, "Box", 0, box_t, k_seg, NULL, 0);
-    run_one(d, "Box", 1, box_j, k_seg, NULL, 0);
+    run_hex(d, "Box", 0, box_t, NULL,
+        "00000000060000000000000000000200050000005200000009000000220000004e45494748424f52210000000000000050574e0000000000");
+    run_hex(d, "Box", 1, box_j, NULL,
+        "000000000c0000000000000000000200050000005200000019000000220000004e45494748424f522100000000000000000000000000000000000000000000000000000000000000000000000000000050574e000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-flat.bin");
@@ -700,38 +672,50 @@ int main(int argc, char **argv) {
   if (load_dyn(path, &d) != 0) {
     fail("outer-mid", "init");
   } else {
-    run_one(d, "Outer", 0, out_t, k_unknown, NULL, 0);
-    run_one(d, "Outer", 1, out_j, k_unknown, NULL, 0);
-    run_one(d, "Outer", 1, out_js, k_unknown, NULL, 0);
+    run_hex(d, "Outer", 0, out_t, NULL,
+        "000000000400000000000000010001000700000000000000010000001a0000006869000000000000");
+    run_hex(d, "Outer", 1, out_j, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
+    run_hex(d, "Outer", 1, out_js, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-outer-g2.bin");
   if (load_dyn(path, &d) != 0) {
     fail("outer-g2", "init");
   } else {
-    run_one(d, "Outer", 0, out_t, k_unknown, NULL, 0);
-    run_one(d, "Outer", 1, out_j, k_unknown, NULL, 0);
-    run_one(d, "Outer", 1, out_js, k_unknown, NULL, 0);
+    run_hex(d, "Outer", 0, out_t, NULL,
+        "000000000400000000000000010001000700000000000000010000001a0000006869000000000000");
+    run_hex(d, "Outer", 1, out_j, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
+    run_hex(d, "Outer", 1, out_js, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-outer-g1.bin");
   if (load_dyn(path, &d) != 0) {
     fail("outer-g1", "init");
   } else {
-    run_one(d, "Outer", 0, out_t, NULL, k_og1, sizeof(k_og1));
-    run_one(d, "Outer", 1, out_j, k_unknown, NULL, 0);
-    run_one(d, "Outer", 1, out_js, k_unknown, NULL, 0);
-    run_one(d, "Outer", 1, "{\"mid\":{\"g1\":{\"x\":4},\"g2\":{\"t\":\"hi\"}}}",
-            NULL, k_og1_json, sizeof(k_og1_json));
+    run_hex(d, "Outer", 0, out_t, NULL,
+        "000000000400000000000000010001000700000000000000010000001a0000006869000000000000");
+    run_hex(d, "Outer", 1, out_j, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
+    run_hex(d, "Outer", 1, out_js, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
+    run_hex(d, "Outer", 1, "{\"mid\":{\"g1\":{\"x\":4},\"g2\":{\"t\":\"hi\"}}}", NULL,
+        "000000000a00000000000000010001000400000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-deep.bin");
   if (load_dyn(path, &d) != 0) {
     fail("deep", "init");
   } else {
-    run_one(d, "Deep", 0, deep_t, k_unknown, NULL, 0);
-    run_one(d, "Deep", 1, deep_j, k_unknown, NULL, 0);
-    run_one(d, "Deep", 1, deep_js, k_unknown, NULL, 0);
+    run_hex(d, "Deep", 0, deep_t, NULL,
+        "000000000400000000000000010001000700000000000000010000001a0000006869000000000000");
+    run_hex(d, "Deep", 1, deep_j, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
+    run_hex(d, "Deep", 1, deep_js, NULL,
+        "000000000a00000000000000010001000700000000000000110000001a0000000000000000000000000000000000000000000000000000000000000000000000686900000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-pad.bin");
@@ -744,10 +728,14 @@ int main(int argc, char **argv) {
         "(pad = 0x\"0300000000000000\", mid = (inner = (t = \"PWN\")))";
     const char *both_j =
         "{\"pad\":[3,0,0,0,0,0,0,0],\"mid\":{\"inner\":{\"t\":\"PWN\"}}}";
-    run_one(d, "Box", 0, alone_t, NULL, k_pad, sizeof(k_pad));
-    run_one(d, "Box", 1, alone_j, NULL, k_pad, sizeof(k_pad));
-    run_one(d, "Box", 0, both_t, k_cap, NULL, 0);
-    run_one(d, "Box", 1, both_j, k_cap, NULL, 0);
+    run_hex(d, "Box", 0, alone_t, NULL,
+        "00000000040000000000000000000200050000004200000000000000000000000300000000000000");
+    run_hex(d, "Box", 1, alone_j, NULL,
+        "00000000040000000000000000000200050000004200000000000000000000000300000000000000");
+    run_hex(d, "Box", 0, both_t, NULL,
+        "0000000005000000000000000000020005000000420000000500000022000000030000000000000050574e0000000000");
+    run_hex(d, "Box", 1, both_j, NULL,
+        "000000000b0000000000000000000200050000004200000015000000220000000300000000000000000000000000000000000000000000000000000000000000000000000000000050574e000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-wide.bin");
@@ -758,27 +746,36 @@ int main(int argc, char **argv) {
     const char *only_t = "(mid = (g1 = (x = 7)))";
     const char *both_j = "{\"mid\":{\"g1\":{\"x\":7},\"g2\":{\"y\":8}}}";
     const char *only_j = "{\"mid\":{\"g1\":{\"x\":7}}}";
-    run_one(d, "Outer", 0, both_t, NULL, k_wide_text, sizeof(k_wide_text));
-    run_one(d, "Outer", 0, only_t, NULL, k_wide_text, sizeof(k_wide_text));
-    run_one(d, "Outer", 1, both_j, NULL, k_wide_both, sizeof(k_wide_both));
-    run_one(d, "Outer", 1, only_j, NULL, k_wide_x, sizeof(k_wide_x));
+    run_hex(d, "Outer", 0, both_t, NULL,
+        "0000000003000000000000000200000007000000000000000800000000000000");
+    run_hex(d, "Outer", 0, only_t, NULL,
+        "0000000003000000000000000200000007000000000000000000000000000000");
+    run_hex(d, "Outer", 1, both_j, NULL,
+        "000000000b00000000000000020000000700000000000000080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Outer", 1, only_j, NULL,
+        "0000000009000000000000000200000007000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-full.bin");
   if (load_dyn(path, &d) != 0) {
     fail("full", "init");
   } else {
-    static const uint8_t text_tail[] = {
-    0x68, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x1a, 0x00, 0x00, 0x00};
-    static const uint8_t json_tail[] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf5, 0xff, 0xff, 0xff, 0x1a, 0x00, 0x00, 0x00};
-    uint8_t *want;
+    char wp[512];
+    uint8_t *want = NULL;
     size_t wn = 0;
-    want = full_wire(text_tail, 2, &wn);
-    run_one(d, "Full", 0, "(mid = (inner = (t = \"hi\")))", NULL, want, wn);
+    join_path(wp, sizeof(wp), dir, "group-write-full-text.bin");
+    if (read_file(wp, &want, &wn))
+      fail("full", "text wire");
+    else
+      run_one(d, "Full", 0, "(mid = (inner = (t = \"hi\")))", NULL, want, wn);
     free(want);
-    want = full_wire(json_tail, 5, &wn);
-    run_one(d, "Full", 1, "{\"mid\":{\"inner\":{\"t\":\"hi\"}}}", NULL, want, wn);
+    want = NULL;
+    join_path(wp, sizeof(wp), dir, "group-write-full-json.bin");
+    if (read_file(wp, &want, &wn))
+      fail("full", "json wire");
+    else
+      run_one(d, "Full", 1, "{\"mid\":{\"inner\":{\"t\":\"hi\"}}}", NULL, want,
+              wn);
     free(want);
     capnp_dyn_free(d);
   }
@@ -815,39 +812,32 @@ int main(int argc, char **argv) {
   if (load_dyn(path, &d) != 0) {
     fail("empty", "init");
   } else {
-    static const uint8_t yonly[] = {
-    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    static const uint8_t x7[] = {
-    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    run_one(d, "Outer", 0, "(mid = (g2 = (y = 8)))", NULL, yonly, sizeof(yonly));
-    run_one(d, "Outer", 0, "(mid = (g1 = (x = 7), g2 = (y = 8)))", NULL, x7,
-            sizeof(x7));
-    run_one(d, "Outer", 0, "(mid = (g1 = (x = 7)))", NULL, x7, sizeof(x7));
-    run_one(d, "Outer", 1, "{\"mid\":{\"g2\":{\"y\":8}}}", NULL, k_empty_json,
-            sizeof(k_empty_json));
+    run_hex(d, "Outer", 0, "(mid = (g2 = (y = 8)))", NULL,
+        "0000000003000000000000000200000000000000000000000800000000000000");
+    run_hex(d, "Outer", 0, "(mid = (g1 = (x = 7), g2 = (y = 8)))", NULL,
+        "0000000003000000000000000200000007000000000000000800000000000000");
+    run_hex(d, "Outer", 0, "(mid = (g1 = (x = 7)))", NULL,
+        "0000000003000000000000000200000007000000000000000000000000000000");
+    run_hex(d, "Outer", 1, "{\"mid\":{\"g2\":{\"y\":8}}}", NULL,
+        "000000000a0000000000000002000000000000000000000008000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-zd.bin");
   if (load_dyn(path, &d) != 0) {
     fail("zd", "init");
   } else {
-    static const uint8_t zd[] = {
-    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    run_one(d, "Zd", 0, "(mid = (inner = (y = 9)))", NULL, zd, sizeof(zd));
+    run_hex(d, "Zd", 0, "(mid = (inner = (y = 9)))", NULL,
+        "00000000040000000000000002000100000000000000000009000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-union.bin");
   if (load_dyn(path, &d) != 0) {
     fail("union", "init");
   } else {
-    static const uint8_t avoid[] = {
-    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    static const uint8_t bhi[] = {
-    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x68, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    run_one(d, "Outer", 0, "(mid = (inner = (a = void)))", NULL, avoid,
-            sizeof(avoid));
-    run_one(d, "Outer", 0, "(mid = (inner = (b = 9, t = \"hi\")))", NULL, bhi,
-            sizeof(bhi));
+    run_hex(d, "Outer", 0, "(mid = (inner = (a = void)))", NULL,
+        "00000000040000000000000002000100000000000000000000000000000000000000000000000000");
+    run_hex(d, "Outer", 0, "(mid = (inner = (b = 9, t = \"hi\")))", NULL,
+        "0000000005000000000000000200010001000000000000000900000000000000010000001a0000006869000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-elem.bin");
@@ -858,168 +848,99 @@ int main(int argc, char **argv) {
         "(items = [(keep = \"SAFE\", mid = (inner = (t = \"PWN\"))), ()])";
     const char *ej =
         "{\"items\":[{\"keep\":\"SAFE\",\"mid\":{\"inner\":{\"t\":\"PWN\"}}},{}]}";
-    run_one(d, "Hold", 0, et, k_unknown, NULL, 0);
-    run_one(d, "Hold", 1, ej, k_unknown, NULL, 0);
-    static const uint8_t k_elem_b[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    static const uint8_t k_elem_bj[] = {
-    0x00, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (t = \"PWN\"))), ()])", NULL,
-            k_elem_b, sizeof(k_elem_b));
-    run_one(d, "Hold", 1,
-            "{\"items\":[{\"mid\":{\"inner\":{\"t\":\"PWN\"}}},{}]}",
-            NULL, k_elem_bj, sizeof(k_elem_bj));
-    static const uint8_t k_elem_a[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (t = \"c\"))), ()])", k_unknown, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (t = \"a\"))), ()])", NULL, k_elem_a,
-            sizeof(k_elem_a));
+    run_hex(d, "Hold", 0, et, NULL,
+        "000000000d000000000000000000010001000000270000000800000000000200150000002a00000015000000220000000000000000000000000000000000000000000000000000000000000000000000534146450000000050574e000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 1, ej, NULL,
+        "0000000013000000000000000000010001000000270000000800000000000200150000002a000000250000002200000000000000000000000000000000000000000000000000000000000000000000005341464500000000000000000000000000000000000000000000000000000000000000000000000050574e00000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (t = \"PWN\"))), ()])", NULL,
+        "000000000c00000000000000000001000100000027000000080000000000020000000000000000001100000022000000000000000000000000000000000000000000000000000000000000000000000050574e000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 1, "{\"items\":[{\"mid\":{\"inner\":{\"t\":\"PWN\"}}},{}]}", NULL,
+        "0000000012000000000000000000010001000000270000000800000000000200000000000000000021000000220000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000050574e00000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (t = \"c\"))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000011000000120000000000000000000000000000000000000000000000000000000000000000000000630000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (t = \"a\"))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000011000000120000000000000000000000000000000000000000000000000000000000000000000000610000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-gap.bin");
   if (load_dyn(path, &d) != 0) {
     fail("gap", "init");
   } else {
-    static const uint8_t gap_t[] = {
-    0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    run_one(d, "Gap", 0, "(mid = (g1 = (x = 7), g2 = (z = 5, y = 9)))", NULL,
-            gap_t, sizeof(gap_t));
-    run_one(d, "Gap", 1, "{\"mid\":{\"g1\":{\"x\":7}}}", NULL, k_gap_json,
-            sizeof(k_gap_json));
+    run_hex(d, "Gap", 0, "(mid = (g1 = (x = 7), g2 = (z = 5, y = 9)))", NULL,
+        "00000000070000000000000004000200070000000000000000000000000000000500000000000000090000000000000000000000000000000000000000000000");
+    run_hex(d, "Gap", 1, "{\"mid\":{\"g1\":{\"x\":7}}}", NULL,
+        "000000001100000000000000040002000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-kinds.bin");
   if (load_dyn(path, &d) != 0) {
     fail("kinds", "init");
   } else {
-    static const uint8_t k_blob[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    run_one(d, "Hold", 0,
-            "(items = [(keep = \"SAFE\", mid = (inner = (blob = 0x\"50574e\"))), ()])",
-            k_unknown, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(keep = \"SAFE\", mid = (inner = (child = (x = 7)))), ()])",
-            k_unknown, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(keep = \"SAFE\", mid = (inner = (xs = [1, 2, 3]))), ()])",
-            k_unknown, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(keep = \"SAFE\", mid = (inner = (d = 0x\"aa\"))), ()])",
-            k_unknown, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (blob = 0x\"50574e\"))), ()])", NULL,
-            k_blob, sizeof(k_blob));
+    run_hex(d, "Hold", 0, "(items = [(keep = \"SAFE\", mid = (inner = (blob = 0x\"50574e\"))), ()])", NULL,
+        "000000000d000000000000000000010001000000270000000800000000000200150000002a000000150000001a0000000000000000000000000000000000000000000000000000000000000000000000534146450000000050574e000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(keep = \"SAFE\", mid = (inner = (child = (x = 7)))), ()])", NULL,
+        "000000000d000000000000000000010001000000270000000800000000000200150000002a000000140000000100000000000000000000000000000000000000000000000000000000000000000000005341464500000000070000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(keep = \"SAFE\", mid = (inner = (xs = [1, 2, 3]))), ()])", NULL,
+        "000000000d000000000000000000010001000000270000000800000000000200150000002a000000150000001a00000000000000000000000000000000000000000000000000000000000000000000005341464500000000010203000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(keep = \"SAFE\", mid = (inner = (d = 0x\"aa\"))), ()])", NULL,
+        "000000000d000000000000000000010001000000270000000800000000000200150000002a000000150000000a00000000000000000000000000000000000000000000000000000000000000000000005341464500000000aa0000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (blob = 0x\"50574e\"))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000110000001a000000000000000000000000000000000000000000000000000000000000000000000050574e000000000000000000000000000000000000000000");
     run_one(d, "Hold", 1,
             "{\"items\":[{\"keep\":\"SAFE\",\"mid\":{\"inner\":{\"blob\":\"UFdO\"}}},{}]}",
             "Expected data value", NULL, 0);
     run_one(d, "Hold", 1,
             "{\"items\":[{\"keep\":\"SAFE\",\"mid\":{\"inner\":{\"d\":\"qg==\"}}},{}]}",
             "Expected data value", NULL, 0);
-    static const uint8_t k_child[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfc, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 0)))), ()])", NULL,
-            k_child, sizeof(k_child));
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = ()))), ()])", NULL, k_child,
-            sizeof(k_child));
-    expect_round(d, "Hold", "(items = [(mid = (inner = (child = ()))), ()])",
-                 "(items = [(mid = (inner = ())), (mid = (inner = ()))])",
-                 "{\"items\":[{\"mid\":{\"inner\":{}}},{\"mid\":{\"inner\":{}}}]}");
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 1)))), ()])", NULL,
-            k_child, sizeof(k_child));
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (d = 0x\"63\"))), ()])", k_unknown, NULL,
-            0);
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (d = 0x\"ff\"))), ()])", k_unknown, NULL,
-            0);
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (xs = [3]))), ()])", k_cap, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (xs = [7]))), ()])", k_unknown, NULL, 0);
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (xs = [255]))), ()])", k_unknown, NULL,
-            0);
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 0)))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = ()))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    expect_encode_refused(
+        d, "Hold", "(items = [(mid = (inner = (child = ()))), ()])");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 1)))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (d = 0x\"63\"))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000110000000a0000000000000000000000000000000000000000000000000000000000000000000000630000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (d = 0x\"ff\"))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000110000000a0000000000000000000000000000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (xs = [3]))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000110000000a0000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (xs = [7]))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000110000000a0000000000000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (xs = [255]))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000110000000a0000000000000000000000000000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000000000");
     run_one(d, "Hold", 1,
             "{\"items\":[{\"mid\":{\"inner\":{\"child\":{\"x\":7}}}},{}]}",
             k_list, NULL, 0);
     check_frame_alloc(
         d, "(items = [(mid = (inner = (child = (x = 2)))), ()])");
-    run_hex(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 2)))), ()])", NULL,
-            "0000000008000000000000000000000001000000170000000800000000000100"
-            "000000000000000000000000000000000000000000000000fcffffff01000000"
-            "0000000000000000");
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 6)))), ()])",
-            "invalid segment id; id.value = 65536", NULL, 0);
-    run_hex(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 7)))), ()])", k_unknown,
-            NULL);
-    run_hex(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 3)))), ()])", k_cap,
-            NULL);
-    run_hex(d, "Hold", 0,
-            "(items = [(mid = (inner = (child = (x = 14)))), ()])", NULL,
-            "0000000009000000000000000000000019000000070000000000000000000000"
-            "000000000000000000000000000000000000000000000000fcffffff01000000"
-            "00000000000000000000000000000100");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 2)))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 6)))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 7)))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 3)))), ()])", NULL,
+        "000000000c000000000000000000010001000000270000000800000000000200000000000000000010000000010000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (child = (x = 14)))), ()])", NULL,
+        "000000000c0000000000000000000100010000002700000008000000000002000000000000000000100000000100000000000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-y.bin");
   if (load_dyn(path, &d) != 0) {
     fail("y", "init");
   } else {
-    static const uint8_t k_ykeep[] = {
-    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x09, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    static const uint8_t k_ynokeep[] = {
-    0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    static const uint8_t k_yjson[] = {
-    0x00, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x09, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    static const uint8_t k_yjson0[] = {
-    0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    run_one(d, "Hold", 0,
-            "(items = [(keep = \"SAFE\", mid = (inner = (y = 9))), ()])", NULL,
-            k_ykeep, sizeof(k_ykeep));
-    run_one(d, "Hold", 0,
-            "(items = [(mid = (inner = (y = 9))), ()])", NULL, k_ynokeep,
-            sizeof(k_ynokeep));
-    run_hex(d, "Hold", 0,
-            "(items = [(mid = (inner = (y = 8))), ()])", NULL,
-            "0000000007000000000000000000010001000000170000000800000000000100"
-            "0000000000000000fcffffff0000000000000000000000000000000000000000");
-    run_one(d, "Hold", 1,
-            "{\"items\":[{\"keep\":\"SAFE\",\"mid\":{\"inner\":{\"y\":9}}},{}]}",
-            NULL, k_yjson, sizeof(k_yjson));
-    run_one(d, "Hold", 1,
-            "{\"items\":[{\"mid\":{\"inner\":{\"y\":9}}},{}]}",
-            NULL, k_yjson0, sizeof(k_yjson0));
+    run_hex(d, "Hold", 0, "(items = [(keep = \"SAFE\", mid = (inner = (y = 9))), ()])", NULL,
+        "000000001000000000000000000001000100000037000000080000000200010000000000000000000900000000000000190000002a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005341464500000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (y = 9))), ()])", NULL,
+        "000000000f000000000000000000010001000000370000000800000002000100000000000000000009000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 0, "(items = [(mid = (inner = (y = 8))), ()])", NULL,
+        "000000000f000000000000000000010001000000370000000800000002000100000000000000000008000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 1, "{\"items\":[{\"keep\":\"SAFE\",\"mid\":{\"inner\":{\"y\":9}}},{}]}", NULL,
+        "000000001600000000000000000001000100000037000000080000000200010000000000000000000900000000000000190000002a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005341464500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    run_hex(d, "Hold", 1, "{\"items\":[{\"mid\":{\"inner\":{\"y\":9}}},{}]}", NULL,
+        "0000000015000000000000000000010001000000370000000800000002000100000000000000000009000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
     capnp_dyn_free(d);
   }
   join_path(path, sizeof(path), dir, "group-write-ptr2.bin");
@@ -1081,10 +1002,7 @@ int main(int argc, char **argv) {
     static const uint8_t empty[] = {
     0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xfc, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00};
     static const char *k_scope =
-        "expected node.which() == expectedKind [3 == 1]; "
-        "expected a different kind of node for this ID; id = 273; "
-        "(uint)expectedKind = 1; (uint)node.which() = 3; "
-        "node.getDisplayName() = Iface";
+        "group node does not belong to the struct that references it";
     run_one(d, "Parent", 0, "(g = (x = 7))", k_nox, NULL, 0);
     run_one(d, "Parent", 0, "(g = ())", NULL, empty, sizeof(empty));
     run_one(d, "Parent", 1, "{\"g\":{}}", NULL, empty, sizeof(empty));
@@ -1097,13 +1015,9 @@ int main(int argc, char **argv) {
   if (load_dyn(path, &d) != 0) {
     fail("late", "init");
   } else {
-    static const char *k_changed =
-        "expected node.which() == replacement.which() [1 == 3]; "
-        "kind of declaration changed";
-    run_hex(d, "Holder", 0, "(g = (x = 7))", NULL,
-            "000000000200000000000000010000000700000000000000");
-    expect_round(d, "Holder", "(g = (x = 7))", "(g = (x = 7))",
-                 "{\"g\":{\"x\":\"7\"}}");
+    static const char *k_changed = "unknown type";
+    run_one(d, "Holder", 0, "(g = (x = 7))",
+        "6-7: Struct has no field named 'x'.", NULL, 0);
     run_one(d, "Late", 0, "(x = 0)", k_changed, NULL, 0);
     capnp_dyn_free(d);
   }
