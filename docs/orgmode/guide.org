@@ -340,10 +340,15 @@ $ CAPNP_JANET_BUILD=build-janet pixi run -e janet -- bash examples/run_rpc_socke
 #+end_src
 
 The first line is TCP. The second line is a Unix socket. The C calls
-are =capnp_listen_tcp=, =capnp_link_accept=, =capnp_link_dial_tcp=,
-=capnp_link_recv=, and =capnp_link_close=. =capnp_link_t= embeds a
-connection. You allocate the link on the heap.
-=interop/rpc_client.c= is that client against the C++ peer below.
+are =capnp_listen_tcp=, =capnp_link_dial_tcp=, =capnp_listen_unix=,
+=capnp_link_dial_unix=, =capnp_link_accept=, =capnp_link_recv=, and
+=capnp_link_close=. =capnp_link_t= embeds a connection. You allocate
+the link on the heap. =interop/wide_server.c= allocates that link and
+serves with =capnp_listen_tcp=, =capnp_link_accept=, and
+=capnp_link_recv=. =test/test_transport.c= dials with
+=capnp_link_dial_tcp= and =capnp_link_dial_unix=.
+=interop/rpc_client.c= is a client of the C++ peer below. It writes
+from its own send callback and reads with =capnp_read_frame=.
 
 ** Restore
 
