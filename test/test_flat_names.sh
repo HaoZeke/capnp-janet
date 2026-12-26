@@ -569,7 +569,7 @@ f600=$(python3 -c 'print("f"*600)')
 cat >"$work/longfield.capnp" <<EOF
 @0xe4a8c0ffee260077;
 using Json = import "/capnp/compat/json.capnp";
-struct Hold { ${f600} @0 :Text $Json.flatten(); }
+struct Hold { ${f600} @0 :Text \$Json.flatten(); }
 EOF
 reject "$work/longfield.capnp" Hold '{}' "only struct types can be flattened"
 if ! grep -F "fieldName = ${f600};" "$work/got.txt" >/dev/null; then
@@ -604,7 +604,7 @@ n500=$(python3 -c 'print("N"*500)')
 cat >"$work/longcycle.capnp" <<EOF
 @0xe4a8c0ffee260078;
 using Json = import "/capnp/compat/json.capnp";
-struct ${n500} { n @0 :${n500} $Json.flatten(); }
+struct ${n500} { n @0 :${n500} \$Json.flatten(); }
 EOF
 reject "$work/longcycle.capnp" "$n500" '{}' "cyclic JSON flattening detected"
 printf '%s' '{}' | capnp convert -I"$CAPNP_INC" --no-standard-import \
