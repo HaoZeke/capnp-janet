@@ -19,96 +19,81 @@
 
 ** Native C core, Janet on top
 
-Janet embeds as a C amalgamation. The wire runtime is C so:
-
-- a C application can link Cap'n readers without the Janet VM for host-side
-  framing, and
-- the same readers register into the sealed Janet pack environment for
-  zero-copy field access on the Cap'n message the host already built.
-
-This mirrors =capnp-fortran= (native language runtime, not a thin FFI over
-C++) more than pycapnp (C++ wrapper). The official Cap'n Proto CLI and live
-C++ peers provide compatibility checks without becoming runtime dependencies.
+Janet embeds as a C amalgamation. The wire runtime is C.
+You link Cap'n readers from a C program without the Janet VM.
+You register those readers into a Janet environment. The split matches capnp-fortran:
+a native runtime. pycapnp wraps the C++ library. The official Cap'n Proto
+CLI and the live C++ peers check compatibility. The runtime links without
+them.
 
 ** Zero-copy contract
 
-=capnp_message_view_flat= aliases the caller's stream-framed buffer. Janet
-=message-view-buffer= keeps the Janet buffer GC-marked for the message
-abstract lifetime. =message-from-buffer= copies so the buffer may be reused.
+=capnp_message_view_flat= aliases the caller's stream-framed buffer.
+Janet =message-view-buffer= keeps that buffer GC-marked for the message
+lifetime. =message-from-buffer= copies, so you may reuse the buffer.
 
 ** What packs see
 
-Packs can open a message through =capnp/*= without a parallel C DTO table.
-Named readers may live in hand-written Janet code or an importable module
-emitted by =capnpc-janet= from the schema.
+A pack opens a message through =capnp/*=. Janet functions read each schema
+field. Named readers live in hand-written Janet or
+in a module =capnpc-janet= emits from the schema.
 
 ** Compiled images (=.jimage=)
 
-=make-image= / =janet -c= freeze top-level PEGs and functions (Janet for
-Mortals ch. 2). Native =capnp/*= CFUNS cannot sit inside the image; the host
-re-registers them then unmarshals with =janet_env_lookup= /
-=capnp_janet_lookup_into= so bytecode calls resolve. Pure law libs (no
-Cap'n) unmarshal with core lookup only. The optional =capnp.so= module is
-for the Janet CLI compile path: =(import capnp)= then =janet -c=.
+=make-image= and =janet -c= freeze top-level parsing expression grammars and functions, as
+Janet for Mortals, chapter 2, describes. Native
+=capnp/*= cfunctions are not stored in the image. You register them
+again, then you unmarshal with =janet_env_lookup= or
+=capnp_janet_lookup_into=, and the bytecode calls resolve. A pack with no
+Cap'n calls unmarshals with core lookup only.
+=(import capnp)= and then =janet -c= panics with
+=no registry value and cannot marshal=.
 
 * Embed sketch
 
 #+begin_example
   C host:
     build an application schema with c-capnproto or this builder
-    serialize or pass segment pointer
-    janet_init; capnp_janet_register(env); load pack
-    pack reads Cap'n; returns decision (Janet values or Cap'n builder)
+    serialize or pass a segment pointer
+    janet_init; capnp_janet_register(env); load the pack
+    the pack reads Cap'n fields and returns Janet values
 
   Janet pack:
     (defn check-shell [msg]
       (def root (capnp/root msg))
-      ... read argv / pathProbes via getp + get-text ...
+      ... read fields with getp and get-text ...
       @{:action :deny :reason "..."})
 #+end_example
 
-* Testing surface (Janet)
+* Tests
 
-C wire tests (=meson test=) cover every scalar width, typed primitive lists,
-arena ownership, packed/canonical transforms, and live C++ interoperability.
-=test/test_codegen.sh= generates modules from multiple schemas, checks their
-typed surface, then runs =test/generated_builder_smoke.janet= through the
-native module. The executable test covers scalar defaults, exact 64-bit
-values, unions, groups, nested structs, and primitive/struct lists.
+=meson test= covers every scalar width, primitive lists, arena ownership,
+packed and canonical bytes, and the live C++ peer. =test/test_codegen.sh=
+generates modules from the shipped schemas and runs
+=test/generated_builder_smoke.janet=. That program covers scalar defaults,
+exact 64-bit values, unions, groups, nested structs, and primitive and
+struct lists.
 
-* List upgrade and bit/void lists
+* Lists and segments
 
-Supported schema-evolution list views match =capnp-fortran= parity tests
-(=t_list_upgrade_views= / =t_list_downgrade_views=):
+List upgrade and downgrade, including bit lists and void lists, are on
+the [[file:wire.org][wire]] page. The nesting order is in the
+[[file:reference.org][reference]], under Limits and errors. Other element
+size pairs return =CAPNP_ERR_KIND= or the caller default.
 
-- Upgrade via =capnp_list_get_struct= (synthetic struct; =data_bits= limited).
-  This covers byte and two-byte lists. It covers four-byte and eight-byte lists.
-  Pointer lists upgrade the same way. A void
-  element is an empty struct. A bit list element i read with
-  =capnp_list_get_struct= starts at byte i/8 of the list body. The data
-  section is one bit, so =capnp_get_bool= at offset 0 reads the low bit
-  of that byte for either caller default. A bit list that is a field of
-  a struct returns =CAPNP_ERR_DEPTH= at =depth_limit= 2, as 1.4.0 does.
-  The oracle =bit_list= row at depth 2 has get column 3.
-  =capnp_get_struct_list= still returns =CAPNP_ERR_KIND=
-  for a bit list.
-- Downgrade: composite =List(Struct)= as =List(u*)= field @0 via =capnp_list_get_u*=;
-  composite as =List(Text)= via =capnp_list_get_text=.
-
-=List(Bool)=: =capnp_list_get_bool= / =capnp_builder_set_list_bool= (LSB-first bits).
-=List(Void)=: =capnp_builder_set_list_void= + =capnp_list_len= only.
-
-Other esize×esize combinations return =CAPNP_ERR_KIND=; see README.
-
-* Builder segment policy
-
-See =capnp_builder.h=. The default first segment is 1024 words. An object
-goes in the segment of the pointer that names it when the remaining
-capacity covers it. Otherwise it goes in a segment that still has room,
-or in a new segment whose capacity is the greater of the requested word
-count and the running next size. The next size starts at the first
-segment's capacity and grows by each later segment's size, up to
-=max_seg_words=. The requested count includes the landing pad as its
-first word. When the segment is already at =max_seg_words=, that pad is
-a two-word double far in another segment. With =force_single= set, the
-last segment grows in place.
+The builder segment policy is in =capnp_builder.h=. The default first
+segment is 1024 words. An object goes in its pointer's segment when the
+remaining words cover it. Otherwise the requested count starts with the
+1-word landing pad. The object then goes in a segment that still has
+room, or in a new segment.
+The new segment's capacity is the greater of the requested word count
+and the running next size. =append_segment_fit= clamps that capacity to
+the segment word limit. That limit is =max_seg_words=, or
+=CAPNP_BUILDER_MAX_SEGMENT_WORDS= when that max is 0.
+The next size starts at the first segment's capacity.
+A segment opened for the object and its 1-word pad adds its capacity to that sum.
+The double-far object segment and the pad segment leave that sum unchanged.
+The sum stops at =CAPNP_BUILDER_MAX_SEGMENT_WORDS=, which is =2^29 - 1=.
+A 2-word double far is the landing pad in another segment. The builder
+writes that pad when the object plus 1 word exceeds =max_seg_words=.
+With =force_single= set, the last segment grows in place.

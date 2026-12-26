@@ -1,25 +1,56 @@
 #+title: Install
 #+options: toc:2 num:nil
 
-* jpm
+You install 1 of 2 artifacts.
+The Janet module is =(import capnp)=.
+The C library is =libcapnp_janet=, with headers in =include/capnp-janet/= and the =capnpc-janet= plugin.
+Meson also installs =capnp-eval=.
+CMake installs the C library and =capnpc-janet=.
+
+* Janet module
+
+You need Janet 1.38 or newer, a C11 compiler, and spork.
+Janet 1.38 is the first release with =janet --install=.
+=bundle/init.janet= loads =project.janet= through =spork/declare-cc=.
+spork installs =janet-pm= into =(dyn :syspath)/bin=.
+The script's shebang is =janet=, so =janet= has to be on =PATH=.
+
+=janet --install= writes into =(dyn :syspath)=.
+Set =JANET_PATH= to 1 directory and that directory becomes =(dyn :syspath)=.
+When =JANET_PATH= lists more than 1 directory, Janet 1.38 through 1.41 store the last entry in =(dyn :syspath)=.
+Janet 1.42 and later store the first entry.
+Janet searches every entry. A module only in the compiled-in directory is absent from that search.
+Leave =JANET_PATH= unset for a writable compiled-in directory.
+For a read-only compiled-in directory, set =JANET_PATH= and keep it for later imports.
+Install spork into that directory before capnp.
+The bundle name in =bundle/info.jdn= is =capnp=.
+That name is listed in janet-lang/pkgs.
 
 #+begin_src console
-$ jpm install https://github.com/HaoZeke/capnp-janet.git
-# after it is listed on janet-lang/pkgs:
-$ jpm install capnp
+$ git clone --depth 1 https://github.com/janet-lang/spork.git
+$ export JANET_PATH="$HOME/.local/lib/janet"
+$ mkdir -p "$JANET_PATH"
+$ janet --install spork
+$ export PATH="$(janet -e '(prin (string (dyn :syspath) "/bin"))'):$PATH"
+$ janet-pm update-pkgs
+$ janet-pm install capnp
 #+end_src
 
-Then =(import capnp)=. Needs a system Janet with =jpm= and a C11 compiler.
+From a clone of this repository, run =janet --install .= in the repository root.
+=janet-pm install https://github.com/HaoZeke/capnp-janet.git= clones that URL and installs it.
+Both need spork in the same syspath.
+=(import capnp)= then loads =capnp.so=.
 
-* bundle (Janet 1.36+)
+* Pixi
 
-Same =project.janet=, via =bundle/init.janet= and =spork/declare-cc=.
-
-#+begin_src console
-$ janet --install .
-#+end_src
-
-* pixi
+Pixi is the environment continuous integration uses.
+The default environment has a C compiler, Meson 1.4 or newer, Ninja, and pkg-config.
+It also has CMake, a C++ compiler, and the =capnp= CLI.
+Janet is absent from that environment.
+=pixi run configure= is =meson setup build --prefix=$CONDA_PREFIX=.
+That configures the C library in =build=.
+Install is =meson install -C build=.
+The Janet module is the =janet= environment below.
 
 #+begin_src console
 $ pixi install
@@ -28,9 +59,25 @@ $ pixi run build
 $ pixi run test
 #+end_src
 
-* Bare Meson
+The =janet= environment adds Janet 1.36 or newer to the same toolchain.
+=-Djanet=enabled= stops configure when =janet.pc= is missing.
+The default =-Djanet=auto= skips the module instead.
+=-Djanet=disabled= skips it even when =janet.pc= is present.
 
-Meson 1.2 or newer. Debian bookworm's apt package is 1.0.1 and cannot configure this tree.
+#+begin_src console
+$ pixi install -e janet
+$ pixi run -e janet -- meson setup build-janet -Djanet=enabled
+$ pixi run -e janet -- meson compile -C build-janet
+$ JANET_PATH="$PWD/build-janet" pixi run -e janet -- janet -e '(import capnp)'
+#+end_src
+
+=build-janet/capnp.so= is the module.
+=JANET_PATH= names the directory that contains that file.
+
+* Meson
+
+=meson.build= requires Meson 1.2 or newer.
+Debian bookworm's apt package is 1.0.1 and stops at =meson setup=.
 
 #+begin_src console
 $ meson setup build
@@ -38,27 +85,145 @@ $ meson compile -C build
 $ meson test -C build
 #+end_src
 
-Optional Janet module: configure with a =janet= pkg-config package
-visible, or =-Djanet=enabled=.
+=meson compile= builds =build/hello= from =examples/hello.c=.
+The build tree adds an rpath, so =./build/hello= finds =libcapnp_janet.so= without =LD_LIBRARY_PATH=.
 
-* C embed
+#+begin_src console
+$ meson install -C build
+#+end_src
 
-=examples/hello.c= builds a struct and reads it back. Link
-=libcapnp_janet= (pkg-config name =capnp-janet=).
+The install prefix receives these files.
+
+- =libcapnp_janet.so= (the default Meson library is shared)
+- headers under =include/capnp-janet/=
+- =bin/capnpc-janet= and =bin/capnp-eval=
+- =capnp-janet.pc= next to the library
+- =share/capnp-janet/janet/policy.janet=
+- =<libdir>/janet/capnp.so= when the module was built
+
+On Ubuntu's Meson 1.3.2 the library directory is =lib/x86_64-linux-gnu=.
+A CMake prefix uses =lib=.
+Point =PKG_CONFIG_PATH= at the =capnp-janet.pc= directory.
+Then read the library directory back:
+
+#+begin_src console
+$ export PKG_CONFIG_PATH="/path/to/dir/with/capnp-janet.pc"
+$ pkg-config --modversion capnp-janet
+$ pkg-config --variable=libdir capnp-janet
+#+end_src
+
+=capnpc-janet= links =libcapnp_janet.so=.
+gcc 13.3.0 stores =RUNPATH= as =$ORIGIN/= on the build-tree program.
+conda-forge gcc 15.3.0 stores =RPATH= as =$ORIGIN/= plus the pixi =lib= directory on the build-tree program.
+Ubuntu's package meson 1.3.2-1ubuntu1 and the PyPI package meson 1.12.1 remove the build =$ORIGIN/= entry on install.
+With gcc 13.3.0, that install has no =RPATH= and no =RUNPATH=.
+With conda-forge gcc 15.3.0, that install keeps =RPATH= as the pixi =lib= directory.
+The conda-forge package =meson-1.12.1-pyh5ded981_0= skips that rewrite when =install_rpath= is empty.
+The install log says =Skipping RPATH fixing=.
+That package keeps the build entry.
+=$ORIGIN= for =bin/capnpc-janet= is the =bin= directory, and the library is in =libdir=.
+Put =libdir= on =LD_LIBRARY_PATH= when the dynamic linker misses the library.
+Do that before the plugin, and before a pkg-config linked program.
+
+#+begin_src console
+$ export LD_LIBRARY_PATH="$(pkg-config --variable=libdir capnp-janet)"
+$ cc -std=c11 -o hello examples/hello.c $(pkg-config --cflags --libs capnp-janet)
+$ ./hello
+#+end_src
+
+* CMake
+
+CMake is the =FetchContent= and =add_subdirectory= path.
+It builds the C runtime and, at the top level, =capnpc-janet=.
+The Janet module and =capnp-eval= stay on the Meson path.
+The default library is the static archive =libcapnp_janet.a=.
+=-DBUILD_SHARED_LIBS=ON= builds the shared library instead.
+=CAPNP_JANET_BUILD_PLUGIN= and =CAPNP_JANET_INSTALL= default to on when this tree is the top-level project, and off when it is a subdirectory.
+
+#+begin_src console
+$ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$HOME/.local"
+$ cmake --build build-cmake
+$ cmake --install build-cmake
+#+end_src
+
+A staged install writes headers in =include/capnp-janet/=, the archive in =lib/=, =capnp-janet.pc= in =lib/pkgconfig/=, =capnpc-janet= in =bin/=, =policy.janet= in =share/capnp-janet/janet/=, and the package config in =lib/cmake/capnp_janet/=.
+The static archive resolves at link time.
+
+#+begin_src cmake
+find_package(capnp_janet REQUIRED)
+target_link_libraries(your_target PRIVATE capnp_janet::capnp_janet)
+#+end_src
+
+Configure the consumer with =CMAKE_PREFIX_PATH= set to the install prefix.
+For =FetchContent=, use tag =v0.3.3= (the version in =VERSION.txt=).
+
+#+begin_src cmake
+include(FetchContent)
+FetchContent_Declare(
+  capnp_janet
+  GIT_REPOSITORY https://github.com/HaoZeke/capnp-janet.git
+  GIT_TAG        v0.3.3
+)
+FetchContent_MakeAvailable(capnp_janet)
+target_link_libraries(your_target PRIVATE capnp_janet::capnp_janet)
+#+end_src
+
+* 4 link styles
+
+=scripts/packaging-smoke.sh= links 1 consumer in 4 ways.
+
+1. CMake =add_subdirectory=, the =FetchContent_MakeAvailable= path.
+2. CMake =find_package(capnp_janet)= after =cmake --install=.
+3. =pkg-config --cflags --libs capnp-janet= after that install.
+4. A Meson subproject. The dependency line is =dependency('capnp-janet', fallback: ['capnp-janet', 'capnp_janet_dep'])=, with the tree at =subprojects/capnp-janet=.
+
+* Schema plugin
+
+=capnpc-janet= is a C program.
+The =capnp= CLI language name for it is =janet=, so the executable it searches for is =capnpc-janet=.
+=-ocapnpc-janet= asks for =capnpc-capnpc-janet= and fails.
+A flag value that contains a slash is a path to the executable, which is what =test/test_codegen.sh= uses.
+
+Put =capnpc-janet= on =PATH=.
+Set =LD_LIBRARY_PATH= when the shared library is not on the default linker path.
+The plugin writes =<stem>.janet= in the working directory.
+
+#+begin_src console
+$ cd schema
+$ capnp compile -ojanet addressbook.capnp
+#+end_src
+
+That command writes =addressbook.janet= next to the schema.
+From the repository root, passing =schema/addressbook.capnp= writes =./addressbook.janet= instead:
+
+#+begin_src console
+$ capnp compile -o./build/capnpc-janet schema/addressbook.capnp
+#+end_src
+
+=test/test_codegen.sh= copies the schema into the working directory and passes that relative name.
+=(import addressbook)= needs the output directory on =JANET_PATH=, and =(import capnp)= still has to resolve.
+The [[file:tutorial.org][tutorial]] runs a generated module.
+The [[file:guide.org][guide]] compiles =examples/note.capnp=.
+
+* C program
+
+=examples/hello.c= uses the C API in =capnp_builder.h=, =capnp_message.h=, and =capnp_pointer.h=.
+It builds a struct with 1 data word and 1 pointer word.
+It writes 7 and the text =hello=, then reads them back.
+=./build/hello= prints =data-words=1=, =pointer-words=1=, then =7= and =hello=.
+Zero a =capnp_message_t=, or call =capnp_message_init=, before you parse or free it.
+A second parse releases the previous buffer.
 
 #+INCLUDE: "../../examples/hello.c" src c
 
-* Downstream C consumers
+* Janet program
 
-=scripts/packaging-smoke.sh= links one consumer four ways. Continuous
-integration runs that script.
-
-1. CMake =add_subdirectory= on this tree.
-2. CMake =find_package(capnp_janet)= after =cmake --install=.
-3. =pkg-config --cflags --libs capnp-janet= after the same install.
-4. A Meson subproject that falls back to =capnp_janet_dep=.
-
-* Janet
+This uses the Janet module.
+=capnp/new-builder= owns 1 arena.
+=capnp/init-root= returns the root body.
+=capnp/finish-builder= returns a buffer.
+=capnp/message-from-buffer= copies that buffer.
 
 #+begin_src janet
 (import capnp)
@@ -73,24 +238,29 @@ integration runs that script.
 (print (capnp/get-text root 0))      # hello
 #+end_src
 
-Lists come from a decoded message, such as the shipped =capnp encode= golden:
+The next snippet reads the checked-in golden.
+Run it from the repository root.
 
 #+begin_src janet
+(import capnp)
+
 (def people (capnp/getp
-              (capnp/root (capnp/message-from-buffer
-                            (slurp "test/fixtures/addressbook_alice_bob.bin")))
+              (:root (capnp/message-from-buffer
+                       (slurp "test/fixtures/addressbook_alice_bob.bin")))
               0))
-(print (length people))                 # 2
-(print (:text (in people 0) 0))         # Alice
+(print (length people))          # 2
+(print (:text (in people 0) 0))  # Alice
 #+end_src
 
-Embedders that amalgamate Janet call =capnp_janet_register(env)= after
-=janet_init= (see =src/janet_mod.c=).
+* Embedded Janet
 
-* Goldens
+A host that links Janet itself calls =capnp_janet_register(env)= after =janet_init=.
+The declaration is in =include/capnp-janet/capnp_janet.h= and the function is in =src/janet_mod.c=.
+=capnp_janet_lookup_into= fills an unmarshal registry so a =.jimage= can resolve =capnp/= paths.
+=policy.janet= is the file installed for that pack.
+The [[file:architecture.org][architecture]] page describes the image path.
 
-Regenerate fixtures (needs system =capnp=):
+* Fixtures
 
-#+begin_src console
-$ ./scripts/gen-sample-fixtures.sh
-#+end_src
+=scripts/gen-sample-fixtures.sh= rewrites the AddressBook and calculator frames with the =capnp= CLI.
+It needs =capnp= on =PATH=.

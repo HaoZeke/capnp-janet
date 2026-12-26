@@ -3,13 +3,13 @@
 
 * Byte order
 
-A framed message starts with a 32-bit segment count minus one, then a
-32-bit word count for each segment. Pad the table to a multiple of eight
-bytes. The words that follow are 64 bits each. Write both the counts
-and the words in little-endian order, including on a big-endian host.
+A framed message starts with a 32-bit segment count minus 1.
+A 32-bit word count follows for each segment. You pad the table to a multiple of 8
+bytes. Each following word is 64 bits. You write the counts and the words
+in little-endian order, including on a big-endian host.
 
-The smallest single-segment example with a root pointer has a table of
-eight bytes and one word. Here the root is null.
+The smallest single-segment frame with a root pointer is an 8-byte table
+and 1 word. Here the root is null.
 
 #+begin_src c
 #include <capnp-janet/capnp_pointer.h>
@@ -29,71 +29,67 @@ int main(void) {
 }
 #+end_src
 
-The fifth byte holds the word count. Comparing the bytes catches a
-mistake that a round trip on a single machine can miss. For a message
-built with =capnp_message_from_segments=, pass the segment data after
-the table and keep the backing bytes alive while reading the message.
+The 5th byte holds the word count.
+The byte comparison catches a host-endian store.
+A round trip on 1 machine misses that store.
+For =capnp_message_from_segments=, pass the segment data after the table.
+Keep those bytes alive while you read the message.
 
 * Packed and canonical
 
-Packed is byte-identical to Cap'n C++ =PackedOutputStream= /
-=capnp convert binary:packed= (AddressBook golden), including the C++
-=0xFF= extra-word heuristic.
+=capnp_pack= matches Cap'n C++ =PackedOutputStream= and
+=capnp convert binary:packed= on the AddressBook golden, including the
+=0xFF= run of up to 255 words.
 
-Canonical form (=capnp_canonicalize=) matches
-=capnp convert binary:canonical= on AddressBook when
-=capnp_canonicalize= returns 0 and C++ 1.4.0 =AnyStruct::canonicalize=
-returns. At the default limit of 8388608 words, a near zero-size composite of
-8388604 elements with one trailing zero data word returns 0. The bytes
-are =00000000000001000100000007000000f0ffff0100000000=. C++ 1.4.0
-=AnyStruct::canonicalize= returns those bytes. With
-=traversal_left= set to 48, a double-far body of 43 words returns
-=CAPNP_ERR_TRAVERSAL= for every element size whose body is a whole number of words.
-C++ 1.4.0 =AnyStruct::canonicalize= throws =Exceeded message traversal
-limit= for that body.
-
-Empty struct writes B=-1 (=0xFFFFFFFC=), same as
-[[https://c-capnproto.rgoswami.me][c-capnproto]] and
+=capnp_canonicalize= matches =capnp convert binary:canonical= on
+AddressBook when =capnp_canonicalize= returns 0 and C++ 1.4.0
+=AnyStruct::canonicalize= returns. With =traversal_left= set to 48, a
+double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL=.
+That holds for every element size whose body is a whole number of words. The limit rows are
+on the [[file:parity.org][parity]] page. A zero-size struct is offset -1
+(=0xFFFFFFFC=), as in [[https://c-capnproto.rgoswami.me][c-capnproto]] and
 [[https://capnp-fortran.rgoswami.me][capnp-fortran]].
 
 * Schema-order encode
 
 Non-canonical bytes follow allocation order. =test/test_addressbook.c=
-sets fields in schema order and =memcmp=s =addressbook_alice_bob.bin=
-from official =capnp encode=. Canonical form does not depend on that
-order: =test/test_differential.sh= checks unions, groups, defaults,
+sets fields in schema order and compares =addressbook_alice_bob.bin= with
+official =capnp encode=. Canonical bytes match for either order.
+=test/test_differential.sh= checks unions, groups, defaults,
 =List(List(Text))=, and far pointers against =capnp convert=.
 
 * List evolution
 
-Same cases as Cap'n C++ and capnp-fortran:
+The supported upgrades and downgrades match Cap'n C++ and the
+capnp-fortran tests =t_list_upgrade_views= and =t_list_downgrade_views=:
 
 | Writer encoded | Reader asks for | API |
 |----------------+-----------------+-----|
 | =List(UInt8/16/32/64)= | =List(Struct)= with scalar =@0= | =capnp_list_get_struct= then =capnp_get_u*= |
-| =List(pointer)= e.g. =List(Text)= | =List(Struct)= with pointer =@0= | =capnp_list_get_struct= then =capnp_get_text= / =capnp_getp= |
-| =List(Struct)= with data word 0 | =List(UInt*)= field =@0= | =capnp_list_get_u8= / =u16= / =u32= / =u64= / =f32= / =f64= |
-| =List(Struct)= with pointer 0 | =List(Text)= / pointer list | =capnp_list_get_text= |
+| =List(pointer)=, for example =List(Text)= | =List(Struct)= with pointer =@0= | =capnp_list_get_struct= then =capnp_get_text= or =capnp_getp= |
+| =List(Struct)= with data word 0 | =List(UInt*)= field =@0= | =capnp_list_get_u8=, =u16=, =u32=, =u64=, =f32=, or =f64= |
+| =List(Struct)= with pointer 0 | =List(Text)= or a pointer list | =capnp_list_get_text= |
 
-A =List(Void)= upgrades to empty structs. A =List(Bool)= element i read
-with =capnp_list_get_struct= begins at byte i/8 of the list body. The
-data section is one bit, so =capnp_get_bool= at offset 0 reads the low
-bit of that byte when nesting remains, and the call returns
-=CAPNP_ERR_DEPTH= when none remains. =capnp_get_struct_list= still
-returns =CAPNP_ERR_KIND= for a bit list. Reading a pointer list's
-composite upgrade as =List(Text)=, =List(Data)=, =List(List)=, or
-=List(AnyPointer)= uses =getPointerElement= and does not spend a struct
-nesting level.
+A =List(Void)= upgrades to empty structs. Bit-list element =i=, read with
+=capnp_list_get_struct=, starts at byte i/8 of the list body when
+nesting remains. The data section is 1 bit, so =capnp_get_bool= at offset
+0 reads the low bit of that byte. The call returns =CAPNP_ERR_DEPTH= when
+no nesting remains. =capnp_get_struct_list= still returns =CAPNP_ERR_KIND=
+for a bit list. A pointer list read back as =List(Text)=, =List(Data)=,
+=List(List)=, or =List(AnyPointer)= uses =getPointerElement=.
+That read leaves the struct nesting level unchanged. The check order is in the
+[[file:reference.org][reference]], under Limits and errors.
 Tests: =test/test_list_evolution.c=.
 
 * Samples
 
 | Suite | Schema | What |
 |-------+--------+------|
-| =addressbook= | =schema/addressbook.capnp= | Alice/Bob, phones, employment union |
-| =calculator= | =schema/calculator.capnp= | Expression trees (serialization only) |
-| =wire= / =list_text= | demo shapes | core reader/builder |
+| =addressbook= | =schema/addressbook.capnp= | Alice and Bob, phones, employment union |
+| =calculator= | =schema/calculator.capnp= | Expression trees, serialization only |
+| =wire= / =list_text= | demo shapes | reader and builder |
 
-The calculator fixtures exercise expression serialization. Live RPC tests use
-=schema/adder.capnp= with a C++ peer. Provide, Accept, and Join are answered
-with an Unimplemented echo. Frame fixtures use =schema/rpc-threeparty.capnp=.
+The calculator fixtures are expression bytes. Live RPC tests use
+=schema/adder.capnp= and a C++ peer. Provide, Accept, and Join are
+answered with an Unimplemented echo. Frame fixtures use
+=schema/rpc-threeparty.capnp=.

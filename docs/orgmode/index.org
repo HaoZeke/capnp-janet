@@ -6,27 +6,37 @@ capnp-janet
 ===========
 
 Native Cap'n Proto runtime for `Janet <https://janet-lang.org>`_, plus a
-C library embedders can link without the Janet VM.
+C library you link without the Janet VM.
 #+end_export
 
 Status: =0.3.3=.
 
-For the other runtimes see [[https://c-capnproto.rgoswami.me][c-capnproto]] and
+The other runtimes are [[https://c-capnproto.rgoswami.me][c-capnproto]] and
 [[https://capnp-fortran.rgoswami.me][capnp-fortran]].
-AddressBook encode matches official =capnp encode= when fields are set
-in schema order. Canonical bytes do not depend on that order.
+An AddressBook matches official =capnp encode= when you set fields in
+schema order. Canonical bytes match for either order. The
+[[file:parity.org][parity]] page lists the tested cases.
 
-* Install (shortest path)
+* Install
+
+You clone the repository and build the C library with Pixi:
 
 #+begin_src console
 $ git clone https://github.com/HaoZeke/capnp-janet.git
 $ cd capnp-janet
-$ pixi install && pixi run configure && pixi run build && pixi run test
+$ pixi install
+$ pixi run configure
+$ pixi run build
+$ pixi run test
 #+end_src
 
-* First message (Janet)
+The [[file:install.org][install]] page covers =janet-pm=, the pixi
+=janet= environment, Meson, and CMake.
 
-Allocate the root and its nested values in one growable arena:
+* First message
+
+This example uses the Janet API. You allocate 1 data word and 1 text
+pointer, then you read them back:
 
 #+begin_src janet
 (import capnp)
@@ -41,37 +51,10 @@ Allocate the root and its nested values in one growable arena:
 (print (capnp/get-text root 0))       # hello
 #+end_src
 
-Lists come out of a decoded message, such as the shipped =capnp encode=
-golden. A list pointer carries Janet's =length=, index and iteration
-protocols, so it answers to the same forms as an array:
-
-#+begin_src janet
-(def msg (capnp/message-from-buffer
-           (slurp "test/fixtures/addressbook_alice_bob.bin")))
-(def people (capnp/getp (:root msg) 0))
-
-(length people)                       # 2
-(:text (in people 0) 0)               # "Alice"
-(map |(string (:text $ 0)) people)    # @["Alice" "Bob"]
-(each p people (print (:u32 p 0)))
-#+end_src
-
-=(:verb receiver ...)= reaches the same accessors as the =capnp/=
-functions: =:kind=, =:ptr=, every signed and unsigned scalar width,
-=:f32=, =:f64=, =:bool=, =:text=, and typed =:*-at= list readers. A
-message answers to =:root=.
-
-The C program =examples/hello.c= writes a struct and reads it back. It
-is included from the [[file:install.org][install]] page. Zero a
-=capnp_message_t=, or call =capnp_message_init=, before parsing or
-freeing it. A second parse releases the previous buffer.
-
-JSON =\u= escapes decode one unit at a time, as in C++ 1.4.0: each
-surrogate, paired or lone, is stored as its own three-byte sequence
-(CESU-8).
-
-The [[file:tutorial.org][tutorial]] walks AddressBook encode and the
-embed register path.
+The [[file:tutorial.org][tutorial]] adds a list to this message and
+compiles a schema. =examples/hello.c= is the same round trip in C. The
+install page includes it. You zero a =capnp_message_t=, or you call
+=capnp_message_init=, before you parse or free it.
 
 * Documentation map
 
@@ -83,13 +66,13 @@ embed register path.
       :link: install
       :link-type: doc
 
-      pixi, Meson, C embed, Janet module.
+      janet-pm, pixi, Meson, CMake.
 
    .. grid-item-card:: Tutorial
       :link: tutorial
       :link-type: doc
 
-      First buffer, AddressBook, ``capnp_janet_register``.
+      1 message, then ``capnpc-janet``.
 
    .. grid-item-card:: Architecture
       :link: architecture
@@ -107,7 +90,7 @@ embed register path.
       :link: guide
       :link-type: doc
 
-      Builders, lists, unions, RPC.
+      Builders, lists, unions, and the RPC how-to.
 
    .. grid-item-card:: Reference
       :link: reference

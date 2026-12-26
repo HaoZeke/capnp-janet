@@ -6,18 +6,21 @@ Docs: https://capnp-janet.rgoswami.me/
 Repo: https://github.com/HaoZeke/capnp-janet
 Context7: /haozeke/capnp-janet
 
-`capnp_get_u32` returns `uint32_t`. It is not an out-parameter. Non-canonical AddressBook bytes match official `capnp encode` when nested objects are allocated in schema order. Canonical bytes do not depend on that order.
+`capnp_get_u32` returns `uint32_t`.
+The return value is that integer.
+Non-canonical AddressBook bytes match official `capnp encode` when nested objects are allocated in schema order.
+Canonical bytes match for either order.
 
 ## Docs
 
-- [Install](https://capnp-janet.rgoswami.me/install.html): pixi, Meson, C embed, Janet module
-- [Tutorial](https://capnp-janet.rgoswami.me/tutorial.html): first buffer, AddressBook, register
-- [Architecture](https://capnp-janet.rgoswami.me/architecture.html): C layers, zero-copy, .jimage packs
-- [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, RPC
-- [Reference](https://capnp-janet.rgoswami.me/reference.html): C and Janet entry points
-- [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.4.0 features and tests
-- [Contributing](https://capnp-janet.rgoswami.me/contributing.html): layout, tests, releases
-- [Wire](https://capnp-janet.rgoswami.me/wire.html): packed, canonical, list evolution
+- [Install](https://capnp-janet.rgoswami.me/install.html): janet-pm, pixi, Meson, and CMake.
+- [Tutorial](https://capnp-janet.rgoswami.me/tutorial.html): 1 message, then capnpc-janet.
+- [Architecture](https://capnp-janet.rgoswami.me/architecture.html): C layers, zero-copy, and .jimage packs.
+- [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, and the RPC how-to.
+- [Reference](https://capnp-janet.rgoswami.me/reference.html): C and Janet entry points.
+- [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.4.0 features and tests.
+- [Contributing](https://capnp-janet.rgoswami.me/contributing.html): layout, tests, and releases.
+- [Wire](https://capnp-janet.rgoswami.me/wire.html): packed form, canonical form, and list evolution.
 
 ## Siblings
 
@@ -51,11 +54,15 @@ pixi install && pixi run configure && pixi run build && pixi run test
 (print (capnp/list-get-text items 1))
 ```
 
+## RPC
+
+`examples/rpc_adder.janet` and `examples/rpc_adder.c` bootstrap `schema/adder.capnp` `Adder` and call `add(20, 22)`. The answer is 42. `examples/run_rpc_socket.sh` runs that call over TCP and over a Unix socket. The C++ peer is `interop/rpc_peer_server.c++`, using `TwoPartyVatNetwork` and `RpcSystem`. `meson test -C build-janet rpc_interop_cpp` runs it.
+
 ## C embed
 
 `examples/hello.c` writes a struct and reads it back.
 
 Zero a `capnp_message_t`, or call `capnp_message_init`, before parsing or
-freeing it. JSON `\u` escapes decode one unit at a time, as in C++ 1.4.0:
-each surrogate, paired or lone, is stored as its own three-byte sequence
+freeing it. JSON `\u` escapes decode 1 unit at a time, as in C++ 1.4.0.
+Each surrogate, paired or lone, is stored as its own 3-byte sequence
 (CESU-8).
