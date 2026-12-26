@@ -489,7 +489,7 @@ connection must end with an Abort of its own. Send functions return
   =send= is called with 1 framed message and returns 0 on success.
 - =capnp_rpc_free= :: =void capnp_rpc_free(capnp_rpc_conn_t *c)=.
 - =capnp_rpc_set_bootstrap= :: =void capnp_rpc_set_bootstrap(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
-  A null =server= is no bootstrap. The caller frees =server=.
+  A null =server= is no bootstrap. The caller keeps =server= alive.
   With no bootstrap and no restorer, Bootstrap returns that refusal.
   A vat with no public interface returns the same refusal.
 - =capnp_rpc_set_restorer= :: =void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx, capnp_rpc_restorer_fn restore)=.
