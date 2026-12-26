@@ -440,6 +440,17 @@ if bash.found()
     },
   )
   test(
+    'list_bytes',
+    bash,
+    args: [meson.project_source_root() / 'test/test_list_bytes.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'differential',
     bash,
     args: [meson.project_source_root() / 'test/test_differential.sh'],

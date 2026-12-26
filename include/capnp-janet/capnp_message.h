@@ -2,8 +2,10 @@
 #define CAPNP_JANET_MESSAGE_H
 
 #include <capnp-janet/capnp_kinds.h>
+#include <capnp-janet/capnp_pointer.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /* Kept for source compatibility; nothing enforces it. The builder emits
  * any segment count, like MallocMessageBuilder, and flat and segment
@@ -120,21 +122,135 @@ CAPNP_JANET_EXPORT int capnp_get_data(const capnp_ptr_t *s, uint16_t ptr_index, 
 
 /* Primitive list element readers. A list of wider elements reads the low
  * bytes of each one, and a composite list reads field @0 of each element,
- * as Cap'n C++ does. Narrower elements yield `dflt`. */
-CAPNP_JANET_EXPORT uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt);
-CAPNP_JANET_EXPORT uint16_t capnp_list_get_u16(const capnp_ptr_t *list, uint32_t index,
-                            uint16_t dflt);
-CAPNP_JANET_EXPORT uint32_t capnp_list_get_u32(const capnp_ptr_t *list, uint32_t index,
-                            uint32_t dflt);
-CAPNP_JANET_EXPORT uint64_t capnp_list_get_u64(const capnp_ptr_t *list, uint32_t index,
-                            uint64_t dflt);
-CAPNP_JANET_EXPORT float capnp_list_get_f32(const capnp_ptr_t *list,
-                         uint32_t index, float dflt);
-CAPNP_JANET_EXPORT double capnp_list_get_f64(const capnp_ptr_t *list, uint32_t index, double dflt);
+ * as Cap'n C++ does. Narrower elements yield `dflt`.
+ *
+ * The bodies are inline. A release caller compiles the element load into
+ * its loop. The library still exports each symbol below. */
+/* Byte address of element `index`, or NULL when the element is narrower
+ * than `want` bytes, the index is past the end, or the list is not data.
+ * A wider element is addressed at its first byte. */
+CAPNP_LIST_READER const uint8_t *
+capnp_list_prim_at(const capnp_ptr_t *list, uint32_t index, size_t want) {
+  static const size_t width[] = {0, 0, 1, 2, 4, 8};
+  if (!list || list->kind != CAPNP_PK_LIST || index >= list->count)
+    return NULL;
+  if (list->esize == CAPNP_SZ_COMPOSITE) {
+    if (list->dwords < 1)
+      return NULL;
+    return list->msg->segs[list->seg].data +
+           (list->word + (size_t)index * list->step_words) * CAPNP_WORD_BYTES;
+  }
+  if (list->esize < CAPNP_SZ_BYTE || list->esize > CAPNP_SZ_EIGHT ||
+      width[list->esize] < want)
+    return NULL;
+  return list->msg->segs[list->seg].data + list->word * CAPNP_WORD_BYTES +
+         (size_t)index * width[list->esize];
+}
+
+CAPNP_LIST_READER uint8_t capnp_list_get_u8_inline(const capnp_ptr_t *list,
+                                                  uint32_t index,
+                                                  uint8_t dflt) {
+  const uint8_t *p = capnp_list_prim_at(list, index, 1);
+  return p ? *p : dflt;
+}
+
+CAPNP_LIST_READER uint16_t capnp_list_get_u16_inline(const capnp_ptr_t *list,
+                                                    uint32_t index,
+                                                    uint16_t dflt) {
+  const uint8_t *p = capnp_list_prim_at(list, index, 2);
+  return p ? capnp_load_le16(p) : dflt;
+}
+
+CAPNP_LIST_READER uint32_t capnp_list_get_u32_inline(const capnp_ptr_t *list,
+                                                    uint32_t index,
+                                                    uint32_t dflt) {
+  const uint8_t *p = capnp_list_prim_at(list, index, 4);
+  return p ? capnp_load_le32(p) : dflt;
+}
+
+CAPNP_LIST_READER uint64_t capnp_list_get_u64_inline(const capnp_ptr_t *list,
+                                                    uint32_t index,
+                                                    uint64_t dflt) {
+  const uint8_t *p;
+  /* Eight-byte elements are one word each. The width table above accepts
+   * the same addresses; this arm lets the caller hoist that word base. */
+  if (list && list->kind == CAPNP_PK_LIST && list->esize == CAPNP_SZ_EIGHT &&
+      index < list->count) {
+    p = list->msg->segs[list->seg].data + list->word * CAPNP_WORD_BYTES +
+        (size_t)index * 8u;
+    return capnp_load_le64(p);
+  }
+  p = capnp_list_prim_at(list, index, 8);
+  return p ? capnp_load_le64(p) : dflt;
+}
+
+CAPNP_LIST_READER float capnp_list_get_f32_inline(const capnp_ptr_t *list,
+                                                  uint32_t index, float dflt) {
+  const uint8_t *p = capnp_list_prim_at(list, index, 4);
+  uint32_t bits;
+  float value;
+  if (!p)
+    return dflt;
+  bits = capnp_load_le32(p);
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+CAPNP_LIST_READER double capnp_list_get_f64_inline(const capnp_ptr_t *list,
+                                                   uint32_t index,
+                                                   double dflt) {
+  const uint8_t *p = capnp_list_prim_at(list, index, 8);
+  uint64_t bits;
+  double value;
+  if (!p)
+    return dflt;
+  bits = capnp_load_le64(p);
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
 
 /* List(Bool) element: bit `index` from the start of a bit list or any
  * byte-or-wider data list (Cap'n C++ ignores the element width here). */
-CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list, uint32_t index, int dflt);
+CAPNP_LIST_READER int capnp_list_get_bool_inline(const capnp_ptr_t *list,
+                                                 uint32_t index, int dflt) {
+  const uint8_t *base;
+  uint8_t bit;
+  if (!list || list->kind != CAPNP_PK_LIST || list->esize < CAPNP_SZ_BIT ||
+      list->esize > CAPNP_SZ_EIGHT || index >= list->count)
+    return dflt;
+  base = list->msg->segs[list->seg].data + list->word * CAPNP_WORD_BYTES;
+  bit = (uint8_t)(1u << (index % 8u));
+  return (base[index / 8u] & bit) != 0;
+}
+
+#undef CAPNP_LIST_READER
+
+CAPNP_JANET_EXPORT uint8_t capnp_list_get_u8(const capnp_ptr_t *list,
+                                             uint32_t index, uint8_t dflt);
+CAPNP_JANET_EXPORT uint16_t capnp_list_get_u16(const capnp_ptr_t *list,
+                                               uint32_t index, uint16_t dflt);
+CAPNP_JANET_EXPORT uint32_t capnp_list_get_u32(const capnp_ptr_t *list,
+                                               uint32_t index, uint32_t dflt);
+CAPNP_JANET_EXPORT uint64_t capnp_list_get_u64(const capnp_ptr_t *list,
+                                               uint32_t index, uint64_t dflt);
+CAPNP_JANET_EXPORT float capnp_list_get_f32(const capnp_ptr_t *list,
+                                            uint32_t index, float dflt);
+CAPNP_JANET_EXPORT double capnp_list_get_f64(const capnp_ptr_t *list,
+                                             uint32_t index, double dflt);
+CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list,
+                                           uint32_t index, int dflt);
+
+/* Callers of the installed headers compile the inline bodies. The library
+ * objects are built with CAPNP_JANET_BUILDING and call the exported symbols. */
+#if !defined(CAPNP_JANET_BUILDING)
+#define capnp_list_get_u8 capnp_list_get_u8_inline
+#define capnp_list_get_u16 capnp_list_get_u16_inline
+#define capnp_list_get_u32 capnp_list_get_u32_inline
+#define capnp_list_get_u64 capnp_list_get_u64_inline
+#define capnp_list_get_f32 capnp_list_get_f32_inline
+#define capnp_list_get_f64 capnp_list_get_f64_inline
+#define capnp_list_get_bool capnp_list_get_bool_inline
+#endif
 
 /*
  * Element i as a struct. Composite lists return the real element. Primitive

@@ -213,6 +213,10 @@ integer readers when the bytes are absent.
   =getPointerElement= and does not call =getStructElement=, so it
   succeeds when the list's =depth_left= is already zero. A composite
   element with no pointer section returns =CAPNP_ERR_KIND=.
+
+The primitive readers are inline in this header, so a release build
+loads each element in the caller. The library still exports each symbol.
+
 - =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
 - =capnp_list_get_u16= :: =uint16_t capnp_list_get_u16(const capnp_ptr_t *list, uint32_t index, uint16_t dflt)=.
 - =capnp_list_get_u32= :: =uint32_t capnp_list_get_u32(const capnp_ptr_t *list, uint32_t index, uint32_t dflt)=.
@@ -311,6 +315,12 @@ default argument is present.
 - =capnp_builder_set_list_u16= :: =int capnp_builder_set_list_u16(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint16_t *items, uint32_t nitems)=.
 - =capnp_builder_set_list_u32= :: =int capnp_builder_set_list_u32(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint32_t *items, uint32_t nitems)=.
 - =capnp_builder_set_list_u64= :: =int capnp_builder_set_list_u64(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint64_t *items, uint32_t nitems)=.
+- =capnp_builder_set_list_bytes= :: =int capnp_builder_set_list_bytes(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, int esize, const uint8_t *bytes, size_t nbytes, uint32_t nitems)=.
+  =esize= is =CAPNP_SZ_BIT= or =CAPNP_SZ_BYTE= through =CAPNP_SZ_EIGHT=.
+  =bytes= is already little-endian wire order. =nbytes= is the payload,
+  =(nitems + 7) / 8= for bits and =nitems= times the element width otherwise.
+  A partial last bool byte keeps only =nitems= live bits. Host order stays
+  with the typed setters.
 - =capnp_builder_set_list_f32= :: =int capnp_builder_set_list_f32(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const float *items, uint32_t nitems)=.
 - =capnp_builder_set_list_f64= :: =int capnp_builder_set_list_f64(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const double *items, uint32_t nitems)=.
 - =capnp_builder_set_list_bool= :: =int capnp_builder_set_list_bool(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint8_t *items, uint32_t nitems)=.
@@ -636,6 +646,8 @@ Pointer methods:
 - =f64=
 - =bool=
 - =text=
+- =text-view=
+- =data-view=
 - =bool-at=
 - =i8-at=
 - =u8-at=
@@ -672,8 +684,15 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/get-f64= :: =(capnp/get-f64 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
+- =capnp/text-view= :: =(capnp/text-view struct-ptr ptr-index)=. A
+  =capnp/bytes-view= of the segment bytes, valid while the message is
+  reachable. =(length view)= is the byte count without the NUL, and =(view i)=
+  is one byte. =capnp/get-text= still returns an owned string.
 - =capnp/get-data= :: =(capnp/get-data struct-ptr ptr-index)=. A Janet string
   of the raw bytes. A length above the Janet string limit panics.
+- =capnp/data-view= :: =(capnp/data-view struct-ptr ptr-index)=. A
+  =capnp/bytes-view= of the data bytes. =capnp/get-data= still returns an
+  owned string.
 - =capnp/list-len= :: =(capnp/list-len list-ptr)=.
 - =capnp/list-getp= :: =(capnp/list-getp list-ptr index)=.
 - =capnp/list-get-text= :: =(capnp/list-get-text list-ptr index)=.
@@ -688,6 +707,12 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/list-get-u64= :: =(capnp/list-get-u64 list index &opt default)=.
 - =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
 - =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
+- =capnp/list-bytes= :: =(capnp/list-bytes list)= copies a primitive list
+  into one buffer of raw little-endian bytes, including a bit list.
+  =(capnp/list-bytes body pointer-index kind bytes &opt count)= writes that
+  buffer. =kind= is =:bool=, =:i8=, =:u8=, =:i16=, =:u16=, =:i32=, =:u32=,
+  =:i64=, =:u64=, =:f32=, or =:f64=. A bool buffer is packed
+  least-significant bit first.
 - =capnp/new-builder= :: =(capnp/new-builder &opt first-segment-words)=.
   Panics when the word count is out of range or the arena allocation fails.
 - =capnp/init-root= :: =(capnp/init-root builder data-words pointer-words)=.
