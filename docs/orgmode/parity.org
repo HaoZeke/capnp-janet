@@ -87,11 +87,11 @@ element type. This table sets =traversal_left= to 48 and C++
 |----------+-------+----------------------+-------------------------------+-----------------|
 | =List(Byte)= | 360 | 0 | returns 0 | 376 bytes |
 | =List(Byte)= | 368 | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= | none |
-| 8-byte | 45 | 0 | returns 0 | none |
+| 8-byte | 45 | 0 | returns 0 | 376 bytes |
 | 8-byte | 46 | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= | none |
-| pointer | 45 | 0 | returns 0 | none |
+| pointer | 45 | 0 | returns 0 | 376 bytes |
 | pointer | 46 | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= | none |
-| =List(Bit)= | 2880 | 0 | returns 0 | none |
+| =List(Bit)= | 2880 | 0 | returns 0 | 376 bytes |
 | =List(Bit)= | 2944 | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= | none |
 | =List(Void)= | 45 | 0 | returns those bytes | =00000000000001000100000068010000= |
 | =List(Void)= | 46 | 0 | returns those bytes | =00000000000001000100000070010000= |
