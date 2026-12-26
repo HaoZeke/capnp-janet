@@ -761,8 +761,8 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
 /* One pointer run in the size walk. mode 0 is a flat run of `left`
  * pointers at `word`. mode 1 is a composite list: `tag` is the list tag,
  * and `word` walks that element's pointer section. The tag on the wire
- * supplies the element size when the run ends. Sixty-four frames is the
- * nesting limit. */
+ * supplies the element size when the run ends. `depth` carries the
+ * nesting limit. The stack holds 512 frames. */
 enum { PAD_ROLE_NODE = 1, PAD_ROLE_FIELDS = 2 };
 
 struct pad_fr {
