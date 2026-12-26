@@ -74,7 +74,7 @@ enum {
  * Grow(T) with a field of type Grow(Box(T)) names a new brand at each step.
  * That walk has no last handler. Cap'n Proto 1.6.1 overflows its stack there.
  * A chain of 127 flattened Wrap structs reads 8128 bindings.
- * 1 field brand may copy the same number. */
+ * 1 field brand may copy 32768 bindings. */
 #define JSON_BIND_LIMIT 32768u
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
  * nesting limit: capnp encode still rejects the 65th group when message
