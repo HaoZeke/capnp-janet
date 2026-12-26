@@ -192,6 +192,10 @@ REQUIRED = (
     ("docs/orgmode/wire.org", "whole number of words"),
     ("README.md", "capnp_message_t message = {0}"),
     ("README.md", "`List(Void)` upgrades to empty structs"),
+    (
+        "docs/orgmode/parity.org",
+        "34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes",
+    ),
 )
 
 

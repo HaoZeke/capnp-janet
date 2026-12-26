@@ -12,6 +12,13 @@
  * Kind 6 is Keep {"x":1}, where the codec message and the setRoot copy
  * are the same bytes.
  *
+ * Kinds 2 and 3 are the 34 Hold JSON rows, y from 0 through 16.
+ * Those rows follow Cap'n Proto 1.6.1. Kind 2 is 176 bytes and kind 3
+ * is 80 bytes. Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes.
+ * On 1.4.0 the list element has 0 data words, and y is absent.
+ * On 1.6.1 the element has 2 data words, and y is a UInt64 at offset 1.
+ * Kinds 1, 4, 5, and 6 are the same bytes on both versions.
+ *
  * The file is little endian: u32 magic, u32 count, then count records
  * of u32 kind, u32 a, u32 b, u32 n, and n bytes.
  */

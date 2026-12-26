@@ -23,7 +23,7 @@ RPC: https://capnproto.org/rpc.html
 | Text and Data | supported | NUL rule, interior NUL in list text, raw Data | =list_text=, =codegen= |
 | Lists, including nested lists | supported | Primitive, bool, void, text, struct, =List(List(Text))= | =lists=, =codegen= |
 | Unions | supported | Discriminant, scalar arm, group arm | =generated_builder_smoke.janet= via =codegen=, =addressbook= |
-| Groups | supported | Inline fields, init clears the group's pointers | =generated_builder_smoke.janet= via =codegen= |
+| Groups | supported | Inline fields, init clears the group's pointers. 34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes | =generated_builder_smoke.janet= via =codegen=, =schema_group_write= |
 | Nested types and imports | supported | One output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
 | Generics | supported | Brands the official compiler writes, with typed accessors for concrete parameters | =test/test_codegen.sh= on =schema/generic.capnp= |
 | Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form | =eval=, =generated_consts.janet= via =codegen= |

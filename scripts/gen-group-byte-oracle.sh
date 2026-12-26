@@ -4,6 +4,9 @@
 # capnp on PATH must be 1.6.1, with the matching pkg-config. CAPNP_SRC
 # is the capnproto c++/src tree, which has the private arena header the
 # sized rows include. Pass `--check` to compare.
+# The 34 Hold JSON rows, kind 2 and kind 3, follow this 1.6.1 file.
+# Kind 2 is 176 bytes and kind 3 is 80 bytes. Cap'n Proto 1.4.0 writes
+# 112 bytes and 48 bytes for those rows.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)

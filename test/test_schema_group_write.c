@@ -379,8 +379,11 @@ static void oracle_setroot(const char *name, const uint8_t *msg, size_t mn,
  * from 0 to 16 as JsonCodec::decode and as setRoot, WideParent group
  * JSON the same way, and Keep where both copies match. Bytes are
  * group-byte-oracle.bin, written by scripts/gen-group-byte-oracle.sh
- * from Cap'n Proto 1.6.1. A sized row with no bytes has no 1.6.1
- * message: the pointer slot is outside the first segment. */
+ * from Cap'n Proto 1.6.1. The 34 Hold rows, kind 2 and kind 3, follow
+ * 1.6.1 and are larger than the 1.4.0 bytes. Kind 2 is 176 bytes and
+ * kind 3 is 80 bytes. Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes.
+ * A sized row with no bytes has no 1.6.1 message: the pointer slot is
+ * outside the first segment. */
 static void check_byte_oracle(const char *dir) {
   char path[512];
   char label[64];
