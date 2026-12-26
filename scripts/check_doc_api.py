@@ -172,6 +172,7 @@ FORBIDDEN = (
     "That table is the one captured when =make-image= was defined.",
     "and =make-image= panics with that string.",
     "Without that map, janet -c panics and writes no image.",
+    "The symbol for that cfunction is absent from that table.",
     "of that binding.",
     "when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
     "when the reason is null, when the type is outside that range, or when the copy fails.",
@@ -615,7 +616,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "The symbol for that cfunction is absent from that table.",
+        "That captured table does not map that cfunction to a symbol.",
     ),
     (
         "docs/newsfragments/+make-image-symbol.dev.md",

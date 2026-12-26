@@ -147,7 +147,7 @@ Replacing the =:value= entry leaves =make-image= on that captured table.
 =capnp_janet_register= leaves the native cfunctions out of that captured table.
 =make-image= panics with that string when 2 conditions hold.
 The marshaled value contains 1 of those cfunctions.
-The symbol for that cfunction is absent from that table.
+That captured table does not map that cfunction to a symbol.
 The =make-image-dict= binding and the =load-image-dict= binding each
 hold their table in the =:value= entry.
 A put on the =make-image-dict= binding leaves the =:value= table unchanged.
