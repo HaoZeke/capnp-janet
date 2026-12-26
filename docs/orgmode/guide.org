@@ -101,7 +101,7 @@ in =examples/features.janet=.
 The C setters do not know the discriminant. Write it with
 =capnp_builder_set_u16= at the schema's discriminant byte, then write the
 arm's field. =examples/wire_tour.c= writes a =u16= at byte 0 and a =u32=
-at byte 4 of one data word.
+at byte 4 of 1 data word.
 
 * Groups
 
@@ -138,12 +138,12 @@ inserts them when the object does not fit in the segment of its
 pointer.
 
 =examples/wire_tour.c= starts with a 3-word first segment. The root and
-the outer struct use two of those words. The child is two data words, so
+the outer struct use 2 of those words. The child is 2 data words, so
 the builder writes it in the next segment behind a single far pointer. The same program
 packs that frame and unpacks it. It also checks canonical form.
 
 =capnp_message_copy_flat= writes the segments it was given, including a
-multi-segment table. Canonical form gathers them into one segment.
+multi-segment table. Canonical form gathers them into 1 segment.
 =test/test_multiseg.c= (meson target =multiseg=) covers single far and
 double far. It also covers =capnp_message_copy_flat=.
 
@@ -153,7 +153,7 @@ double far. It also covers =capnp_message_copy_flat=.
 
 =capnp_pack= and =capnp_unpack= implement the packing transform on
 word-aligned bytes, frame included. The =0xFF= tag keeps up to 255
-following words that each contain fewer than two zero bytes, matching
+following words that each contain fewer than 2 zero bytes, matching
 =capnp convert binary:packed=. =test/test_packed.c= (meson target
 =packed=) compares AddressBook bytes with that tool. The Janet module
 has no pack function. You call the C functions, or you run =capnp-eval convert=.
@@ -214,7 +214,7 @@ it with =capnp decode= and =capnp convert=. They also compare it with
 
 * RPC
 
-You drive one vat. The C functions live in =capnp_rpc.h= and
+You drive 1 vat. The C functions live in =capnp_rpc.h= and
 =capnp_transport.h=. The Janet functions are the =capnp/rpc-*= bindings
 in =src/janet_mod.c=. A Janet call does not take a C function pointer,
 and a C dispatch does not take a Janet function. The messages are the
@@ -240,7 +240,7 @@ in a third-party descriptor holds 63 bytes and a trailing NUL.
 
 Specification: https://capnproto.org/rpc
 
-** Bootstrap and one call
+** Bootstrap and 1 call
 
 =schema/adder.capnp= defines =Adder= at =0xea01e10cbc414411=. =add= is
 ordinal 0. The parameters are 2 data words and 0 pointer words, =a= at
@@ -319,7 +319,7 @@ $ ./build-janet/rpc_adder
 =capnp/rpc-listen-tcp= returns =[listener bound-port]=. A connected vat
 from =capnp/rpc-accept= or =capnp/rpc-dial-tcp= writes each outgoing
 frame to the socket. =capnp/rpc-flush= on that vat returns an empty
-array. =capnp/rpc-recv= reads one frame and handles it.
+array. =capnp/rpc-recv= reads 1 frame and handles it.
 
 =capnp/rpc-listen-unix= and =capnp/rpc-dial-unix= take a filesystem path.
 The path has to fit in =sockaddr_un.sun_path=. A longer path makes the
@@ -463,7 +463,7 @@ A Janet handler cannot place a capability in its results. On the C vat,
 =capnp_rpc_result_cap= appends a =capnp_rpc_cap_ref_t= and returns the
 index you pass to =capnp_builder_set_cap=. It returns -1 outside a
 dispatch, for an export this connection lacks, or past 16 result
-capabilities. =capnp_rpc_answer_cap= reads one cap-table entry of an
+capabilities. =capnp_rpc_answer_cap= reads 1 cap-table entry of an
 answer. =capnp/rpc-answer-cap= reads only the capability that is the
 result content.
 
