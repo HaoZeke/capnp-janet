@@ -55,13 +55,11 @@ enum {
 
 /* A limit of 64 stops a chain of 40 flattened Wrap structs.
  * Cap'n Proto 1.6.1 accepts that chain. 256 covers the walk.
- * JSON_MAX_DEPTH stays 64. */
+ * JSON_MAX_DEPTH stays 64.
+ * capnpc-c++ reads a CodeGeneratorRequest at the reader limit of 64.
+ * brand-depth-32 and ann-nest21 report nestingLimit > 0.
+ * A data message keeps that limit. */
 #define TYPE_MAX_DEPTH 256
-/* A CodeGeneratorRequest is a schema, not a data message.
- * Cap'n Proto 1.6.1 reads it with the compiler nesting limit.
- * 15 flattened Wrap structs are nested past 64 in that request.
- * Data messages keep CAPNP_DEFAULT_DEPTH_LIMIT. */
-#define SCHEMA_DEPTH_LIMIT 512
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
@@ -2412,7 +2410,6 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
     capnp_dyn_free(d);
     return CAPNP_ERR_FRAMING;
   }
-  d->msg.depth_limit = SCHEMA_DEPTH_LIMIT;
   d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
   if (capnp_root(&d->msg, &root) != CAPNP_OK) {
