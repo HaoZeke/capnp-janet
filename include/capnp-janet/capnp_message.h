@@ -172,8 +172,8 @@ CAPNP_LIST_READER uint64_t capnp_list_get_u64_inline(const capnp_ptr_t *list,
                                                     uint32_t index,
                                                     uint64_t dflt) {
   const uint8_t *p;
-  /* Eight-byte elements are one word each. The width table above accepts
-   * the same addresses; this arm lets the caller hoist that word base. */
+  /* 8-byte elements are 1 word each. capnp_list_prim_at returns the same
+   * address. This branch keeps the word base in the caller. */
   if (list && list->kind == CAPNP_PK_LIST && list->esize == CAPNP_SZ_EIGHT &&
       index < list->count) {
     p = list->msg->segs[list->seg].data + list->word * CAPNP_WORD_BYTES +

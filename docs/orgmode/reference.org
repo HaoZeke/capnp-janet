@@ -214,7 +214,7 @@ integer readers when the bytes are absent.
   succeeds when the list's =depth_left= is already zero. A composite
   element with no pointer section returns =CAPNP_ERR_KIND=.
 
-The primitive readers are inline in this header, so a release build
+The primitive readers are inline in =capnp_message.h=, so a release build
 loads each element in the caller. The library still exports each symbol.
 
 - =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
@@ -319,8 +319,8 @@ default argument is present.
   =esize= is =CAPNP_SZ_BIT= or =CAPNP_SZ_BYTE= through =CAPNP_SZ_EIGHT=.
   =bytes= is already little-endian wire order. =nbytes= is the payload,
   =(nitems + 7) / 8= for bits and =nitems= times the element width otherwise.
-  A partial last bool byte keeps only =nitems= live bits. Host order stays
-  with the typed setters.
+  A partial last bool byte keeps the low (=nitems= modulo 8) bits. Host
+  order stays with the typed setters.
 - =capnp_builder_set_list_f32= :: =int capnp_builder_set_list_f32(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const float *items, uint32_t nitems)=.
 - =capnp_builder_set_list_f64= :: =int capnp_builder_set_list_f64(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const double *items, uint32_t nitems)=.
 - =capnp_builder_set_list_bool= :: =int capnp_builder_set_list_bool(const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, const uint8_t *items, uint32_t nitems)=.
