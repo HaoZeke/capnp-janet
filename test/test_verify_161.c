@@ -347,6 +347,52 @@ static void check_union_chain(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* json-value-field.bin is `capnp compile -o-` of
+ * using Json = import "/capnp/compat/json.capnp";
+ * struct Hold { v @0 :Json.Value; }.
+ * A normal struct field passes its depth through. 63 nested arrays
+ * decode. 64 nested arrays are a parse error, as in Cap'n Proto 1.6.1. */
+static void check_json_value_field(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  char *inner, *s;
+  snprintf(path, sizeof(path), "%s/json-value-field.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("json-value-field", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  inner = wrap_str("[", "]", 63, "null");
+  s = (char *)malloc(strlen(inner) + 16u);
+  if (!s) {
+    free(inner);
+    fail("json-value-field", "alloc");
+    capnp_dyn_free(d);
+    return;
+  }
+  sprintf(s, "{\"v\": %s}", inner);
+  free(inner);
+  check_decode(d, "json-value-field63", "Hold", 1, s, 1, 0);
+  free(s);
+  inner = wrap_str("[", "]", 64, "null");
+  s = (char *)malloc(strlen(inner) + 16u);
+  if (!s) {
+    free(inner);
+    fail("json-value-field", "alloc");
+    capnp_dyn_free(d);
+    return;
+  }
+  sprintf(s, "{\"v\": %s}", inner);
+  free(inner);
+  check_decode(d, "json-value-field64", "Hold", 1, s, 0, 1);
+  free(s);
+  capnp_dyn_free(d);
+}
+
 /* list-chain.bin is `capnp compile -o-` of
  * struct Node { kids @0 :List(Node); }.
  * Each level is 1 parenthesis and 1 bracket, or 1 JSON object and 1 JSON
@@ -420,6 +466,7 @@ int main(int argc, char **argv) {
   check_expect(dir);
   check_nest(dir);
   check_union_chain(dir);
+  check_json_value_field(dir);
   check_list_chain(dir);
   check_json_value_list(dir);
   return g_fail ? 1 : 0;

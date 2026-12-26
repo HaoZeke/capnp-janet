@@ -8035,7 +8035,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
       if (capnp_builder_struct(&slot, cs->dwords, cs->pwords, &child))
         rc = -1;
       else
-        rc = build_json_value_struct(v, &child, depth + 1);
+        rc = build_json_value_struct(v, &child, depth);
     } else {
       /* Fill the struct before its pointer is stored, then place that
        * pointer in the field slot. Placing releases the slot being
