@@ -260,7 +260,8 @@ bootstrap. The handler is
 and you may keep it. =results= is an empty builder slot. You allocate
 the result with =capnp/alloc-struct=. The
 slot closes when the handler returns.
-A later use panics with =capnp/builder: value is no longer valid=.
+A later use of that slot panics with =capnp/builder: value is no longer valid=.
+A struct allocated from that slot panics with the same string.
 Return nil or 0 to answer the call.
 Every Janet type other than number answers the call.
 =(int/s64 1)= and =(int/u64 1)= answer the call.
@@ -274,7 +275,7 @@ nil after =capnp/rpc-fail= from this handler answers the call.
 The fill function you pass to =capnp/rpc-call= receives the parameter
 struct and must not keep it.
 The struct closes when the fill function returns.
-A later use panics with =capnp/builder: value is no longer valid=.
+A later use of that struct panics with =capnp/builder: value is no longer valid=.
 A short data-word or pointer-word count
 drops fields past the end. =capnp/rpc-answer-cap= is the import id when
 the result content is a capability.
@@ -407,8 +408,9 @@ Outside a handler the call returns false and changes nothing. The C calls are =c
 =capnp_rpc_unimplemented= sends names the interface, the type id, and
 the method.
 
-=capnp/rpc-failed?= leaves that reason in the Return frame.
-=examples/rpc_exception.janet= reads it from the Return frame, then
+The Return frame holds the exception text before =capnp/rpc-failed?= is called.
+=capnp/rpc-failed?= returns whether the question failed.
+=examples/rpc_exception.janet= reads the reason from the Return frame, then
 passes the frame to the client.
 
 #+INCLUDE: "../../examples/rpc_exception.janet" src janet
@@ -430,12 +432,17 @@ segment payload. The framing table is not included. At most 64 calls
 stay outstanding. =capnp/rpc-stream-send= returns the question id. It
 panics when the window is full or the stream has already failed.
 
-You handle each Return before =capnp/rpc-stream-finish=. Finish sends
-Finish for every outstanding call. A call that is still unanswered, or
-that failed, makes =capnp_rpc_stream_finish= return =CAPNP_ERR_ARG=, and
-the Janet call panics. Finish returns before the peer answers.
-=examples/rpc_adder.janet= does this in the same process: send, exchange
-the Return, read the sum, then finish.
+You handle each Return before =capnp/rpc-stream-finish=.
+That function calls =capnp_rpc_send_finish= for each outstanding question.
+A Return with =noFinishNeeded= drops the local copy and sends no frame.
+=examples/rpc_adder.janet= is that case.
+The result is a struct with 0 capabilities, so finish sends no frame.
+The program sends the call, exchanges the Return, reads the sum, then finishes.
+A call that is still unanswered sends 1 Finish frame.
+A call that failed sends 1 Finish frame.
+Either outcome makes =capnp_rpc_stream_finish= return =CAPNP_ERR_ARG=.
+The Janet call panics with =capnp/rpc-stream-finish: a call failed=.
+The function returns without waiting for another peer message.
 
 ** Generated method table
 

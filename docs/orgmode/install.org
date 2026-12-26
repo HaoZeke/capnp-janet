@@ -113,11 +113,16 @@ $ pkg-config --variable=libdir capnp-janet
 #+end_src
 
 =capnpc-janet= links =libcapnp_janet.so=.
+gcc 13.3.0 stores =RUNPATH= as =$ORIGIN/= on the build-tree program.
+conda-forge gcc 15.3.0 stores =RPATH= as =$ORIGIN/= plus the pixi =lib= directory.
 Ubuntu's Meson 1.3.2 installs that program with no rpath.
-Meson 1.12.1 keeps =$ORIGIN= on the installed program.
-The pixi compiler stores =RPATH= as =$ORIGIN= plus the pixi =lib= directory.
-System gcc stores =RUNPATH= as =$ORIGIN= alone.
-=$ORIGIN= is the =bin= directory, and the library is in =libdir=.
+The Ubuntu package is 1.3.2-1ubuntu1.
+The PyPI package meson 1.12.1 removes the build =$ORIGIN/= entry on install.
+With conda-forge gcc 15.3.0, that install keeps =RPATH= as the pixi =lib= directory.
+The conda-forge package =meson-1.12.1-pyh5ded981_0= skips that rewrite when =install_rpath= is empty.
+The install log says =Skipping RPATH fixing=.
+That package keeps the build entry.
+=$ORIGIN= for =bin/capnpc-janet= is the =bin= directory, and the library is in =libdir=.
 Put =libdir= on =LD_LIBRARY_PATH= when the dynamic linker misses the library.
 Do that before the plugin, and before a pkg-config linked program.
 

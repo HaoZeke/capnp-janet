@@ -118,6 +118,11 @@ FORBIDDEN = (
     "grows by each later segment's size",
     "while an export remains",
     "carries no rpath",
+    "keeps =$ORIGIN= on the installed program",
+    "Finish for every outstanding call",
+    "leaves that reason in the Return frame",
+    "Sends Finish for each outstanding call",
+    "returns before the peer answers",
 )
 
 # Corrected claims. Each must stay in the named page.
@@ -242,7 +247,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "A later use panics with =capnp/builder: value is no longer valid=.",
+        "A later use of that struct panics with =capnp/builder: value is no longer valid=.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -258,7 +263,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/architecture.org",
-        "The double-far pad segment leaves that sum unchanged.",
+        "The double-far object segment and the pad segment leave that sum unchanged.",
     ),
     ("docs/orgmode/architecture.org", "which is =2^29 - 1=."),
     (
@@ -267,7 +272,43 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/install.org",
-        "Meson 1.12.1 keeps =$ORIGIN= on the installed program.",
+        "The PyPI package meson 1.12.1 removes the build =$ORIGIN/= entry on install.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "The conda-forge package =meson-1.12.1-pyh5ded981_0= skips that rewrite when =install_rpath= is empty.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "The install log says =Skipping RPATH fixing=.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "gcc 13.3.0 stores =RUNPATH= as =$ORIGIN/= on the build-tree program.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A Return with =noFinishNeeded= drops the local copy and sends no frame.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A call that is still unanswered sends 1 Finish frame.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A call that failed sends 1 Finish frame.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "=capnp/rpc-failed?= returns whether the question failed.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A Return with =noFinishNeeded= drops the local copy and sends no frame.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A call that failed sends 1 Finish frame and returns =CAPNP_ERR_ARG=.",
     ),
     ("docs/orgmode/wire.org", "whole number of words"),
     ("README.md", "capnp_message_t message = {0}"),

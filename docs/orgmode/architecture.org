@@ -91,7 +91,7 @@ the segment word limit. That limit is =max_seg_words=, or
 =CAPNP_BUILDER_MAX_SEGMENT_WORDS= when that max is 0.
 The next size starts at the first segment's capacity.
 A segment opened for the object and its 1-word pad adds its capacity to that sum.
-The double-far pad segment leaves that sum unchanged.
+The double-far object segment and the pad segment leave that sum unchanged.
 The sum stops at =CAPNP_BUILDER_MAX_SEGMENT_WORDS=, which is =2^29 - 1=.
 A 2-word double far is the landing pad in another segment. The builder
 writes that pad when the object plus 1 word exceeds =max_seg_words=.

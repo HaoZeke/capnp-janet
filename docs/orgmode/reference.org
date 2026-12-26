@@ -556,9 +556,12 @@ connection must end with an Abort of its own. Send functions return
   The stream has failed.
   Outstanding calls stay unfinished.
 - =capnp_rpc_stream_finish= :: =int capnp_rpc_stream_finish(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)=.
-  Sends Finish for each outstanding call. A call that is still
-  unanswered, or that failed, returns =CAPNP_ERR_ARG=. Feed each Return
-  to =capnp_rpc_handle= before this call. This call returns before the peer answers.
+  Calls =capnp_rpc_send_finish= for each outstanding question.
+  A Return with =noFinishNeeded= drops the local copy and sends no frame.
+  A call that is still unanswered sends 1 Finish frame and returns =CAPNP_ERR_ARG=.
+  A call that failed sends 1 Finish frame and returns =CAPNP_ERR_ARG=.
+  Feed each Return to =capnp_rpc_handle= before this call.
+  The function returns without waiting for another peer message.
 
 * Transport
 
@@ -752,11 +755,13 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-call= :: =(capnp/rpc-call conn cap-id interface-id method-id data-words pointer-words &opt fill)=.
   =fill= receives the parameter struct and must not keep it.
   The struct closes when the fill function returns.
-  A later use panics with =capnp/builder: value is no longer valid=.
+  A later use of that struct panics with =capnp/builder: value is no longer valid=.
   This is =capnp_rpc_send_call=. Promise pipelining and capability arguments are
   =capnp_rpc_send_call_ex=. That call stays on the C vat.
 - =capnp/rpc-answered?= :: =(capnp/rpc-answered? conn question-id)=.
 - =capnp/rpc-failed?= :: =(capnp/rpc-failed? conn question-id)=.
+  Returns whether the question failed.
+  The Return frame already holds the exception text.
 - =capnp/rpc-answer= :: =(capnp/rpc-answer conn question-id)=. Results struct.
 - =capnp/rpc-finish= :: =(capnp/rpc-finish conn question-id)=.
 - =capnp/rpc-serve= :: =(capnp/rpc-serve conn handler)=. =handler= is
@@ -792,8 +797,10 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-stream= :: =(capnp/rpc-stream window-bytes)=. Below 1 uses 65536.
 - =capnp/rpc-stream-send= :: =(capnp/rpc-stream-send conn stream cap-id interface-id method-id data-words pointer-words &opt fill)=.
 - =capnp/rpc-stream-finish= :: =(capnp/rpc-stream-finish conn stream)=.
-  Panics when a call is still unanswered or has failed. Feed each Return
-  to =capnp/rpc-handle= or =capnp/rpc-recv= first.
+  A Return with =noFinishNeeded= sends no frame.
+  An unanswered call and a failed call each send 1 Finish frame.
+  The call panics with =capnp/rpc-stream-finish: a call failed=.
+  Feed each Return to =capnp/rpc-handle= or =capnp/rpc-recv= first.
 
 Generated modules add =Type-init-root=, =Type-get-field=,
 =Type-set-field=, =Type-which=, =Type-arm-tag=, and

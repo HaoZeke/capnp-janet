@@ -1,5 +1,5 @@
 # The handler chooses the exception. capnp/rpc-fail records it, and a
-# non-zero return sends it. This prints the reason from the Return.
+# Janet number other than 0 sends it. This prints the reason from the Return.
 
 (import capnp)
 

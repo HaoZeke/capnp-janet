@@ -7,4 +7,6 @@ With no earlier capnp/rpc-fail, the exception reason is method failed.
 nil after capnp/rpc-fail from the handler answers the call.
 The restorer still sends its exception when it returns nil.
 A later use of the fill struct panics with capnp/builder: value is no longer valid.
-The results slot closes on that same rule.
+The results slot closes when the handler returns.
+A later use of that slot panics with the same string.
+A struct allocated from that slot panics with the same string.
