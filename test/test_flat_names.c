@@ -3,8 +3,12 @@
  * argv[4] receives the decoded bytes, or an empty file on error.
  * argv[5] short writes the short JSON text instead.
  * stdout is "rc N" and "err ...".
- * alloc fails 1 allocation during init and decode.
- * stdout is "rc N" and "live N". */
+ * For alloc, argv[5] is how many malloc and calloc calls succeed.
+ * realloc uses that same count.
+ * The next call fails, and every later call fails.
+ * The count covers capnp_dyn_init and capnp_dyn_decode_json.
+ * capnp_dyn_free stays in that count.
+ * stdout for alloc is "rc N" and "live N". */
 #define _GNU_SOURCE
 #if defined(__SANITIZE_ADDRESS__)
 #define CAPNP_ASAN 1
