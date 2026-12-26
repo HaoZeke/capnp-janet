@@ -89,13 +89,13 @@ This example uses the Janet API.
 [`docs/orgmode/tutorial.org`](docs/orgmode/tutorial.org) builds that
 message, reads it back, and runs `capnpc-janet`.
 [`docs/orgmode/guide.org`](docs/orgmode/guide.org) covers lists, unions,
-and RPC. The usage guide walks that vat from `examples/rpc_adder.janet`
-and `examples/rpc_adder.c`. [`docs/orgmode/reference.org`](docs/orgmode/reference.org) names
+and RPC. It runs `examples/rpc_adder.janet` and `examples/rpc_adder.c`.
+[`docs/orgmode/reference.org`](docs/orgmode/reference.org) names
 the C functions and the Janet functions.
 
 ## C message
 
-This program uses the C API. `examples/hello.c` builds a struct with one data word and one pointer
+This program uses the C API. `examples/hello.c` builds a struct with 1 data word and 1 pointer
 word. It writes a `u32` and a text pointer, then reads them back.
 
 `examples/hello.c` starts from a zeroed message:

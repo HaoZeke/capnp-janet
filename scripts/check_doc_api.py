@@ -175,7 +175,7 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "MessageBuilder::setRoot"),
     ("docs/orgmode/parity.org", "add(20, 22)"),
     ("docs/orgmode/guide.org", "interop/rpc_peer_server.c++"),
-    ("README.md", "one data word and one pointer word"),
+    ("README.md", "1 data word and 1 pointer word"),
     ("docs/orgmode/guide.org", "use two of those words"),
     ("docs/orgmode/guide.org", "at byte 4 of one data word"),
     ("docs/orgmode/guide.org", "adds defaults and a union"),

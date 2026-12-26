@@ -10,8 +10,8 @@ Context7: /haozeke/capnp-janet
 
 ## Docs
 
-- [Install](https://capnp-janet.rgoswami.me/install.html): pixi, Meson, C embed, Janet module
-- [Tutorial](https://capnp-janet.rgoswami.me/tutorial.html): first buffer, AddressBook, register
+- [Install](https://capnp-janet.rgoswami.me/install.html): janet-pm, pixi, Meson, CMake
+- [Tutorial](https://capnp-janet.rgoswami.me/tutorial.html): one message, then capnpc-janet
 - [Architecture](https://capnp-janet.rgoswami.me/architecture.html): C layers, zero-copy, .jimage packs
 - [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, RPC how-to
 - [Reference](https://capnp-janet.rgoswami.me/reference.html): C and Janet entry points

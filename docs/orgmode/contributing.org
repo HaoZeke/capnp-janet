@@ -43,7 +43,7 @@ Meson subproject. =interop/run_rpc_interop.sh= is the live C++ peer. You
 run it as =meson test -C build rpc_interop_cpp= after a build that found
 =capnp-rpc=. =examples/rpc_adder.janet= and =examples/rpc_adder.c= are the
 RPC how-to. =examples/run_rpc_socket.sh= runs the TCP and Unix socket
-forms. The guide's RPC section is the walk-through.
+forms.
 
 Bare Meson works at version 1.2 or newer. =meson.build= states that
 requirement. Debian bookworm's Meson 1.0.1 stops at =meson setup=.

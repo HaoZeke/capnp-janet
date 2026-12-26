@@ -33,16 +33,15 @@ generates C++ bindings for `schema/adder.capnp` and builds two processes:
 
 The client bootstraps the remote capability and calls `add(20, 22)`. It requires
 the C++ peer to return `42`. The server is `interop/rpc_peer_server.c++`.
-It serves `Adder` with `capnp::TwoPartyVatNetwork` and `capnp::RpcSystem`.
 The client is `interop/rpc_client.c`, the C vat. Run the isolated gate with:
 
 ```console
 meson test -C build rpc_interop_cpp --print-errorlogs
 ```
 
-The usage guide walks the same `Adder.add` with two Janet vats and with
-`examples/rpc_adder.c` before you point it at this peer. `examples/run_rpc_socket.sh`
-is the Janet vat over TCP and over a Unix socket, with no C++ peer.
+The usage guide runs that `Adder.add` from 2 Janet vats in
+`examples/rpc_adder.janet` and from `examples/rpc_adder.c`.
+`examples/run_rpc_socket.sh` is the Janet vat over TCP and over a Unix socket, with no C++ peer.
 
 `interop/wide_server.c` serves `schema/wide.capnp` `Wide.make`. The result
 is 3 data words and 1 pointer word. Meson target `wide_result` runs

@@ -227,7 +227,7 @@ Abort, and =capnp_rpc_handle= returns =CAPNP_ERR_KIND=.
 =capnp_rpc_pending_introductions= records a third-party host named in a
 payload. =capnp_rpc_write_third_party_cap= writes that descriptor.
 =capnp_rpc_introduction_done= releases the vine. The Janet module does
-not wrap those three calls. The connection object is about a megabyte.
+not wrap those 3 calls. The connection object is about a megabyte.
 You allocate it with =calloc=, or you use =capnp/rpc-connect=, which
 allocates it for you. =capnp_rpc_free= releases the stored answer frames.
 
@@ -246,7 +246,7 @@ ordinal 0. The parameters are 2 data words and 0 pointer words, =a= at
 byte 0 and =b= at byte 8. The result is 1 data word, =sum= at byte 0.
 Pass the interface id as =int/u64=. The id is wider than a Janet number.
 
-=examples/rpc_adder.janet= is two vats in one process. =capnp/rpc-connect=
+=examples/rpc_adder.janet= is 2 vats in 1 process. =capnp/rpc-connect=
 queues outgoing frames until =capnp/rpc-flush=. You pass each frame to
 the other vat with =capnp/rpc-handle=. =capnp/rpc-serve= sets the
 bootstrap. The handler is
@@ -279,7 +279,7 @@ $ pixi run -e janet -- env LD_LIBRARY_PATH=build-janet JANET_PATH=build-janet ja
 42
 #+end_src
 
-=examples/rpc_echo.janet= uses the same two vats. The handler copies 1
+=examples/rpc_echo.janet= uses those 2 vats. The handler copies 1
 =u64= into the result. The program prints 42.
 
 #+INCLUDE: "../../examples/rpc_echo.janet" src janet

@@ -137,7 +137,7 @@ $ cmake --build build-cmake
 $ cmake --install build-cmake
 #+end_src
 
-A staged install lands headers in =include/capnp-janet/=, the archive in =lib/=, =capnp-janet.pc= in =lib/pkgconfig/=, =capnpc-janet= in =bin/=, =policy.janet= in =share/capnp-janet/janet/=, and the package config in =lib/cmake/capnp_janet/=.
+A staged install writes headers in =include/capnp-janet/=, the archive in =lib/=, =capnp-janet.pc= in =lib/pkgconfig/=, =capnpc-janet= in =bin/=, =policy.janet= in =share/capnp-janet/janet/=, and the package config in =lib/cmake/capnp_janet/=.
 The static archive resolves at link time.
 
 #+begin_src cmake
@@ -159,9 +159,9 @@ FetchContent_MakeAvailable(capnp_janet)
 target_link_libraries(your_target PRIVATE capnp_janet::capnp_janet)
 #+end_src
 
-* Four link styles
+* 4 link styles
 
-=scripts/packaging-smoke.sh= links one consumer four ways.
+=scripts/packaging-smoke.sh= links 1 consumer in 4 ways.
 
 1. CMake =add_subdirectory=, the =FetchContent_MakeAvailable= path.
 2. CMake =find_package(capnp_janet)= after =cmake --install=.
