@@ -561,3 +561,74 @@ EOF
 
 short_match "$work/longtype.capnp" "$nb" '{"v":1,"x":2}'
 short_match "$work/longtype.capnp" "$na" '{"v":7}'
+
+# A 640 byte buffer kept 639 bytes.
+# A field name of 600 characters is the full fieldName, and the type name stays.
+# A display name of 500 characters is the full cycle name.
+f600=$(python3 -c 'print("f"*600)')
+cat >"$work/longfield.capnp" <<EOF
+@0xe4a8c0ffee260077;
+using Json = import "/capnp/compat/json.capnp";
+struct Hold { ${f600} @0 :Text $Json.flatten(); }
+EOF
+reject "$work/longfield.capnp" Hold '{}' "only struct types can be flattened"
+if ! grep -F "fieldName = ${f600};" "$work/got.txt" >/dev/null; then
+  echo "flat-names long field name truncated" >&2
+  exit 1
+fi
+printf '%s' '{}' | capnp convert -I"$CAPNP_INC" --no-standard-import \
+  json:binary "$work/longfield.capnp" Hold >"$work/ora.bin" 2>"$work/ora.err" || true
+if [[ -s $work/ora.bin ]]; then
+  echo "flat-names long field oracle wrote bytes" >&2
+  exit 1
+fi
+WORK="$work" python3 - <<'PY'
+import os
+work = os.environ["WORK"]
+err = open(os.path.join(work, "ora.err"), "r", errors="replace").read()
+key = "typeName = "
+i = err.find(key)
+if i < 0:
+    raise SystemExit("flat-names long field oracle type")
+rest = err[i + len(key):]
+stop = rest.find(" stack:")
+if stop < 0:
+    stop = rest.find("\n")
+name = rest[:stop].strip()
+got = open(os.path.join(work, "got.txt"), "r", errors="replace").read()
+if name not in got:
+    raise SystemExit("flat-names long field dropped typeName")
+PY
+
+n500=$(python3 -c 'print("N"*500)')
+cat >"$work/longcycle.capnp" <<EOF
+@0xe4a8c0ffee260078;
+using Json = import "/capnp/compat/json.capnp";
+struct ${n500} { n @0 :${n500} $Json.flatten(); }
+EOF
+reject "$work/longcycle.capnp" "$n500" '{}' "cyclic JSON flattening detected"
+printf '%s' '{}' | capnp convert -I"$CAPNP_INC" --no-standard-import \
+  json:binary "$work/longcycle.capnp" "$n500" >"$work/ora.bin" 2>"$work/ora.err" || true
+if [[ -s $work/ora.bin ]]; then
+  echo "flat-names long cycle oracle wrote bytes" >&2
+  exit 1
+fi
+WORK="$work" python3 - <<'PY'
+import os
+work = os.environ["WORK"]
+err = open(os.path.join(work, "ora.err"), "r", errors="replace").read()
+key = "schema.getProto().getDisplayName() = "
+i = err.find(key)
+if i < 0:
+    raise SystemExit("flat-names long cycle oracle name")
+rest = err[i + len(key):]
+stop = rest.find(" stack:")
+if stop < 0:
+    stop = rest.find("\n")
+name = rest[:stop].strip()
+got = open(os.path.join(work, "got.txt"), "r", errors="replace").read()
+if name not in got:
+    raise SystemExit("flat-names long cycle truncated")
+if len(name) < 500:
+    raise SystemExit("flat-names long cycle oracle short")
+PY

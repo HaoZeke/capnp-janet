@@ -5999,14 +5999,46 @@ static char *flat_prefixed(const char *prefix, const char *name) {
   return s;
 }
 
+/* A 640 byte buffer kept 639 bytes of the sentence.
+ * A field name of 600 characters keeps every character.
+ * A display name of 500 characters keeps every character.
+ * The stored text is the full name. */
+static char *flat_err_text(const char *fmt, const char *a, const char *b) {
+  int n;
+  char *msg;
+  if (!a)
+    a = "";
+  if (!b)
+    b = "";
+  n = snprintf(NULL, 0, fmt, a, b);
+  if (n < 0 || (size_t)n >= SIZE_MAX)
+    return NULL;
+  msg = (char *)malloc((size_t)n + 1u);
+  if (!msg)
+    return NULL;
+  snprintf(msg, (size_t)n + 1u, fmt, a, b);
+  return msg;
+}
+
+static void flat_err_set(capnp_dyn_t *d, const char *fmt, const char *a,
+                         const char *b, const char *fallback) {
+  char *msg = flat_err_text(fmt, a, b);
+  if (!msg) {
+    dyn_set_err(d, fallback ? fallback : "");
+    return;
+  }
+  dyn_set_err(d, msg);
+  free(msg);
+}
+
 static void flat_type_err(capnp_dyn_t *d, const dyn_field_t *f,
                           const dyn_struct_t *st) {
-  char msg[640];
-  snprintf(msg, sizeof(msg),
-           "expected type.isStruct(); only struct types can be flattened; "
-           "fieldName = %s; typeName = %s",
-           f && f->name[0] ? f->name : "", struct_display_name(st));
-  dyn_set_err(d, msg);
+  flat_err_set(d,
+               "expected type.isStruct(); only struct types can be flattened; "
+               "fieldName = %s; typeName = %s",
+               f && f->name && f->name[0] ? f->name : "",
+               struct_display_name(st),
+               "expected type.isStruct(); only struct types can be flattened");
 }
 
 static void flat_row_err(capnp_dyn_t *d) {
@@ -6021,14 +6053,13 @@ static void flat_clash_err(capnp_dyn_t *d) {
 }
 
 static void flat_cycle_err(capnp_dyn_t *d, const dyn_struct_t *st) {
-  char msg[640];
   const char *shown = struct_display_name(st);
-  snprintf(msg, sizeof(msg),
-           "expected existing != nullptr [(can't stringify) != nullptr]; "
-           "cyclic JSON flattening detected; "
-           "schema.getProto().getDisplayName() = %s",
-           shown ? shown : "");
-  dyn_set_err(d, msg);
+  flat_err_set(d,
+               "expected existing != nullptr [(can't stringify) != nullptr]; "
+               "cyclic JSON flattening detected; "
+               "schema.getProto().getDisplayName() = %s",
+               shown ? shown : "", "",
+               "cyclic JSON flattening detected");
 }
 
 /* 0 inserted. -1 the name is already present. -2 allocation failed.
@@ -6381,12 +6412,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
             if (f->has_type_proto)
               tw = capnp_get_u16(&f->type_proto, 0, 0xffff);
             if (tw != TY_ANY) {
-              char msg[640];
-              snprintf(msg, sizeof(msg),
-                       "expected type.isStruct(); only struct types can be flattened; "
-                       "fieldName = %s; typeName = %s",
-                       f->name, struct_display_name(fr->st));
-              dyn_set_err(d, msg);
+              flat_type_err(d, f, fr->st);
               rc = -1;
               break;
             }
@@ -6480,20 +6506,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
     }
   }
   if (hit && !rc) {
-    char msg[640];
-    const char *shown =
-        hit->name && hit->name[0] ? hit->name : (hit->short_name ? hit->short_name : "");
-    if (hit->node_ptr.kind == CAPNP_PK_STRUCT) {
-      const char *disp = node_text(&hit->node_ptr, 0);
-      if (disp && disp[0])
-        shown = disp;
-    }
-    snprintf(msg, sizeof(msg),
-             "expected existing != nullptr [(can't stringify) != nullptr]; "
-             "cyclic JSON flattening detected; "
-             "schema.getProto().getDisplayName() = %s",
-             shown ? shown : "");
-    dyn_set_err(d, msg);
+    flat_cycle_err(d, hit);
     rc = -1;
   }
   cyc_free_nodes(stack, nfr);
