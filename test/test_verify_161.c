@@ -352,7 +352,7 @@ static void check_union_chain(const char *dir) {
  * Each level is 1 parenthesis and 1 bracket, or 1 JSON object and 1 JSON
  * array. Cap'n Proto 1.6.1 decodes 31 levels in text and in JSON, and 32
  * levels are a parse error. The list is 1 step and its struct element
- * adds none. */
+ * adds 0 steps. */
 static void check_list_chain(const char *dir) {
   char path[512];
   uint8_t *req = NULL;
