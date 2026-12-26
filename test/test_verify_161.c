@@ -1,11 +1,15 @@
 /* Independent check of the Cap'n Proto 1.6.1 cutoffs.
  *
  * Schema rows in fixtures/verify161/expect.txt were produced by
- * scripts/verify_161_oracle.cc against C++ 1.6.1. Text and JSON rows
- * are the lexer and JsonCodec limits measured with that same release:
- * 64 bare groups encode, 65 is a parse error, a leaf under 63 groups
- * is a parse error, and JSON depth 64 is a parse error while 63 nested
- * lists are a type error.
+ * scripts/verify_161_oracle.cc against C++ 1.6.1. 64 bare groups
+ * encode and 65 are a parse error. (v = <62 parentheses around 1>)
+ * encodes, so a leaf inside 63 groups is accepted. 63 parentheses
+ * around that value sit inside the outer group, so the leaf is
+ * inside 64 groups. capnp encode lifts the reader nesting limit and
+ * that input is still a parse error. 1.4.0 accepts both shapes.
+ * 63 JSON arrays around a value are a type error. 64 arrays sit
+ * inside one object, so the JSON depth is 65 and that input is
+ * rejected. 64 JSON objects decode.
  */
 #include <capnp-janet/capnp_dyn.h>
 

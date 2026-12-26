@@ -5964,8 +5964,8 @@ static vnode_t *parse_text_items(scan_t *sc, int tuple) {
     return NULL;
   sc->i++; /* consume '(' or '[' */
   /* One count for this parenthesis or bracket. The 64th group lexes.
-   * The 65th does not. A token inside the group is counted by
-   * text_leaf_limited, so a leaf under 63 groups is the 64th token. */
+   * The 65th does not. A leaf inside 63 groups is accepted. A leaf
+   * inside 64 groups is rejected. */
   if (++sc->depth > TEXT_LEX_DEPTH) {
     sc->fatal = 1;
     free_vnode(arr);
