@@ -967,6 +967,129 @@ static void check_flat_brand(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* flat-names.bin is 1 request.
+ * Late flattens Leaf and then declares v.
+ * Early declares v and then flattens Leaf.
+ * UseList flattens List(Int32) through Box(T).
+ * Nest flattens Wrap(Wrap(Leaf)). The 2 brands stay distinct.
+ * NestClash adds v beside that flatten.
+ * PairSame flattens Wrap(Leaf) twice.
+ * DupName gives 2 fields the JSON name v.
+ * DeepA64 flattens 2 chains of 64 structs that both expose v.
+ * S64 decodes {"v":1} to 536 bytes.
+ * Cap'n Proto 1.6.1 rejects the clashes and the list, and keeps v. */
+static void expect_kind(capnp_dyn_t *d, const char *type, const char *json,
+                        const char *a, const char *b) {
+  uint8_t *msg = NULL;
+  size_t mn = 0;
+  const char *err;
+  int rc = capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err || !strstr(err, a) ||
+      (b && !strstr(err, b)))
+    fail(type, err && err[0] ? err : "miss");
+  free(msg);
+}
+
+static void check_flat_names(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL, *msg = NULL;
+  size_t n = 0, mn = 0;
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m;
+  capnp_ptr_t root;
+  char *json = NULL;
+  size_t jn = 0;
+  const char *nest_json = "{\"v\":1}";
+  const char *use_json = "{\"w\":{\"v\":1}}";
+
+  snprintf(path, sizeof(path), "%s/flat-names.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("flat-names", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  expect_kind(d, "Late", "{}", "inserted row already exists in table", NULL);
+  expect_kind(d, "Early", "{}",
+              "flattened members have the same name and are not mutually "
+              "exclusive",
+              NULL);
+  expect_kind(d, "UseList", "{}", "only struct types can be flattened",
+              "fieldName = v");
+  expect_kind(d, "UseList", "{}", "flat-names.capnp:Box", NULL);
+  expect_kind(d, "NestClash", "{}", "inserted row already exists in table",
+              NULL);
+  expect_kind(d, "PairSame", "{}",
+              "flattened members have the same name and are not mutually "
+              "exclusive",
+              NULL);
+  expect_kind(d, "DupName", "{}", "inserted row already exists in table", NULL);
+  expect_kind(d, "BadList", "{}", "only struct types can be flattened",
+              "fieldName = xs");
+  expect_kind(d, "BadList", "{}", "flat-names.capnp:BadList", NULL);
+  expect_kind(d, "Self", "{\"v\":1}", "cyclic JSON flattening detected",
+              "[(can't stringify) != nullptr]");
+  expect_kind(d, "Self", "{\"v\":1}", "flat-names.capnp:Self", NULL);
+  expect_kind(d, "DeepA64", "{}",
+              "flattened members have the same name and are not mutually "
+              "exclusive",
+              NULL);
+  if (capnp_dyn_decode_json(d, "UseLeaf", use_json, strlen(use_json), &msg,
+                            &mn) != CAPNP_OK ||
+      mn != 40)
+    fail("flat-names", "use");
+  memset(&m, 0, sizeof(m));
+  if (msg && capnp_message_from_flat(&m, msg, mn) == CAPNP_OK &&
+      capnp_root(&m, &root) == CAPNP_OK &&
+      capnp_dyn_encode_json_short(d, "UseLeaf", &root, &json, &jn) ==
+          CAPNP_OK) {
+    if (!json || strcmp(json, use_json) != 0)
+      fail("flat-names", json ? json : "use encode");
+  } else {
+    fail("flat-names", "use encode");
+  }
+  free(json);
+  json = NULL;
+  capnp_message_free(&m);
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "Nest", nest_json, strlen(nest_json), &msg,
+                            &mn) != CAPNP_OK ||
+      mn != 48)
+    fail("flat-names", "nest");
+  memset(&m, 0, sizeof(m));
+  if (msg && capnp_message_from_flat(&m, msg, mn) == CAPNP_OK &&
+      capnp_root(&m, &root) == CAPNP_OK &&
+      capnp_dyn_encode_json_short(d, "Nest", &root, &json, &jn) == CAPNP_OK) {
+    if (!json || strcmp(json, nest_json) != 0)
+      fail("flat-names", json ? json : "nest encode");
+  } else {
+    fail("flat-names", "nest encode");
+  }
+  free(json);
+  json = NULL;
+  capnp_message_free(&m);
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "Plain", nest_json, strlen(nest_json), &msg,
+                            &mn) != CAPNP_OK ||
+      mn != 24)
+    fail("flat-names", "plain");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "S64", nest_json, strlen(nest_json), &msg,
+                            &mn) != CAPNP_OK ||
+      mn != 536)
+    fail("flat-names", "s64");
+  free(msg);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
@@ -981,5 +1104,6 @@ int main(int argc, char **argv) {
   check_flat_union_chain(dir);
   check_flat_brand(dir);
   check_flat_more(dir);
+  check_flat_names(dir);
   return g_fail ? 1 : 0;
 }

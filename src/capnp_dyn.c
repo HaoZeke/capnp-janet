@@ -5492,11 +5492,38 @@ static const char *struct_display_name(const dyn_struct_t *st) {
   return shown ? shown : "";
 }
 
-/* kind 0 is a normal field. 1 is flattened. 2 is a flattened union arm. */
+/* kind 0 is a normal field, a union tag, or a union value name.
+ * kind 1 is flattened from a field that is not a union arm.
+ * kind 2 is flattened from a union arm.
+ * JsonCodec inserts tags and ordinary fields.
+ * A flattened name is upserted.
+ * 2 flattened union arms may share a name.
+ * Every other repeat is rejected.
+ * The handler key is the struct id plus the brand.
+ * A finished handler is reused, so a 2600 struct chain stays on the heap. */
 typedef struct flat_nm {
   char *name;
   int kind;
 } flat_nm_t;
+
+typedef struct flat_name_set {
+  const dyn_struct_t *st;
+  brand_env_t brand;
+  flat_nm_t *items;
+  uint32_t n;
+} flat_name_set_t;
+
+typedef struct flat_name_cache {
+  flat_name_set_t *items;
+  uint32_t n;
+  uint32_t cap;
+} flat_name_cache_t;
+
+typedef struct name_frame {
+  const dyn_struct_t *st;
+  const brand_env_t *brand;
+  struct name_frame *prev;
+} name_frame_t;
 
 static void flat_nm_free(flat_nm_t *items, uint32_t n) {
   uint32_t i;
@@ -5505,168 +5532,328 @@ static void flat_nm_free(flat_nm_t *items, uint32_t n) {
   free(items);
 }
 
-/* 0 when the name is new, or when both fields are union arms.
- * -2 when 2 flattened fields share a name.
- * -1 when allocation fails. */
-static int flat_nm_add(flat_nm_t **items, uint32_t *n, uint32_t *cap,
-                       const char *name, int kind, int check) {
+static void flat_name_cache_free(flat_name_cache_t *c) {
   uint32_t i;
-  for (i = 0; i < *n; i++) {
-    if (strcmp((*items)[i].name, name) != 0)
-      continue;
-    if (!check)
-      return 0;
-    if ((*items)[i].kind == 2 && kind == 2)
-      return 0;
-    return -2;
+  if (!c)
+    return;
+  for (i = 0; i < c->n; i++) {
+    free_brand_env(&c->items[i].brand);
+    flat_nm_free(c->items[i].items, c->items[i].n);
   }
+  free(c->items);
+  c->items = NULL;
+  c->n = 0;
+  c->cap = 0;
+}
+
+static flat_name_set_t *flat_name_find(const flat_name_cache_t *c,
+                                       const dyn_struct_t *st,
+                                       const brand_env_t *brand) {
+  uint32_t i;
+  if (!c || !st)
+    return NULL;
+  for (i = 0; i < c->n; i++) {
+    if (c->items[i].st && c->items[i].st->id == st->id &&
+        brand_same(&c->items[i].brand, brand))
+      return (flat_name_set_t *)&c->items[i];
+  }
+  return NULL;
+}
+
+static int flat_nm_find(const flat_nm_t *items, uint32_t n, const char *name) {
+  uint32_t i;
+  for (i = 0; i < n; i++) {
+    if (strcmp(items[i].name, name) == 0)
+      return (int)i;
+  }
+  return -1;
+}
+
+static int flat_nm_push(flat_nm_t **items, uint32_t *n, uint32_t *cap,
+                        const char *name, int kind) {
+  size_t nb;
+  char *copy;
   if (*n == *cap) {
     uint32_t ncap = *cap ? *cap * 2u : 8u;
     flat_nm_t *ni;
     if (*cap > UINT32_MAX / 2u)
-      return -1;
+      return -2;
     ni = (flat_nm_t *)realloc(*items, (size_t)ncap * sizeof(*ni));
     if (!ni)
-      return -1;
+      return -2;
     *items = ni;
     *cap = ncap;
   }
-  {
-    size_t nb = strlen(name);
-    char *copy = (char *)malloc(nb + 1u);
-    if (!copy)
-      return -1;
-    memcpy(copy, name, nb + 1u);
-    (*items)[*n].name = copy;
-  }
+  nb = strlen(name);
+  copy = (char *)malloc(nb + 1u);
+  if (!copy)
+    return -2;
+  memcpy(copy, name, nb + 1u);
+  (*items)[*n].name = copy;
   (*items)[*n].kind = kind;
   (*n)++;
   return 0;
 }
 
-/* 0 ok, -1 on allocation failure, -3 when a flattened type is not a struct.
- * A repeated struct id stops this name list.
- * The list stops after 64 structs so a long chain stays off this stack. */
-static int flat_list_keys(capnp_dyn_t *d, const dyn_struct_t *st,
-                          const char *prefix, flat_nm_t **items, uint32_t *n,
-                          uint32_t *cap, uint64_t *stack, uint32_t nstack) {
-  uint32_t i;
-  if (!st || nstack >= 64)
-    return 0;
-  for (i = 0; i < nstack; i++) {
-    if (stack[i] == st->id)
-      return 0;
-  }
-  stack[nstack] = st->id;
-  for (i = 0; i < st->nfields; i++) {
-    const dyn_field_t *f = &st->fields[i];
-    int through = 0;
-    dyn_struct_t *sub;
-    char nextp[256];
-    if (f->json_flatten) {
-      char msg[640];
-      sub = flat_field_struct(d, f, &through);
-      if (!sub || through) {
-        uint16_t tw = 0xffff;
-        if (f->has_type_proto)
-          tw = capnp_get_u16(&f->type_proto, 0, 0xffff);
-        /* A type parameter is a struct after the brand is applied. */
-        if (tw == TY_ANY)
-          continue;
-        snprintf(msg, sizeof(msg),
-                 "expected type.isStruct(); only struct types can be flattened; "
-                 "fieldName = %s; typeName = %s",
-                 f->name, struct_display_name(st));
-        dyn_set_err(d, msg);
-        return -3;
-      }
-      snprintf(nextp, sizeof(nextp), "%s%s", prefix ? prefix : "",
-               f->flatten_prefix);
-      if (flat_list_keys(d, sub, nextp, items, n, cap, stack, nstack + 1))
-        return -3;
-    } else {
-      char leaf[256];
-      snprintf(leaf, sizeof(leaf), "%s%s", prefix ? prefix : "",
-               json_out_name(f));
-      if (flat_nm_add(items, n, cap, leaf, 0, 0))
-        return -1;
-    }
-  }
-  return 0;
+static char *flat_prefixed(const char *prefix, const char *name) {
+  size_t pn = prefix ? strlen(prefix) : 0;
+  size_t nn = strlen(name);
+  char *s;
+  if (pn > SIZE_MAX - nn - 1u)
+    return NULL;
+  s = (char *)malloc(pn + nn + 1u);
+  if (!s)
+    return NULL;
+  if (pn)
+    memcpy(s, prefix, pn);
+  memcpy(s + pn, name, nn + 1u);
+  return s;
 }
 
-/* A flattened list or scalar is rejected.
- * 2 flattened names clash unless both fields are union arms. */
-static int flat_struct_require(capnp_dyn_t *d, const dyn_struct_t *st) {
-  flat_nm_t *own = NULL;
-  uint32_t n = 0, cap = 0, i;
-  int rc = 0;
+static void flat_type_err(capnp_dyn_t *d, const dyn_field_t *f,
+                          const dyn_struct_t *st) {
+  char msg[640];
+  snprintf(msg, sizeof(msg),
+           "expected type.isStruct(); only struct types can be flattened; "
+           "fieldName = %s; typeName = %s",
+           f && f->name[0] ? f->name : "", struct_display_name(st));
+  dyn_set_err(d, msg);
+}
+
+static void flat_row_err(capnp_dyn_t *d) {
+  dyn_set_err(d, "inserted row already exists in table");
+}
+
+static void flat_clash_err(capnp_dyn_t *d) {
+  dyn_set_err(d, "expected existing.type == FieldNameInfo::FLATTENED_FROM_UNION "
+                 "&& replacement.type == FieldNameInfo::FLATTENED_FROM_UNION; "
+                 "flattened members have the same name and are not mutually "
+                 "exclusive");
+}
+
+static void flat_cycle_err(capnp_dyn_t *d, const dyn_struct_t *st) {
+  char msg[640];
+  const char *shown = struct_display_name(st);
+  snprintf(msg, sizeof(msg),
+           "expected existing != nullptr [(can't stringify) != nullptr]; "
+           "cyclic JSON flattening detected; "
+           "schema.getProto().getDisplayName() = %s",
+           shown ? shown : "");
+  dyn_set_err(d, msg);
+}
+
+/* 0 inserted. -1 the name is already present. -2 allocation failed. */
+static int flat_nm_insert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
+                          uint32_t *cap, const char *name) {
+  if (!name || !name[0])
+    return 0;
+  if (flat_nm_find(*items, *n, name) >= 0) {
+    flat_row_err(d);
+    return -1;
+  }
+  return flat_nm_push(items, n, cap, name, 0);
+}
+
+/* 0 upserted. -1 the name is not 2 union arms. -2 allocation failed. */
+static int flat_nm_upsert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
+                          uint32_t *cap, const char *name, int kind) {
+  int i;
+  if (!name || !name[0])
+    return 0;
+  i = flat_nm_find(*items, *n, name);
+  if (i >= 0) {
+    if ((*items)[i].kind == 2 && kind == 2)
+      return 0;
+    flat_clash_err(d);
+    return -1;
+  }
+  return flat_nm_push(items, n, cap, name, kind);
+}
+
+static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
+                            const brand_env_t *brand, flat_name_cache_t *cache,
+                            name_frame_t *stack);
+
+/* 0 when this struct's JSON names match JsonCodec.
+ * -1 when a flattened type or a name is rejected.
+ * -2 when allocation fails.
+ * A repeated call for the same struct id and brand is a lookup. */
+static int flat_struct_require(capnp_dyn_t *d, const dyn_struct_t *st,
+                               const brand_env_t *brand,
+                               flat_name_cache_t *cache) {
   if (!st)
     return 0;
-  for (i = 0; i < st->nfields && rc == 0; i++) {
+  if (flat_name_find(cache, st, brand))
+    return 0;
+  return flat_names_build(d, st, brand, cache, NULL);
+}
+
+static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
+                            const brand_env_t *brand, flat_name_cache_t *cache,
+                            name_frame_t *stack) {
+  flat_nm_t *items = NULL;
+  uint32_t n = 0, cap = 0, i;
+  name_frame_t frame;
+  name_frame_t *p;
+  int rc = 0;
+
+  if (!st)
+    return 0;
+  for (p = stack; p; p = p->prev) {
+    if (p->st && p->st->id == st->id && brand_same(p->brand, brand)) {
+      flat_cycle_err(d, st);
+      return -1;
+    }
+  }
+  frame.st = st;
+  frame.brand = brand;
+  frame.prev = stack;
+
+  if (st->disc_opts.present) {
+    if (st->disc_opts.has_name && st->disc_opts.name[0]) {
+      rc = flat_nm_insert(d, &items, &n, &cap, st->disc_opts.name);
+      if (rc)
+        goto out;
+    }
+    if (st->disc_opts.has_value_name && st->disc_opts.value_name[0]) {
+      rc = flat_nm_insert(d, &items, &n, &cap, st->disc_opts.value_name);
+      if (rc)
+        goto out;
+    }
+  }
+
+  for (i = 0; i < st->nfields; i++) {
     const dyn_field_t *f = &st->fields[i];
     int is_u = (f->disc != 0xffff && st->disc_count > 0);
     if (f->json_flatten) {
-      int through = 0;
-      dyn_struct_t *sub = flat_field_struct(d, f, &through);
-      flat_nm_t *kids = NULL;
-      uint32_t kn = 0, kcap = 0, k;
-      uint64_t stack[64];
-      char msg[640];
-      if (!sub || through) {
-        uint16_t tw = 0xffff;
-        if (f->has_type_proto)
-          tw = capnp_get_u16(&f->type_proto, 0, 0xffff);
-        if (tw != TY_ANY) {
-          snprintf(msg, sizeof(msg),
-                   "expected type.isStruct(); only struct types can be flattened; "
-                   "fieldName = %s; typeName = %s",
-                   f->name, struct_display_name(st));
-          dyn_set_err(d, msg);
+      const dyn_struct_t *sub = NULL;
+      brand_env_t child_brand;
+      flat_name_set_t *got;
+      int kind = is_u ? 2 : 1;
+      uint32_t k;
+      memset(&child_brand, 0, sizeof(child_brand));
+      if (f->is_group) {
+        sub = find_struct_id(d, f->group_id);
+        if (!sub) {
+          flat_type_err(d, f, st);
           rc = -1;
           break;
         }
+        if (clone_brand_env(brand, &child_brand)) {
+          rc = -2;
+          break;
+        }
+      } else {
+        rtype_t ft;
+        if (!f->has_type_proto) {
+          flat_type_err(d, f, st);
+          rc = -1;
+          break;
+        }
+        if (resolve_field_type(d, f, brand, &ft)) {
+          rc = -1;
+          break;
+        }
+        if (ft.list_depth != 0 || ft.which != TY_STRUCT) {
+          free_rtype(&ft);
+          flat_type_err(d, f, st);
+          rc = -1;
+          break;
+        }
+        sub = find_struct_id(d, ft.type_id);
+        if (!sub) {
+          free_rtype(&ft);
+          flat_type_err(d, f, st);
+          rc = -1;
+          break;
+        }
+        child_brand = ft.brand;
+        memset(&ft.brand, 0, sizeof(ft.brand));
+        free_rtype(&ft);
       }
-      if (flat_list_keys(d, sub, f->flatten_prefix, &kids, &kn, &kcap, stack,
-                         0)) {
-        flat_nm_free(kids, kn);
-        rc = -1;
+      if (!flat_name_find(cache, sub, &child_brand)) {
+        int cr = flat_names_build(d, sub, &child_brand, cache, &frame);
+        if (cr) {
+          free_brand_env(&child_brand);
+          rc = cr;
+          break;
+        }
+      }
+      got = flat_name_find(cache, sub, &child_brand);
+      if (!got) {
+        free_brand_env(&child_brand);
+        rc = -2;
         break;
       }
-      for (k = 0; k < kn; k++) {
-        int kind = is_u ? 2 : 1;
-        int add = flat_nm_add(&own, &n, &cap, kids[k].name, kind, 1);
-        if (add == -2) {
-          dyn_set_err(
-              d,
-              "expected existing.type == FieldNameInfo::FLATTENED_FROM_UNION "
-              "&& replacement.type == FieldNameInfo::FLATTENED_FROM_UNION; "
-              "flattened members have the same name and are not mutually "
-              "exclusive");
-          rc = -1;
+      for (k = 0; k < got->n; k++) {
+        char *full = flat_prefixed(f->flatten_prefix, got->items[k].name);
+        int ur;
+        if (!full) {
+          rc = -2;
           break;
         }
-        if (add) {
-          rc = -1;
+        ur = flat_nm_upsert(d, &items, &n, &cap, full, kind);
+        free(full);
+        if (ur) {
+          rc = ur;
           break;
         }
       }
-      flat_nm_free(kids, kn);
-    } else {
-      if (flat_nm_add(&own, &n, &cap, json_out_name(f), 0, 0))
-        rc = -1;
+      free_brand_env(&child_brand);
+      if (rc)
+        break;
+    } else if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name)) {
+      rc = flat_nm_insert(d, &items, &n, &cap, json_out_name(f));
+      if (rc)
+        break;
     }
   }
-  flat_nm_free(own, n);
+
+  if (!rc) {
+    flat_name_set_t *slot;
+    if (cache->n == cache->cap) {
+      uint32_t ncap = cache->cap ? cache->cap * 2u : 8u;
+      flat_name_set_t *ni;
+      if (cache->cap > UINT32_MAX / 2u) {
+        rc = -2;
+        goto out;
+      }
+      ni = (flat_name_set_t *)realloc(cache->items, (size_t)ncap * sizeof(*ni));
+      if (!ni) {
+        rc = -2;
+        goto out;
+      }
+      cache->items = ni;
+      cache->cap = ncap;
+    }
+    slot = &cache->items[cache->n];
+    memset(slot, 0, sizeof(*slot));
+    slot->st = st;
+    if (clone_brand_env(brand, &slot->brand)) {
+      rc = -2;
+      goto out;
+    }
+    slot->items = items;
+    slot->n = n;
+    cache->n++;
+    items = NULL;
+    n = 0;
+  }
+out:
+  if (items)
+    flat_nm_free(items, n);
   return rc;
 }
 
 static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
                            const brand_env_t *root_brand) {
   flat_cyc_node_t *stack = NULL, *done = NULL, *queue = NULL;
+  flat_name_cache_t ncache;
   uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0, qh = 0;
   dyn_struct_t *hit = NULL;
   int rc = 0;
+
+  memset(&ncache, 0, sizeof(ncache));
 
   if (!d || !root)
     return 0;
@@ -5677,12 +5864,14 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   if (!stack || !done) {
     free(stack);
     free(done);
+    flat_name_cache_free(&ncache);
     return -2;
   }
   stack[0].st = root;
   if (clone_brand_env(root_brand, &stack[0].brand)) {
     free(stack);
     free(done);
+    flat_name_cache_free(&ncache);
     return -2;
   }
   nfr = 1;
@@ -5798,9 +5987,12 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         break;
       if (pushed)
         continue;
-      if (flat_struct_require(d, fr->st)) {
-        rc = -1;
-        break;
+      {
+        int nr = flat_struct_require(d, fr->st, &fr->brand, &ncache);
+        if (nr) {
+          rc = nr;
+          break;
+        }
       }
       if (cyc_grow(&done, &dcap, ndone + 1u)) {
         rc = -2;
@@ -5834,6 +6026,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   free(stack);
   free(done);
   free(queue);
+  flat_name_cache_free(&ncache);
   return rc;
 }
 
