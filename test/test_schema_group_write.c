@@ -13,10 +13,18 @@
  * C++ 1.6.1 propagates them, so a nested group is as wide as its fields. */
 static int g_fail;
 #if defined(__SANITIZE_ADDRESS__)
+#define GROUP_WRITE_ASAN 1
+#endif
+#ifdef __has_feature
+#if __has_feature(address_sanitizer)
+#define GROUP_WRITE_ASAN 1
+#endif
+#endif
+#ifdef GROUP_WRITE_ASAN
 size_t __sanitizer_get_current_allocated_bytes(void);
 #endif
 static size_t heap_bytes(void) {
-#if defined(__SANITIZE_ADDRESS__)
+#ifdef GROUP_WRITE_ASAN
   return (size_t)__sanitizer_get_current_allocated_bytes();
 #elif defined(CAPNP_HAS_MALLINFO2)
   return (size_t)mallinfo2().uordblks;
@@ -607,6 +615,10 @@ static void check_root_table(const char *dir) {
 
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
+  /* The peak library replaces malloc. Preloading it alone puts that
+   * library ahead of the address sanitizer runtime, and the runtime
+   * aborts before the wire checks. Those checks do not need the count. */
+#ifndef GROUP_WRITE_ASAN
   const char *peak_so = getenv("CAPNP_PEAK_SO");
   if (peak_so && !getenv("CAPNP_PEAK_ON")) {
     setenv("LD_PRELOAD", peak_so, 1);
@@ -615,6 +627,7 @@ int main(int argc, char **argv) {
     perror("exec");
     return 1;
   }
+#endif
   malloc_pad_clear();
   char path[512];
   capnp_dyn_t *d = NULL;
