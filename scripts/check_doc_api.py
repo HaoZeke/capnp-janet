@@ -167,6 +167,7 @@ FORBIDDEN = (
     "A list adds a helper.",
     "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
     "That table is the one captured when =load-image= was defined.",
+    "That table is the one captured when =make-image= was defined.",
     "of that binding.",
     "when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
     "when the reason is null, when the type is outside that range, or when the copy fails.",
@@ -598,7 +599,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "That table is the one captured when =make-image= was defined.",
+        "=make-image= keeps the table captured when =make-image= was defined.",
     ),
     (
         "docs/orgmode/tutorial.org",

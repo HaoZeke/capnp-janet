@@ -139,9 +139,10 @@ amalgamate Janet.
 =(import capnp)= and then =janet -c= panics with
 =no registry value and cannot marshal=.
 The name =make-image-dict= is the =:value= table of the =make-image-dict= binding.
-That table is the one captured when =make-image= was defined.
-Replacing the =:value= entry leaves =make-image= on that captured table.
 The name reads the current =:value= entry.
+=make-image= keeps the table captured when =make-image= was defined.
+That captured table starts as that =:value= entry.
+Replacing the =:value= entry leaves =make-image= on that captured table.
 =capnp_janet_register= leaves the native cfunctions out of that captured table,
 and =make-image= panics with that string.
 The =make-image-dict= binding and the =load-image-dict= binding each
