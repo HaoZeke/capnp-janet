@@ -433,6 +433,12 @@ is parsed, then built. A nested struct counts as 1 step against a limit of
 64. A list counts as 1 step, and a struct element of that list adds
 0 steps. 31 levels of a struct holding a list of itself decode in text
 and in JSON. 32 levels are a parse error, as in C++ 1.6.1.
+A Json.Value element of a list adds 0 steps.
+62 nested arrays in that element decode.
+63 nested arrays are a parse error, as in C++ 1.6.1.
+A Json.Value field passes the caller's depth.
+63 nested arrays in that field decode.
+64 nested arrays are a parse error, as in C++ 1.6.1.
 64 empty JSON objects decode, and 65 fail. A chain of 64 empty
 objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
 =CAPNP_ERR_KIND=. The error is a parse error. The error text is
