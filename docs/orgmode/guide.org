@@ -489,15 +489,16 @@ the same peer with the frames read from a Janet stream instead of
 
 =examples/note.capnp= is a struct with 2 fields. You compile it with
 the plugin and you run =examples/write_note.janet=.
+Run the commands from the repository root.
+The plugin writes =note.janet= and =item.janet= in that directory.
+=JANET_PATH= lists that directory and =build-janet=, where =capnp.so= is.
 
 #+begin_src console
-$ cd examples
-$ capnp compile -o../build/capnpc-janet note.capnp item.capnp
+$ pixi run -e janet -- capnp compile -o./build-janet/capnpc-janet examples/note.capnp examples/item.capnp
+$ pixi run -e janet -- env JANET_PATH=.:build-janet janet examples/write_note.janet
+7
+hello
 #+end_src
-
-The plugin writes =note.janet= and =item.janet= in the working directory.
-Each name is the schema file's stem. Put that directory on =JANET_PATH=,
-and make =capnp.so= importable:
 
 #+INCLUDE: "../../examples/write_note.janet" src janet
 
@@ -507,11 +508,34 @@ that was only initialized, then writes each field and reads them back.
 
 #+INCLUDE: "../../examples/features.janet" src janet
 
+After that compile:
+
+#+begin_src console
+$ pixi run -e janet -- env JANET_PATH=.:build-janet janet examples/features.janet
+11
+1
+detail
+#+end_src
+
 =examples/arena.janet= uses offsets directly.
 
 #+INCLUDE: "../../examples/arena.janet" src janet
 
+#+begin_src console
+$ pixi run -e janet -- env JANET_PATH=build-janet janet examples/arena.janet
+42
+hello
+bb
+#+end_src
+
 =examples/read_addressbook.janet= reads the checked-in AddressBook golden.
 Run it from the repository root.
+
+#+begin_src console
+$ pixi run -e janet -- env JANET_PATH=build-janet janet examples/read_addressbook.janet
+2
+Alice
+456
+#+end_src
 
 #+INCLUDE: "../../examples/read_addressbook.janet" src janet

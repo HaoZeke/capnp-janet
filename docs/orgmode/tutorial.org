@@ -7,15 +7,22 @@ API. The C program is =examples/hello.c=, included on the
 
 * Build
 
+The Janet module is the pixi =janet= environment.
+The default environment has no =janet= program and no =capnp.so=.
+=pixi run configure= skips the module.
+
 #+begin_src console
-$ pixi install
-$ pixi run configure
-$ pixi run build
-$ pixi run test
+$ pixi install -e janet
+$ pixi run -e janet -- meson setup build-janet -Djanet=enabled
+$ pixi run -e janet -- meson compile -C build-janet
+$ pixi run -e janet -- meson test -C build-janet
 #+end_src
 
-With Meson 1.2 or newer you run =meson setup build=, then
-=meson compile -C build=, then =meson test -C build=.
+With Meson 1.2 or newer, and with =janet.pc= visible, you run
+=meson setup build-janet -Djanet=enabled=, then
+=meson compile -C build-janet=, then =meson test -C build-janet=.
+=JANET_PATH= names the directory that contains =capnp.so=.
+For the pixi tree that directory is =build-janet=.
 
 * Janet: one message
 
@@ -49,6 +56,15 @@ stores =value XOR default=. You use =init-struct=, =init-struct-list=, and
 =struct-list-at= for nested structs. The [[file:guide.org][guide]] shows
 those calls.
 
+=examples/arena.janet= runs this program. From the repository root:
+
+#+begin_src console
+$ pixi run -e janet -- env JANET_PATH=build-janet janet examples/arena.janet
+42
+hello
+bb
+#+end_src
+
 * Codegen
 
 =capnpc-janet= reads the =CodeGeneratorRequest= that =capnp compile=
@@ -56,15 +72,15 @@ writes. The plugin emits one importable Janet module per requested file.
 The module has typed readers, builders, union selectors, group
 initializers, scalar defaults, interfaces, and list helpers.
 
-You copy a schema next to the plugin and compile it:
+You copy 1 schema next to the plugin and compile it there.
+The plugin writes =codegen-features.janet= in that directory.
 
 #+begin_src console
-$ cp schema/codegen-features.capnp build/
-$ cd build
-$ capnp compile -o./capnpc-janet codegen-features.capnp
+$ cp schema/codegen-features.capnp build-janet/
+$ pixi run -e janet -- bash -c 'cd build-janet && capnp compile -o./capnpc-janet codegen-features.capnp'
 #+end_src
 
-With =build= on =JANET_PATH=:
+With =build-janet= on =JANET_PATH=:
 
 #+begin_src janet
 (import capnp)
@@ -77,6 +93,13 @@ With =build= on =JANET_PATH=:
   (:root (capnp/message-from-buffer (capnp/finish-builder builder))))
 (assert (= -70001
            (codegen-features/CodegenFeatures-get-count decoded)))
+#+end_src
+
+The program prints -70001.
+
+#+begin_src console
+$ pixi run -e janet -- env JANET_PATH=build-janet janet -e '(import capnp) (import codegen-features) (def builder (capnp/new-builder)) (def root (codegen-features/CodegenFeatures-init-root builder)) (codegen-features/CodegenFeatures-set-count root -70001) (def decoded (:root (capnp/message-from-buffer (capnp/finish-builder builder)))) (print (codegen-features/CodegenFeatures-get-count decoded))'
+-70001
 #+end_src
 
 =test/test_codegen.sh= generates modules from the shipped schemas and runs
