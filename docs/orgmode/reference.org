@@ -112,8 +112,9 @@ releases an owned copy and the segment table.
 
 =capnp_get_text= and =capnp_get_data= point into the segment. A null text
 pointer yields a static empty string and length 0. A null Data pointer
-yields a null byte pointer and length 0. Both results die with
-=capnp_message_free=. A text list whose last byte differs from NUL returns
+yields a null byte pointer and length 0. A live result dies with
+=capnp_message_free=. The static empty string remains. The null data
+pointer remains null. A text list whose last byte differs from NUL returns
 =CAPNP_ERR_KIND=.
 
 Builder output from =capnp_builder_serialize= and =capnp_message_copy_flat=
