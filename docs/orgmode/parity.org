@@ -23,7 +23,7 @@ RPC: https://capnproto.org/rpc
 | Text and Data | supported | NUL rule, interior NUL in list text, raw Data | =list_text=, =codegen= |
 | Lists, including nested lists | supported | Primitive, bool, void, text, struct, =List(List(Text))= | =lists=, =codegen= |
 | Unions | supported | Discriminant, scalar arm, group arm | =generated_builder_smoke.janet= via =codegen=, =addressbook= |
-| Groups | supported | Inline fields, init clears the group's pointers | =generated_builder_smoke.janet= via =codegen= |
+| Groups | supported | Inline fields, init clears the group's pointers. A group must be scoped to the struct that references it. 34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes. Kind 2 is 176 bytes and kind 3 is 80 bytes. Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes for those rows | =generated_builder_smoke.janet= via =codegen=, =schema_group_write= |
 | Nested types and imports | supported | 1 output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
 | Generics | supported | Brands the official compiler writes, with typed accessors for concrete parameters | =test/test_codegen.sh= on =schema/generic.capnp= |
 | Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form | =eval=, =generated_consts.janet= via =codegen= |
@@ -263,8 +263,8 @@ upgraded from a pointer list, and leave the struct-element level unchanged.
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Text codec | supported | =capnp decode= / =capnp encode= struct literals | =dyn=, =eval=, =example_dyn_note= |
-| JSON codec | partial | =capnp convert binary:json= matches on the encoded values the tests cover. JSON-name annotations apply on convert. Chain lengths and error text are in the reference, under Dynamic schema. C++ 1.4.0 =JsonCodec= decodes the ={"v":1}= chain this library rejects at 33 objects, accepts 64 nested objects, and rejects 65. | =dyn= and =doc_bounds=. =convert_parity= and =eval= too |
+| Text codec | supported | =capnp decode= / =capnp encode= struct literals. 64 empty parentheses decode, and depth 65 is a parse error. A value token inside those delimiters counts as 1 more level. A leaf inside 63 groups decodes. A leaf inside 64 groups is a parse error | =dyn=, =eval=, =example_dyn_note=, =verify_161= |
+| JSON codec | partial | =capnp convert binary:json= matches on encoded values the tests cover. JSON annotations apply on convert. 64 empty JSON objects decode, and 65 fail. A chain of 64 empty objects decodes. A chain of 65 empty objects returns =CAPNP_ERR_KIND=. A leaf ={"v":1}= decodes in a chain of 64 objects and does not add a level. C++ 1.4.0 and C++ 1.6.1 accept 64 nested objects and reject a chain of 65 | =dyn= and =doc_bounds=. =convert_parity= and =eval= too |
 | =capnp eval= | supported | Constants and field defaults. Forms exercised are text and JSON. Forms exercised are also binary and packed. Forms exercised are also flat and canonical | =eval= |
 | Random and differential parity | supported | =capnp-eval= against the CLI on generated values | =random_parity=, =differential= |
 

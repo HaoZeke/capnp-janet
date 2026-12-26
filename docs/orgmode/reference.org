@@ -424,32 +424,37 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 
 * Dynamic schema
 
-=capnp_dyn_init= reads a =CodeGeneratorRequest= from =capnp compile -o-=.
-Field getters return the logical value, with the schema default applied.
-=capnp_dyn_error= is empty after a successful decode. A JSON value of the
-wrong type or out of range names the field. Unknown JSON fields are
-ignored. =\\u= escapes decode 1 UTF-16 unit at a time. A surrogate pair
+=capnp_dyn_init= reads a =CodeGeneratorRequest= produced by
+=capnp compile -o-=. Field getters return the logical value, with the
+schema default applied. =capnp_dyn_error= is an empty string after a
+successful decode. A JSON value of the wrong type or out of range names
+the field. Unknown JSON fields are ignored.
+=\\u= escapes decode 1 UTF-16 unit at a time. A surrogate pair
 is stored as 2 3-byte CESU-8 sequences. A lone surrogate is stored
-the same way. JSON text is parsed, then built. The builder counts the
-field and the nested struct as 2 steps on a limit of 64.
-
-| Leaf | Objects | Decode | Error text |
-|------+---------+--------+------------|
-| ={}= | 33 | decodes | none |
-| ={}= | 34 through 64 | =CAPNP_ERR_KIND= | parse error |
-| ={}= | 65 | =CAPNP_ERR_KIND= | =json: }= |
-| ={"v":1}= | 32 | decodes | none |
-| ={"v":1}= | 33 | =CAPNP_ERR_KIND= | parse error |
-| ={"v":1}= | 64 | =CAPNP_ERR_KIND= | parse error |
-| ={"v":1}= | 65 | =CAPNP_ERR_KIND= | =json: ?v?:1= |
-
-A chain of 33 empty objects decodes. A chain of 34 empty objects returns
-=CAPNP_ERR_KIND=. A leaf ={"v":1}= decodes in a chain of 32 objects. A
-chain of 64 objects with that leaf returns =CAPNP_ERR_KIND=. A chain of
-32 ={"next":= objects plus a ={"v":1}= leaf is the 33-object row. =capnp_dyn_encode_json_short= of a 64-object chain returns
-=CAPNP_OK=. A chain of 65 returns =CAPNP_ERR_DEPTH=. C++ 1.4.0
-=JsonCodec= decodes the ={"v":1}= chain, accepts 64 nested objects of
-either leaf, and rejects a chain of 65.
+the same way. JSON text is parsed, then built.
+A nested struct counts as 1 step against a limit of
+64. A list counts as 1 step, and a struct element of that list adds
+0 steps. 31 levels of a struct holding a list of itself decode in text
+and in JSON. 32 levels are a parse error, as in C++ 1.6.1.
+A Json.Value element of a list adds 0 steps.
+62 nested arrays in that element decode.
+63 nested arrays are a parse error, as in C++ 1.6.1.
+A Json.Value field passes the caller's depth.
+63 nested arrays in that field decode.
+64 nested arrays are a parse error, as in C++ 1.6.1.
+A flattened group, struct, or union arm adds 0 steps.
+64 empty JSON objects decode, and 65 fail. A chain of 64 empty
+objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
+=CAPNP_ERR_KIND=. The error is a parse error. The error text is
+=json: }=. A leaf ={"v":1}= does not add a level. A chain of 64 objects
+with that leaf decodes. A chain of 65 objects ending in ={"v":1}=
+returns =CAPNP_ERR_KIND=. The error text is =json: ?v?:1=. C++ 1.4.0
+and C++ 1.6.1 accept 64 nested objects of either leaf. A chain of 65
+objects is rejected there. =capnp_dyn_encode_json_short= of a 64-object
+chain returns =CAPNP_OK=. A chain of 65 returns =CAPNP_ERR_DEPTH=.
+64 empty parentheses decode, and depth 65 is a parse error. A value
+token inside those delimiters counts as 1 more level. A leaf inside 63
+groups decodes. A leaf inside 64 groups is a parse error.
 
 - =capnp_dyn_init= :: =int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len)=.
 - =capnp_dyn_free= :: =void capnp_dyn_free(capnp_dyn_t *d)=.

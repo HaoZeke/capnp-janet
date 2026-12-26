@@ -2761,8 +2761,11 @@ static capnp_rpc_capability_t rpc_restore_cb(void *ctx, const capnp_ptr_t *objec
       buf.count = 0;
       buf.capacity = 0;
       capnp_rpc_fail_owned(CAPNP_RPC_EXCEPTION_FAILED, (char *)why);
-    } else
+    } else {
+      /* Init reserves 4 bytes. A string error does not adopt that block. */
+      janet_buffer_deinit(&buf);
       capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, why);
+    }
     restore_unroot(&roots);
     janet_collect();
     return out;
