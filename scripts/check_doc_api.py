@@ -173,6 +173,9 @@ FORBIDDEN = (
     "and =make-image= panics with that string.",
     "Without that map, janet -c panics and writes no image.",
     "The symbol for that cfunction is absent from that table.",
+    "The symbol for that cfunction is absent from that captured table.",
+    "That map is absent.",
+    "that map is absent",
     "of that binding.",
     "when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
     "when the reason is null, when the type is outside that range, or when the copy fails.",
@@ -628,7 +631,7 @@ REQUIRED = (
     ),
     (
         "docs/newsfragments/+make-image-symbol.dev.md",
-        "That map is absent.",
+        "That captured table does not map that cfunction to a symbol.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -1042,6 +1045,16 @@ def layout_problems(texts):
     return problems
 
 
+# The news fragment uses this sentence for the record and for the panic.
+REQUIRED_COPIES = (
+    (
+        "docs/newsfragments/+make-image-symbol.dev.md",
+        "The marshaled value contains that cfunction.",
+        2,
+    ),
+)
+
+
 def claim_problems(texts):
     problems = []
     for path, text in texts.items():
@@ -1052,6 +1065,13 @@ def claim_problems(texts):
         text = flat(texts.get(path, ""))
         if flat(phrase) not in text:
             problems.append("%s is missing %r" % (path, phrase))
+    for path, phrase, count in REQUIRED_COPIES:
+        text = flat(texts.get(path, ""))
+        found = text.count(flat(phrase))
+        if found < count:
+            problems.append(
+                "%s has %d of %d copies of %r" % (path, found, count, phrase)
+            )
     problems.extend(peer_claim_problems(texts))
     return problems
 

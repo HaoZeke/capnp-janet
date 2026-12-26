@@ -9,5 +9,5 @@ The marshaled value contains that cfunction.
 The image contains that mapped symbol.
 janet -c panics and writes no image when 2 conditions hold.
 The marshaled value contains that cfunction.
-That map is absent.
+That captured table does not map that cfunction to a symbol.
 A put on the make-image-dict binding leaves the :value table unchanged.
