@@ -10,6 +10,15 @@ if ! command -v janet >/dev/null 2>&1 || [[ ! -f "$MODULE" ]]; then
   echo "SKIP: janet list-bytes tools not built" >&2
   exit "$skip"
 fi
-export JANET_PATH="$(cd "$(dirname "$MODULE")" && pwd)"
-export LD_LIBRARY_PATH="$(cd "$(dirname "$MODULE")" && pwd)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-janet "$ROOT/test/list_bytes.janet"
+ASAN_RUNTIME=""
+if command -v ldd >/dev/null 2>&1; then
+  ASAN_RUNTIME=$(ldd "$MODULE" 2>/dev/null | awk '$1 ~ /^libasan/ {print $3; exit}') || true
+fi
+MODDIR=$(cd "$(dirname "$MODULE")" && pwd)
+export JANET_PATH="$MODDIR"
+export LD_LIBRARY_PATH="$MODDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ -n "$ASAN_RUNTIME" ]]; then
+  LD_PRELOAD="$ASAN_RUNTIME${LD_PRELOAD:+:$LD_PRELOAD}" janet "$ROOT/test/list_bytes.janet"
+else
+  janet "$ROOT/test/list_bytes.janet"
+fi
