@@ -62,6 +62,8 @@ enum {
 #define TYPE_MAX_DEPTH 256
 /* A flattened field type is walked at 512.
  * 15 flattened Wrap structs sit past the reader limit of 64.
+ * 127 flattened Wrap structs load.
+ * 128 report nestingLimit > 0, and Cap'n Proto 1.6.1 loads them.
  * A type on another field keeps that limit.
  * An interface brand and an annotation nest keep that limit.
  * A data message keeps the reader limit of 64. */

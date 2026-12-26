@@ -997,6 +997,31 @@ EOF
   hold_bytes "$want"
 done
 
+# Aliases pass the parenthesis cap of 61 Wrap structs.
+# Cap'n Proto 1.6.1 writes 1048 bytes for 127 and 1056 bytes for 128.
+# The walk at 512 loads 127 flattened Wrap structs.
+# 128 report nestingLimit > 0 and write 0 bytes.
+hold_alias() {
+  local n=$1 i=1
+  cat <<EOF
+@0xe4a8c0ffee26007a;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T \$Json.flatten(); }
+struct Hold { w @0 :W${n} \$Json.flatten(); }
+using W0 = Leaf;
+EOF
+  while [[ $i -le $n ]]; do
+    echo "using W${i} = Wrap(W$((i - 1)));"
+    i=$((i + 1))
+  done
+}
+hold_alias 127 >"$work/holda.capnp"
+match "$work/holda.capnp" Hold '{"v":1}'
+hold_bytes 1048
+hold_alias 128 >"$work/holda.capnp"
+reject "$work/holda.capnp" Hold '{"v":1}' "expected nestingLimit > 0"
+
 # 15 flattened Wrap structs fail allocation 76.
 # 61 flattened Wrap structs fail allocation 168.
 # Each path returns 5 and leaves 0 live blocks.
