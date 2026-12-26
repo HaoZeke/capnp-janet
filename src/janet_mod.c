@@ -600,8 +600,9 @@ typedef struct {
   size_t offset;
   /* Snapshot when the pointer is not borrowed. An aliased pointer is
    * borrowed only at byte 0 of the buffer, and only when the next byte
-   * is inside that buffer and is 0. An owned pointer is borrowed when
-   * the next byte is inside the message and is 0. buffer/push,
+   * is inside that buffer and is 0. An owned pointer of 1 or more
+   * bytes is borrowed when the next byte is inside the message and
+   * is 0. A view of 0 bytes returns a static empty string. buffer/push,
    * buffer/push-string, buffer/push-at, and buffer/blit retarget a
    * bytes view only when the pointer is byte 0 of the destination.
    * buffer/format reads the bytes callback with strlen, so the
@@ -740,8 +741,8 @@ static int borrow_terminated(capnp_bytes_view *w, const uint8_t *src) {
    * of the destination. buffer/push, buffer/push-string, buffer/push-at,
    * and buffer/blit do that. An aliased pointer is copied unless it is
    * byte 0 and the next byte is inside the buffer and is 0. An owned
-   * pointer is copied unless the next byte is inside the message and
-   * is 0. */
+   * pointer of 1 or more bytes is copied unless the next byte is
+   * inside the message and is 0. */
   if (w->buf) {
     if (src != w->buf->data)
       return 0;
