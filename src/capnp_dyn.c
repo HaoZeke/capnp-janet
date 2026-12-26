@@ -722,9 +722,10 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
       ld->early++;
     return;
   }
-  /* A group shares its enclosing scope's storage. Growing one grows every
-   * scope above it, up to the struct that owns the words. The walk stops
-   * when a scope does not grow, matching applyStructSizeRequirement. */
+  /* A group shares its enclosing scope's storage. The requested size is
+   * copied onto each smaller enclosing scope. Copying stops at the first
+   * scope whose word counts already meet the request. It also stops at
+   * the struct that stores the words, matching applyStructSizeRequirement. */
   for (;;) {
     int grew = sc->dwords < dw || sc->pwords < pw;
     dyn_struct_t *up;
