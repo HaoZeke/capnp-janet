@@ -8597,19 +8597,56 @@ static int read_disc(const capnp_bptr_t *body, uint32_t disc_byte, uint16_t dwor
   return 0;
 }
 
+typedef struct flat_held {
+  rtype_t rt;
+  struct flat_held *next;
+} flat_held_t;
+
+/* The brand lives until this decode returns. Each held brand keeps its address. */
+static int hold_flat_rtype(flat_held_t **head, rtype_t *ft) {
+  flat_held_t *h = (flat_held_t *)malloc(sizeof(*h));
+  if (!h)
+    return -1;
+  h->rt = *ft;
+  memset(ft, 0, sizeof(*ft));
+  h->next = *head;
+  *head = h;
+  return 0;
+}
+
+static void free_flat_held(flat_held_t *h) {
+  while (h) {
+    flat_held_t *next = h->next;
+    free_rtype(&h->rt);
+    free(h);
+    h = next;
+  }
+}
+
 /* Return: 1 = handled (or unknown ignored), 0 = defer (waiting on union tag),
- * -1 = error */
+ * -1 = error.
+ * A flattened group, struct, or union arm adds 0 steps.
+ * The re-entry stays in this frame.
+ * The claim walk keeps 1 heap slot per schema struct. */
 static int decode_json_field_entry(
     capnp_dyn_t *d, const dyn_struct_t *st, const brand_env_t *env,
     const disc_opts_t *disc_override, const char *union_decl_name,
     const char *key, const vnode_t *val, const capnp_bptr_t *body,
     union_seen_set_t *unions_seen, int depth) {
+  flat_held_t *held = NULL;
+  dyn_struct_t view;
+  capnp_bptr_t slot;
   uint32_t i;
   disc_opts_t dopts;
-  const char *tag_name = NULL;
+  const char *tag_name;
+  int result;
 
-  if (depth > value_depth)
-    return -1;
+decode_field_again:
+  tag_name = NULL;
+  if (depth > value_depth) {
+    result = -1;
+    goto decode_field_out;
+  }
   memset(&dopts, 0, sizeof(dopts));
   if (disc_override && disc_override->present)
     dopts = *disc_override;
@@ -8627,7 +8664,8 @@ static int decode_json_field_entry(
     if (val->kind != VK_STR) {
       dyn_note_bad(d, val);
       dyn_err_bad_json(d, key);
-      return -1;
+      result = -1;
+      goto decode_field_out;
     }
     for (i = 0; i < st->nfields; i++) {
       const dyn_field_t *uf = &st->fields[i];
@@ -8637,34 +8675,47 @@ static int decode_json_field_entry(
         /* A discriminator tag is Builder::clear on that arm only
          * (compat/json.c++). clear() stores the discriminant and
          * zeroes this arm. Other arms stay. */
-        if (write_disc(body, st, uf->disc))
-          return -1;
+        if (write_disc(body, st, uf->disc)) {
+          result = -1;
+          goto decode_field_out;
+        }
         clear_field_wire(d, st, uf, env, body, NULL, depth + 1);
-        if (mark_union_seen(unions_seen, st))
-          return -1;
+        if (mark_union_seen(unions_seen, st)) {
+          result = -1;
+          goto decode_field_out;
+        }
         break;
       }
     }
-    return 1;
+    result = 1;
+    goto decode_field_out;
   }
 
   /* 2. Check if `key` is the union valueName */
   if (dopts.present && dopts.has_value_name &&
       strcmp(key, dopts.value_name) == 0) {
     uint16_t active = 0xffff;
-    if (!has_union_seen(unions_seen, st))
-      return 0; /* retry after union tag is seen */
-    if (read_disc(body, st->disc_byte, st->dwords, &active))
-      return -1;
+    if (!has_union_seen(unions_seen, st)) {
+      result = 0; /* retry after union tag is seen */
+      goto decode_field_out;
+    }
+    if (read_disc(body, st->disc_byte, st->dwords, &active)) {
+      result = -1;
+      goto decode_field_out;
+    }
     for (i = 0; i < st->nfields; i++) {
       if (st->fields[i].disc != 0xffff && st->fields[i].disc == active) {
         if (build_field_from_vnode(d, st, &st->fields[i], env, val, body, 1,
-                                   depth + 1))
-          return -1;
-        return 1;
+                                   depth + 1)) {
+          result = -1;
+          goto decode_field_out;
+        }
+        result = 1;
+        goto decode_field_out;
       }
     }
-    return -1;
+    result = -1;
+    goto decode_field_out;
   }
 
   /* 3. Check normal (non-flattened) fields */
@@ -8676,9 +8727,12 @@ static int decode_json_field_entry(
     if (in_union && dopts.present && dopts.has_value_name)
       continue;
     if (strcmp(key, f->json_name) == 0) {
-      if (build_field_from_vnode(d, st, f, env, val, body, 1, depth + 1))
-        return -1;
-      return 1;
+      if (build_field_from_vnode(d, st, f, env, val, body, 1, depth + 1)) {
+        result = -1;
+        goto decode_field_out;
+      }
+      result = 1;
+      goto decode_field_out;
     }
   }
 
@@ -8698,31 +8752,44 @@ static int decode_json_field_entry(
       int needs_tag = 0;
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
                                       &needs_tag, depth + 1)) {
-        dyn_struct_t view = group_view(g, st);
         /* A flattened group adds 0 steps. It stays in the parent JSON object. */
-        return decode_json_field_entry(d, &view, env, &f->sub_disc, f->name,
-                                       sub_key, val, body, unions_seen,
-                                       depth);
+        view = group_view(g, st);
+        st = &view;
+        disc_override = &f->sub_disc;
+        union_decl_name = f->name;
+        key = sub_key;
+        goto decode_field_again;
       }
     } else {
       rtype_t ft;
       dyn_struct_t *cs;
       int needs_tag = 0;
-      if (resolve_field_type(d, f, env, &ft))
-        return -1;
+      if (resolve_field_type(d, f, env, &ft)) {
+        result = -1;
+        goto decode_field_out;
+      }
       cs = find_struct_id(d, ft.type_id);
       if (cs && schema_claims_flat_key(d, cs, NULL, NULL, sub_key, &needs_tag,
                                        depth + 1)) {
         capnp_bptr_t child;
-        int rc;
         if (ensure_flattened_struct_slot(st, f, cs, body, &child)) {
           free_rtype(&ft);
-          return -1;
+          result = -1;
+          goto decode_field_out;
         }
-        rc = decode_json_field_entry(d, cs, &ft.brand, NULL, NULL, sub_key, val,
-                                     &child, unions_seen, depth);
-        free_rtype(&ft);
-        return rc;
+        if (hold_flat_rtype(&held, &ft)) {
+          free_rtype(&ft);
+          result = -1;
+          goto decode_field_out;
+        }
+        slot = child;
+        st = cs;
+        env = &held->rt.brand;
+        disc_override = NULL;
+        union_decl_name = NULL;
+        key = sub_key;
+        body = &slot;
+        goto decode_field_again;
       }
       free_rtype(&ft);
     }
@@ -8759,50 +8826,73 @@ static int decode_json_field_entry(
       uint16_t active;
       const dyn_field_t *af = NULL;
       uint32_t j;
-      if (!has_union_seen(unions_seen, st))
-        return 0; /* wait for union tag */
-      if (read_disc(body, st->disc_byte, st->dwords, &active))
-        return -1;
+      if (!has_union_seen(unions_seen, st)) {
+        result = 0; /* wait for union tag */
+        goto decode_field_out;
+      }
+      if (read_disc(body, st->disc_byte, st->dwords, &active)) {
+        result = -1;
+        goto decode_field_out;
+      }
       for (j = 0; j < st->nfields; j++) {
         if (st->fields[j].disc != 0xffff && st->fields[j].disc == active) {
           af = &st->fields[j];
           break;
         }
       }
-      if (!af || !af->json_flatten)
-        return 1;
+      if (!af || !af->json_flatten) {
+        result = 1;
+        goto decode_field_out;
+      }
       sub_key = key + strlen(af->flatten_prefix);
       if (af->is_group) {
         dyn_struct_t *g = find_struct_id(d, af->group_id);
-        dyn_struct_t view;
-        if (!g)
-          return -1;
+        if (!g) {
+          result = -1;
+          goto decode_field_out;
+        }
         view = group_view(g, st);
-        return decode_json_field_entry(d, &view, env, &af->sub_disc, af->name,
-                                       sub_key, val, body, unions_seen,
-                                       depth);
+        st = &view;
+        disc_override = &af->sub_disc;
+        union_decl_name = af->name;
+        key = sub_key;
+        goto decode_field_again;
       } else {
         rtype_t ft;
         dyn_struct_t *cs;
         capnp_bptr_t child;
-        int rc;
-        if (resolve_field_type(d, af, env, &ft))
-          return -1;
+        if (resolve_field_type(d, af, env, &ft)) {
+          result = -1;
+          goto decode_field_out;
+        }
         cs = find_struct_id(d, ft.type_id);
         if (!cs || ensure_flattened_struct_slot(st, af, cs, body, &child)) {
           free_rtype(&ft);
-          return -1;
+          result = -1;
+          goto decode_field_out;
         }
-        rc = decode_json_field_entry(d, cs, &ft.brand, NULL, NULL, sub_key, val,
-                                     &child, unions_seen, depth);
-        free_rtype(&ft);
-        return rc;
+        if (hold_flat_rtype(&held, &ft)) {
+          free_rtype(&ft);
+          result = -1;
+          goto decode_field_out;
+        }
+        slot = child;
+        st = cs;
+        env = &held->rt.brand;
+        disc_override = NULL;
+        union_decl_name = NULL;
+        key = sub_key;
+        body = &slot;
+        goto decode_field_again;
       }
     }
   }
 
   /* Unknown field in JSON is ignored by default (schema evolution) */
-  return 1;
+  result = 1;
+decode_field_out:
+  free_flat_held(held);
+  return result;
 }
 
 static void dyn_err_no_field(capnp_dyn_t *d, const vnode_t *kv,
