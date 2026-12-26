@@ -5824,6 +5824,11 @@ typedef struct flat_cyc_node {
   uint32_t nnames;
   uint32_t namecap;
   int names_ready;
+  /* Discriminant values are a second table.
+   * unionTagValues rejects a repeated value. */
+  flat_nm_t *tags;
+  uint32_t ntags;
+  uint32_t tagcap;
 } flat_cyc_node_t;
 
 static void flat_nm_free(flat_nm_t *items, uint32_t n);
@@ -5867,8 +5872,11 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
   for (i = 0; i < n; i++) {
     free_brand_env(&arr[i].brand);
     flat_nm_free(arr[i].names, arr[i].nnames);
+    flat_nm_free(arr[i].tags, arr[i].ntags);
     arr[i].names = NULL;
     arr[i].nnames = 0;
+    arr[i].tags = NULL;
+    arr[i].ntags = 0;
   }
 }
 
@@ -6291,16 +6299,36 @@ static int flat_open_names(capnp_dyn_t *d, const dyn_struct_t *st,
   return 0;
 }
 
+/* 0 when the discriminant value is recorded.
+ * -1 reports a repeated value.
+ * -2 reports allocation failure.
+ * The value table is separate from the field names.
+ * A union arm records its value after its field names. */
+static int flat_note_disc(capnp_dyn_t *d, const dyn_field_t *f, int is_u,
+                          flat_nm_t **tags, uint32_t *nt, uint32_t *tc) {
+  const char *dn;
+  if (!is_u)
+    return 0;
+  dn = f && f->disc_name ? f->disc_name : "";
+  if (flat_nm_find(*tags, *nt, dn) >= 0) {
+    flat_row_err(d);
+    return -1;
+  }
+  return flat_nm_push(tags, nt, tc, dn, 0);
+}
+
 /* 0 when this field is recorded.
  * -1 reports only struct types can be flattened, or a repeated name.
  * -2 reports allocation failure.
  * A finished child handler is reused.
  * A missing child is built by this same walk.
- * Json.Value keeps the special handler. */
+ * Json.Value keeps the special handler.
+ * A union arm then records its discriminant value. */
 static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
                           const brand_env_t *brand, flat_name_cache_t *cache,
                           name_frame_t *stack, const dyn_field_t *f,
-                          flat_nm_t **items, uint32_t *n, uint32_t *cap) {
+                          flat_nm_t **items, uint32_t *n, uint32_t *cap,
+                          flat_nm_t **tags, uint32_t *ntags, uint32_t *tagcap) {
   int is_u;
   if (!f)
     return 0;
@@ -6370,11 +6398,14 @@ static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
       }
     }
     free_brand_env(&child_brand);
-    return 0;
+    return flat_note_disc(d, f, is_u, tags, ntags, tagcap);
   }
-  if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name))
-    return flat_nm_insert(d, items, n, cap, json_out_name(f));
-  return 0;
+  if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name)) {
+    int ir = flat_nm_insert(d, items, n, cap, json_out_name(f));
+    if (ir)
+      return ir;
+  }
+  return flat_note_disc(d, f, is_u, tags, ntags, tagcap);
 }
 
 /* The finished name list moves into the cache.
@@ -6426,7 +6457,8 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
                             const brand_env_t *brand, flat_name_cache_t *cache,
                             name_frame_t *stack) {
   flat_nm_t *items = NULL;
-  uint32_t n = 0, cap = 0, i;
+  flat_nm_t *tags = NULL;
+  uint32_t n = 0, cap = 0, nt = 0, tc = 0, i;
   name_frame_t frame;
   name_frame_t *p;
   int rc = 0;
@@ -6446,11 +6478,12 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
   rc = flat_open_names(d, st, &items, &n, &cap);
   for (i = 0; !rc && i < st->nfields; i++)
     rc = flat_add_field(d, st, brand, cache, &frame, &st->fields[i], &items,
-                        &n, &cap);
+                        &n, &cap, &tags, &nt, &tc);
   if (!rc)
     rc = flat_name_store(cache, st, brand, &items, &n);
   if (items)
     flat_nm_free(items, n);
+  flat_nm_free(tags, nt);
   return rc;
 }
 
@@ -6466,7 +6499,7 @@ static int flat_note_field(capnp_dyn_t *d, flat_cyc_node_t *fr,
   frame.prev = NULL;
   return flat_add_field(d, fr->st, &fr->brand, cache, &frame,
                         &fr->st->fields[fr->i], &fr->names, &fr->nnames,
-                        &fr->namecap);
+                        &fr->namecap, &fr->tags, &fr->ntags, &fr->tagcap);
 }
 
 static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,

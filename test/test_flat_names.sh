@@ -779,3 +779,74 @@ if name not in got:
 if len(name) < 500:
     raise SystemExit("flat-names long cycle oracle short")
 PY
+
+ora_disc() {
+  local src=$1 typ=$2 json=$3 needle=$4
+  printf '%s' "$json" | capnp convert -I"$CAPNP_INC" --no-standard-import \
+    json:binary "$src" "$typ" >"$work/ora.bin" 2>"$work/ora.err" || true
+  if [[ -s $work/ora.bin ]]; then
+    echo "flat-names $typ oracle wrote bytes" >&2
+    exit 1
+  fi
+  if ! grep -F "$needle" "$work/ora.err" >/dev/null; then
+    echo "flat-names $typ oracle" >&2
+    cat "$work/ora.err" >&2
+    exit 1
+  fi
+}
+
+
+# unionTagValues rejects a repeated discriminant value.
+# 2 flattened arms may still share a field name.
+cat >"$work/disc-name.capnp" <<'EOF'
+@0xe4a8c0ffee2600c2;
+using Json = import "/capnp/compat/json.capnp";
+struct Arm1 { x @0 :Int32; }
+struct Arm2 { y @0 :Int32; }
+struct UFlat $Json.discriminator(name = "tag") {
+  union {
+    a @0 :Arm1 $Json.flatten() $Json.name("same");
+    b @1 :Arm2 $Json.flatten() $Json.name("same");
+  }
+}
+struct UVal $Json.discriminator(name = "tag", valueName = "v") {
+  union {
+    a @0 :Int32 $Json.name("same");
+    b @1 :Int32 $Json.name("same");
+  }
+}
+struct UBoth $Json.discriminator(name = "tag") {
+  union {
+    a @0 :Arm1 $Json.flatten() $Json.name("same");
+    b @1 :Arm1 $Json.flatten() $Json.name("same");
+  }
+}
+struct UOk $Json.discriminator(name = "tag") {
+  union {
+    a @0 :Arm1 $Json.flatten();
+    b @1 :Arm2 $Json.flatten();
+  }
+}
+struct UShare $Json.discriminator(name = "tag") {
+  union {
+    a @0 :Arm1 $Json.flatten();
+    b @1 :Arm1 $Json.flatten();
+  }
+}
+struct UKeep $Json.discriminator(name = "tag", valueName = "v") {
+  a @0 :Int32;
+  union {
+    b @1 :Int32;
+    c @2 :Int32 $Json.name("a");
+  }
+}
+EOF
+reject "$work/disc-name.capnp" UFlat '{}' "inserted row already exists in table"
+ora_disc "$work/disc-name.capnp" UFlat '{}' "inserted row already exists in table"
+reject "$work/disc-name.capnp" UVal '{}' "inserted row already exists in table"
+ora_disc "$work/disc-name.capnp" UVal '{}' "inserted row already exists in table"
+reject "$work/disc-name.capnp" UBoth '{}' "inserted row already exists in table"
+ora_disc "$work/disc-name.capnp" UBoth '{}' "inserted row already exists in table"
+match "$work/disc-name.capnp" UOk '{"tag":"a","x":1}'
+match "$work/disc-name.capnp" UShare '{"tag":"b","x":2}'
+match "$work/disc-name.capnp" UKeep '{"a":1,"tag":"b","v":2}'
