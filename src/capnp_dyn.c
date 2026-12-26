@@ -2448,20 +2448,26 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
           g->disc_opts.has_value_name = f->sub_disc.has_value_name;
           if (f->sub_disc.has_name) {
             g->disc_opts.name = name_dup(f->sub_disc.name ? f->sub_disc.name : "");
-            if (!g->disc_opts.name)
+            if (!g->disc_opts.name) {
+              capnp_dyn_free(d);
               return CAPNP_ERR_ALLOC;
+            }
           }
           if (f->sub_disc.has_value_name) {
             g->disc_opts.value_name =
                 name_dup(f->sub_disc.value_name ? f->sub_disc.value_name : "");
-            if (!g->disc_opts.value_name)
+            if (!g->disc_opts.value_name) {
+              capnp_dyn_free(d);
               return CAPNP_ERR_ALLOC;
+            }
           }
           if (!g->disc_opts.has_name && f->json_flatten) {
             g->disc_opts.has_name = 1;
             g->disc_opts.name = name_dup(f->name ? f->name : "");
-            if (!g->disc_opts.name)
+            if (!g->disc_opts.name) {
+              capnp_dyn_free(d);
               return CAPNP_ERR_ALLOC;
+            }
           }
         }
       }
