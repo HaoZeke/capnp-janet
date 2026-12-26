@@ -371,9 +371,10 @@ page.
 * Pointer words
 
 These helpers load and store little-endian integers and pick fields out
-of one pointer word. They do not allocate and they do not check that the
-address is in a segment. The caller passes a readable address. Its width
-is 2 bytes or 4 bytes. A width of 8 bytes is accepted too.
+of one pointer word. The caller passes the address. Loads and stores
+run for an address outside a segment. =capnp_load_le16= and
+=capnp_store_le16= use 2 bytes. =capnp_load_le32= and =capnp_store_le32=
+use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 
 - =capnp_load_le16= :: =uint16_t capnp_load_le16(const uint8_t *p)=.
 - =capnp_load_le32= :: =uint32_t capnp_load_le32(const uint8_t *p)=.
