@@ -1652,10 +1652,10 @@ static Janet cfun_list_bytes(int32_t argc, Janet *argv) {
     if (nbytes > (seg->words - p->word) * (size_t)CAPNP_WORD_BYTES)
       janet_panicf("%s: list is out of range", where);
     {
-      /* dest can be the buffer this message aliases. The payload then
-       * overlaps the front of that buffer. Move those bytes before
-       * setcount, while this allocation still holds them. A different
-       * dest keeps memcpy. */
+      /* dest can be the buffer this message aliases. The copy writes
+       * nbytes at the start of that buffer, and the payload may overlap
+       * those bytes. Move the bytes before setcount, while this
+       * allocation still holds them. A different dest keeps memcpy. */
       const uint8_t *src = seg->data + p->word * CAPNP_WORD_BYTES;
       JanetBuffer *alias = message_alias_buf(list->message_abs);
       out = argc == 2 ? janet_getbuffer(argv, 1) : janet_buffer((int32_t)nbytes);
