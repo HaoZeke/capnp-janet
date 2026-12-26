@@ -5963,9 +5963,10 @@ static vnode_t *parse_text_items(scan_t *sc, int tuple) {
   if (!arr)
     return NULL;
   sc->i++; /* consume '(' or '[' */
-  /* One count for this parenthesis or bracket. The 64th group lexes.
-   * The 65th does not. A leaf inside 63 groups is accepted. A leaf
-   * inside 64 groups is rejected. */
+  /* 1 count for this parenthesis or bracket. 64 empty parentheses
+   * decode, and depth 65 is a parse error. A value token inside those
+   * delimiters counts as 1 more level. A leaf inside 63 groups is the
+   * 64th token and decodes. A leaf inside 64 groups is a parse error. */
   if (++sc->depth > TEXT_LEX_DEPTH) {
     sc->fatal = 1;
     free_vnode(arr);
@@ -6320,7 +6321,7 @@ static vnode_t *parse_text_expr(scan_t *sc) {
 
 /* The compiler lexer counts every token, including the leaf inside a
  * parenthesized or bracketed list. Depth here is the number of groups
- * already open. A leaf at that depth is one token deeper. */
+ * already open. A leaf at that depth is 1 token deeper. */
 static int text_leaf_limited(scan_t *sc) {
   if (sc->depth >= TEXT_LEX_DEPTH) {
     sc->fatal = 1;

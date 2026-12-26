@@ -429,22 +429,19 @@ successful decode. A JSON value of the wrong type or out of range names
 the field. Unknown JSON fields are ignored. =\\u= escapes decode one
 UTF-16 unit at a time: a surrogate pair is stored as two three-byte
 CESU-8 sequences, and a lone surrogate is stored the same way. JSON text
-is parsed, then built. The builder counts the field and the nested
-struct as two steps on a limit of 64. A chain of 33 empty objects
-decodes. The leaf is ={}=. A chain of 34 empty objects returns
-=CAPNP_ERR_KIND= and the error is a parse error. Each longer empty
-chain through 64 objects returns that same code. A chain of 65 empty
-objects returns =CAPNP_ERR_KIND=. The error text is =json: }=. A leaf
-={"v":1}= decodes in a chain of 32 objects. A chain of 32 ={"next":=
-objects and that leaf is 33 objects. It returns =CAPNP_ERR_KIND= and
-the error is a parse error. A chain of 64 objects with that leaf
-returns =CAPNP_ERR_KIND=. The error is a parse error. C++ 1.4.0
-=JsonCodec= decodes that chain. A chain of 65 objects ending in
-={"v":1}= returns =CAPNP_ERR_KIND=.
-The error text is =json: ?v?:1=. C++ 1.4.0 accepts 64 nested objects
-of either leaf. A chain of 65 objects is rejected there.
-=capnp_dyn_encode_json_short= of a 64-object chain returns
-=CAPNP_OK=. A chain of 65 returns =CAPNP_ERR_DEPTH=.
+is parsed, then built. A nested struct counts once against a limit of
+64. 64 empty JSON objects decode, and 65 fail. A chain of 64 empty
+objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
+=CAPNP_ERR_KIND=. The error is a parse error. The error text is
+=json: }=. A leaf ={"v":1}= does not add a level. A chain of 64 objects
+with that leaf decodes. A chain of 65 objects ending in ={"v":1}=
+returns =CAPNP_ERR_KIND=. The error text is =json: ?v?:1=. C++ 1.4.0
+and C++ 1.6.1 accept 64 nested objects of either leaf. A chain of 65
+objects is rejected there. =capnp_dyn_encode_json_short= of a 64-object
+chain returns =CAPNP_OK=. A chain of 65 returns =CAPNP_ERR_DEPTH=.
+64 empty parentheses decode, and depth 65 is a parse error. A value
+token inside those delimiters counts as 1 more level. A leaf inside 63
+groups decodes. A leaf inside 64 groups is a parse error.
 
 - =capnp_dyn_init= :: =int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len)=.
 - =capnp_dyn_free= :: =void capnp_dyn_free(capnp_dyn_t *d)=.

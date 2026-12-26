@@ -64,9 +64,11 @@ check=0
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The private arena.h must be found before the installed headers.
+# Otherwise the compiler sees that header twice.
 # shellcheck disable=SC2046
-"$cxx" -std=c++17 -O2 -o "$work/gen" "$src" \
-  $(pkg-config --cflags --libs capnp-json capnp) -I"$capnp_src"
+"$cxx" -std=c++17 -O2 -I"$capnp_src" -o "$work/gen" "$src" \
+  $(pkg-config --cflags --libs capnp-json capnp)
 "$work/gen" "$ybin" "$probe" >"$work/group-byte-oracle.bin"
 
 if [[ $check -eq 1 ]]; then
