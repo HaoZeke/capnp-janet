@@ -9,9 +9,9 @@ Unimplemented, or the surface is absent. Schema source is parsed by the
 official compiler. =capnpc-janet= and =capnp_dyn_init= consume the
 =CodeGeneratorRequest= that compiler writes.
 
-Language: https://capnproto.org/language.html
-Encoding: https://capnproto.org/encoding.html
-RPC: https://capnproto.org/rpc.html
+Language: https://capnproto.org/language
+Encoding: https://capnproto.org/encoding
+RPC: https://capnproto.org/rpc
 
 * Language
 

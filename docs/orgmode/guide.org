@@ -158,7 +158,7 @@ following words that each contain fewer than two zero bytes, matching
 =packed=) compares AddressBook bytes with that tool. The Janet module
 has no pack function. You call the C functions, or you run =capnp-eval convert=.
 
-Specification: https://capnproto.org/encoding.html#packing
+Specification: https://capnproto.org/encoding#packing
 
 * Canonical encoding
 
@@ -186,7 +186,7 @@ words, are on the [[file:parity.org][parity]] page.
 =test/test_differential.sh= (meson target =differential=) compare the
 bytes with =capnp convert binary:canonical=.
 
-Specification: https://capnproto.org/encoding.html#canonicalization
+Specification: https://capnproto.org/encoding#canonicalization
 
 * Dynamic codecs
 
@@ -237,7 +237,7 @@ table holds 64 questions. An export table holds 64 exports. A host name
 in a third-party descriptor holds 63 bytes and a trailing NUL.
 =CAPNP_RPC_MAX_HOST= is 64, and a longer name is refused.
 
-Specification: https://capnproto.org/rpc.html
+Specification: https://capnproto.org/rpc
 
 ** Bootstrap and one call
 
@@ -276,6 +276,16 @@ builds the module and the C library into =build-janet/=.
 $ pixi run -e janet -- meson setup build-janet -Djanet=enabled
 $ pixi run -e janet -- meson compile -C build-janet
 $ pixi run -e janet -- env LD_LIBRARY_PATH=build-janet JANET_PATH=build-janet janet examples/rpc_adder.janet
+42
+#+end_src
+
+=examples/rpc_echo.janet= uses the same two vats. The handler copies 1
+=u64= into the result. The program prints 42.
+
+#+INCLUDE: "../../examples/rpc_echo.janet" src janet
+
+#+begin_src console
+$ pixi run -e janet -- env LD_LIBRARY_PATH=build-janet JANET_PATH=build-janet janet examples/rpc_echo.janet
 42
 #+end_src
 

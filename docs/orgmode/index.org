@@ -30,8 +30,8 @@ $ pixi run build
 $ pixi run test
 #+end_src
 
-The [[file:install.org][install]] page covers =jpm=, =janet --install=,
-and Meson.
+The [[file:install.org][install]] page covers =janet-pm=, the pixi
+=janet= environment, Meson, and CMake.
 
 * First message
 

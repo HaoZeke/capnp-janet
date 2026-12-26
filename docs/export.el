@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 ;; Batch export org-mode files to RST for Sphinx.
 ;; Usage (repo root): emacs --batch -l docs/export.el
 ;; Org under docs/orgmode/ is the source. RST under docs/source/ is generated.
@@ -12,10 +13,13 @@
 (require 'ox-rst)
 
 (defun capnp-janet-manual-link (text backend _info)
-  "Keep links between Org chapters on the published HTML pages."
+  "Turn an Org chapter link into a Sphinx document reference.
+Sphinx then writes the HTML href and the link checker can resolve it."
   (if (eq backend 'rst)
       (replace-regexp-in-string
-       "<\\([[:alnum:]_./-]+\\)\\.rst\\(#[^>]+\\)?>" "<\\1.html\\2>" text)
+       "`\\([^`<]+\\) <\\([[:alnum:]_./-]+\\)\\.rst\\(#[^>]+\\)?>`_"
+       ":doc:`\\1 <\\2>`"
+       text)
     text))
 
 (add-to-list 'org-export-filter-link-functions #'capnp-janet-manual-link)

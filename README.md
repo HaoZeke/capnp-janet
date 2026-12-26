@@ -17,23 +17,21 @@ tests cover.
 
 ## Install
 
-Janet module. You need `jpm` and a C11 compiler:
+The Janet module is the pixi `janet` environment. The default pixi
+environment builds the C library and does not include Janet.
+[`docs/orgmode/install.org`](docs/orgmode/install.org) is the how-to for
+`janet-pm`, Meson, CMake, and `capnpc-janet`.
 
-```console
-$ jpm install https://github.com/HaoZeke/capnp-janet.git
-```
-
-After janet-lang/pkgs lists the package:
-
-```console
-$ jpm install capnp
-```
-
-From this tree, with Janet 1.36 or newer and `spork`:
+Janet 1.36 or newer, with spork already installed. spork puts `janet-pm`
+on `(dyn :syspath)/bin`. From a clone of this repository:
 
 ```console
 $ janet --install .
 ```
+
+`janet-pm install capnp` installs the package listed in janet-lang/pkgs.
+Both commands need spork in the same syspath. `(import capnp)` then loads
+`capnp.so`.
 
 C library, with [pixi](https://pixi.sh):
 
@@ -44,6 +42,18 @@ $ pixi run build
 $ pixi run test
 ```
 
+The Janet module:
+
+```console
+$ pixi install -e janet
+$ pixi run -e janet -- meson setup build-janet -Djanet=enabled
+$ pixi run -e janet -- meson compile -C build-janet
+$ JANET_PATH="$PWD/build-janet" pixi run -e janet -- janet -e '(import capnp)'
+```
+
+`-Djanet=enabled` stops configure when `janet.pc` is missing. The default
+`-Djanet=auto` skips the module instead.
+
 Or Meson 1.2 or newer. Debian bookworm's apt package is 1.0.1 and cannot
 configure this tree.
 
@@ -53,10 +63,10 @@ $ meson compile -C build
 $ meson test -C build
 ```
 
-You build the Janet module when a `janet` pkg-config package is visible,
-or when you pass `-Djanet=enabled`. You link the C library with pkg-config
-name `capnp-janet`. [`docs/orgmode/install.org`](docs/orgmode/install.org)
-includes `examples/hello.c` and the downstream CMake and Meson checks.
+`capnp compile -ojanet` runs `capnpc-janet` from `PATH`.
+A flag value with a slash is the executable path.
+`-ocapnpc-janet` looks for `capnpc-capnpc-janet` and fails.
+You link the C library with pkg-config name `capnp-janet`.
 
 ## One message
 
