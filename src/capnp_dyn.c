@@ -6493,7 +6493,10 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           break;
         }
       }
-      if (fr->st && fr->st->id == JSON_VALUE_TYPE_ID)
+      /* A flattened Json.Value stores the annotated handler.
+       * The root Json.Value keeps the special handler.
+       * The List(Value) dependency then reports the handler conflict. */
+      if (fr->st && fr->st->id == JSON_VALUE_TYPE_ID && nfr > 1)
         json_value_annotated = 1;
       if (cyc_grow(&done, &dcap, ndone + 1u)) {
         rc = -2;
