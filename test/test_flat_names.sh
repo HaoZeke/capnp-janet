@@ -850,3 +850,123 @@ ora_disc "$work/disc-name.capnp" UBoth '{}' "inserted row already exists in tabl
 match "$work/disc-name.capnp" UOk '{"tag":"a","x":1}'
 match "$work/disc-name.capnp" UShare '{"tag":"b","x":2}'
 match "$work/disc-name.capnp" UKeep '{"a":1,"tag":"b","v":2}'
+
+# Flattened Wrap structs inside Hold.
+# Cap'n Proto 1.6.1 writes 112, 144, 152, 416, and 520 bytes.
+# The counts are 10, 14, 15, 48, and 61.
+hold_typ() {
+  local n=$1 typ=Leaf i=0
+  while [[ $i -lt $n ]]; do
+    typ="Wrap(${typ})"
+    i=$((i + 1))
+  done
+  printf '%s' "$typ"
+}
+hold_bytes() {
+  local n
+  n=$(wc -c <"$work/ora.bin")
+  n=${n//[[:space:]]/}
+  if [[ $n -ne $1 ]]; then
+    echo "flat-names hold bytes $n want $1" >&2
+    exit 1
+  fi
+}
+for spec in 10:112 14:144 15:152 48:416 61:520; do
+  n=${spec%%:*}
+  want=${spec##*:}
+  typ=$(hold_typ "$n")
+  cat >"$work/holdf.capnp" <<EOF
+@0xe4a8c0ffee260079;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T \$Json.flatten(); }
+struct Hold { w @0 :${typ} \$Json.flatten(); }
+EOF
+  match "$work/holdf.capnp" Hold '{"v":1}'
+  hold_bytes "$want"
+done
+
+# A Hold field of 14 nested Wrap structs still encodes.
+# 15 reports nestingLimit > 0 and writes 0 bytes.
+# capnpc-c++ exits 1 at 15 and reports the same sentence.
+plain_json() {
+  python3 -c 'import sys
+n = int(sys.argv[1])
+s = "{\"v\":1}"
+for _ in range(n):
+    s = "{\"inner\":" + s + "}"
+sys.stdout.write("{\"w\":" + s + "}")' "$1"
+}
+cat >"$work/hold14.capnp" <<EOF
+@0xe4a8c0ffee26007a;
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T; }
+struct Hold { w @0 :$(hold_typ 14); }
+EOF
+match "$work/hold14.capnp" Hold "$(plain_json 14)"
+hold_bytes 144
+cat >"$work/hold15.capnp" <<EOF
+@0xe4a8c0ffee26007b;
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T; }
+struct Hold { w @0 :$(hold_typ 15); }
+EOF
+reject "$work/hold15.capnp" Hold "$(plain_json 15)" "nestingLimit > 0"
+
+# A sibling $Json.flatten does not lift that 15 Wrap field.
+# capnpc-c++ 1.6.1 exits 1. The library writes 0 bytes.
+cat >"$work/holdmix.capnp" <<EOF
+@0xe4a8c0ffee26007c;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T; }
+struct Hold {
+  w @0 :$(hold_typ 15);
+  side @1 :Leaf \$Json.flatten();
+}
+EOF
+reject "$work/holdmix.capnp" Hold '{"v":1}' "nestingLimit > 0"
+cat >"$work/holdtext.capnp" <<EOF
+@0xe4a8c0ffee26007d;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T; }
+struct Hold {
+  w @0 :$(hold_typ 15);
+  side @1 :Text \$Json.flatten();
+}
+EOF
+reject "$work/holdtext.capnp" Hold '{"v":1}' "nestingLimit > 0"
+
+cxx=$(dirname "$(command -v capnp)")/capnpc-c++
+if [[ ! -x $cxx ]]; then
+  echo "flat-names no capnpc-c++" >&2
+  exit 1
+fi
+mkdir -p "$work/cxx14" "$work/cxx15" "$work/cxxmix"
+if ! capnp compile -I"$CAPNP_INC" -oc++:"$work/cxx14" "$work/hold14.capnp" \
+  >"$work/cxx14.out" 2>"$work/cxx14.err"; then
+  echo "flat-names capnpc-c++ 14" >&2
+  cat "$work/cxx14.err" >&2
+  exit 1
+fi
+if capnp compile -I"$CAPNP_INC" -oc++:"$work/cxx15" "$work/hold15.capnp" \
+  >"$work/cxx15.out" 2>"$work/cxx15.err"; then
+  echo "flat-names capnpc-c++ 15 accepted" >&2
+  exit 1
+fi
+if ! grep -F "nestingLimit > 0" "$work/cxx15.err" >/dev/null; then
+  echo "flat-names capnpc-c++ 15" >&2
+  cat "$work/cxx15.err" >&2
+  exit 1
+fi
+if capnp compile -I"$CAPNP_INC" -oc++:"$work/cxxmix" "$work/holdmix.capnp" \
+  >"$work/cxxmix.out" 2>"$work/cxxmix.err"; then
+  echo "flat-names capnpc-c++ mixed accepted" >&2
+  exit 1
+fi
+if ! grep -F "nestingLimit > 0" "$work/cxxmix.err" >/dev/null; then
+  echo "flat-names capnpc-c++ mixed" >&2
+  cat "$work/cxxmix.err" >&2
+  exit 1
+fi
