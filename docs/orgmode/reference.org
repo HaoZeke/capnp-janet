@@ -648,6 +648,7 @@ Pointer methods:
 - =text=
 - =text-view=
 - =data-view=
+- =text-view-at=
 - =bool-at=
 - =i8-at=
 - =u8-at=
@@ -696,6 +697,8 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/list-len= :: =(capnp/list-len list-ptr)=.
 - =capnp/list-getp= :: =(capnp/list-getp list-ptr index)=.
 - =capnp/list-get-text= :: =(capnp/list-get-text list-ptr index)=.
+- =capnp/list-text-view= :: =(capnp/list-text-view list-ptr index)=. Borrowed
+  element of =List(Text)=. =capnp/list-get-text= still returns an owned string.
 - =capnp/list-get-bool= :: =(capnp/list-get-bool list index &opt default)=.
 - =capnp/list-get-i8= :: =(capnp/list-get-i8 list index &opt default)=.
 - =capnp/list-get-u8= :: =(capnp/list-get-u8 list index &opt default)=.

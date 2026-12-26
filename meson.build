@@ -264,6 +264,14 @@ test_lists = executable(
 )
 test('lists', test_lists)
 
+test_frame_checksum = executable(
+  'test_frame_checksum',
+  'test/test_frame_checksum.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+)
+test('frame_checksum', test_frame_checksum)
+
 test_list_evolution = executable(
   'test_list_evolution',
   'test/test_list_evolution.c',
@@ -443,6 +451,17 @@ if bash.found()
     'list_bytes',
     bash,
     args: [meson.project_source_root() / 'test/test_list_bytes.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
+    'bytes_view',
+    bash,
+    args: [meson.project_source_root() / 'test/test_bytes_view.sh'],
     depends: janet_module,
     workdir: meson.project_source_root(),
     env: {

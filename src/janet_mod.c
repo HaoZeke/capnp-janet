@@ -564,6 +564,50 @@ static Janet bytes_view_call(void *p, int32_t argc, Janet *argv) {
   return out;
 }
 
+static int bytes_view_compare(void *lhs, void *rhs) {
+  capnp_bytes_view *a = (capnp_bytes_view *)lhs;
+  capnp_bytes_view *b = (capnp_bytes_view *)rhs;
+  size_t n = a->len < b->len ? a->len : b->len;
+  int cmp = 0;
+  if (n > 0)
+    cmp = memcmp(a->data, b->data, n);
+  if (cmp != 0)
+    return cmp;
+  if (a->len < b->len)
+    return -1;
+  if (a->len > b->len)
+    return 1;
+  return 0;
+}
+
+static int32_t bytes_view_hash(void *p, size_t len) {
+  capnp_bytes_view *v = (capnp_bytes_view *)p;
+  const uint8_t *s = v->data;
+  const uint8_t *end = s + v->len;
+  uint32_t hash = 5381;
+  (void)len;
+  while (s < end)
+    hash = (hash << 5) + hash + *s++;
+  hash ^= (uint32_t)v->len;
+  return (int32_t)hash;
+}
+
+static Janet bytes_view_next(void *p, Janet key) {
+  capnp_bytes_view *v = (capnp_bytes_view *)p;
+  int32_t i = 0;
+  if (!janet_checktype(key, JANET_NIL)) {
+    if (!janet_checkint(key))
+      return janet_wrap_nil();
+    i = janet_unwrap_integer(key);
+    if (i < 0 || i == INT32_MAX)
+      return janet_wrap_nil();
+    i++;
+  }
+  if ((size_t)i >= v->len)
+    return janet_wrap_nil();
+  return janet_wrap_integer(i);
+}
+
 static JanetByteView bytes_view_bytes(void *p, size_t len) {
   capnp_bytes_view *w = (capnp_bytes_view *)p;
   JanetByteView view;
@@ -579,6 +623,9 @@ static const JanetAbstractType bytes_view_type = {
     .name = "capnp/bytes-view",
     .gcmark = bytes_view_gcmark,
     .get = bytes_view_get,
+    .compare = bytes_view_compare,
+    .hash = bytes_view_hash,
+    .next = bytes_view_next,
     .length = bytes_view_length,
     .call = bytes_view_call,
     .bytes = bytes_view_bytes,
@@ -648,6 +695,19 @@ static Janet cfun_list_get_text(int32_t argc, Janet *argv) {
   if (capnp_list_get_text(&p->ptr, (uint32_t)idx, &s, &n) != CAPNP_OK)
     janet_panicf("capnp/list-get-text: error");
   return janet_stringv((const uint8_t *)s, (int32_t)n);
+}
+
+static Janet cfun_list_text_view(int32_t argc, Janet *argv) {
+  janet_fixarity(argc, 2);
+  capnp_ptr_wrap *p = get_ptr(argv, 0);
+  int32_t idx = janet_getinteger(argv, 1);
+  const char *s = NULL;
+  size_t n = 0;
+  if (idx < 0)
+    janet_panic("capnp/list-text-view: negative");
+  if (capnp_list_get_text(&p->ptr, (uint32_t)idx, &s, &n) != CAPNP_OK)
+    janet_panicf("capnp/list-text-view: error");
+  return make_bytes_view(p->message_abs, (const uint8_t *)s, n);
 }
 
 static uint16_t get_word_count(const Janet *argv, int32_t n,
@@ -1582,6 +1642,7 @@ static const JanetMethod ptr_methods[] = {
     {"text", cfun_get_text},
     {"text-view", cfun_text_view},
     {"data-view", cfun_data_view},
+    {"text-view-at", cfun_list_text_view},
     {"bool-at", cfun_list_get_bool},
     {"i8-at", cfun_list_get_i8},
     {"u8-at", cfun_list_get_u8},
@@ -2841,6 +2902,9 @@ static const JanetReg capnp_cfuns[] = {
     {"list-getp", cfun_list_getp, "(capnp/list-getp list-ptr index)"},
     {"list-get-text", cfun_list_get_text,
      "(capnp/list-get-text list-ptr index)\n\nElement of List(Text)."},
+    {"list-text-view", cfun_list_text_view,
+     "(capnp/list-text-view list-ptr index)\n\n"
+     "Borrowed element of List(Text). capnp/list-get-text still copies."},
     {"list-get-bool", cfun_list_get_bool,
      "(capnp/list-get-bool list index &opt default)"},
     {"list-get-i8", cfun_list_get_i8,
