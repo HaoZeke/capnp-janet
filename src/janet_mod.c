@@ -598,6 +598,13 @@ typedef struct {
   const uint8_t *data;
   size_t len;
   size_t offset;
+  /* Snapshot for an interior pointer of the aliased buffer. Janet
+   * 1.40.1 retargets a bytes view only when the pointer is byte 0 of
+   * the destination, so buffer/push of that interior pointer would
+   * read freed memory. A view with no aliased buffer, and a view that
+   * starts at byte 0, does not use this copy. */
+  uint8_t *snap;
+  size_t snap_cap;
   JanetBuffer *buf;
   Janet message_abs;
 } capnp_bytes_view;
@@ -620,6 +627,15 @@ static const uint8_t *bytes_view_ptr(capnp_bytes_view *w) {
   if (!w->buf->data || w->offset > cap || w->len > cap - w->offset)
     janet_panic("capnp/bytes-view: buffer no longer holds the view");
   return w->buf->data + w->offset;
+}
+
+static int bytes_view_gc(void *p, size_t len) {
+  capnp_bytes_view *w = (capnp_bytes_view *)p;
+  (void)len;
+  free(w->snap);
+  w->snap = NULL;
+  w->snap_cap = 0;
+  return 0;
 }
 
 static int bytes_view_gcmark(void *p, size_t len) {
@@ -703,16 +719,37 @@ static Janet bytes_view_next(void *p, Janet key) {
 static JanetByteView bytes_view_bytes(void *p, size_t len) {
   capnp_bytes_view *w = (capnp_bytes_view *)p;
   JanetByteView view;
+  const uint8_t *src;
   (void)len;
   if (w->len > INT32_MAX)
     janet_panic("capnp/bytes-view: value exceeds Janet's string limit");
-  view.bytes = bytes_view_ptr(w);
+  src = bytes_view_ptr(w);
   view.len = (int32_t)w->len;
+  if (w->len == 0) {
+    view.bytes = (const uint8_t *)"";
+    return view;
+  }
+  /* Byte 0 is retargeted by buffer/push and buffer/blit. An interior
+   * pointer is not, so that case returns a snapshot. */
+  if (!w->buf || src == w->buf->data) {
+    view.bytes = src;
+    return view;
+  }
+  if (w->len > w->snap_cap) {
+    uint8_t *grown = (uint8_t *)realloc(w->snap, w->len);
+    if (!grown)
+      janet_panic("capnp/bytes-view: out of memory");
+    w->snap = grown;
+    w->snap_cap = w->len;
+  }
+  memcpy(w->snap, src, w->len);
+  view.bytes = w->snap;
   return view;
 }
 
 static const JanetAbstractType bytes_view_type = {
     .name = "capnp/bytes-view",
+    .gc = bytes_view_gc,
     .gcmark = bytes_view_gcmark,
     .get = bytes_view_get,
     .compare = bytes_view_compare,
@@ -733,6 +770,8 @@ static Janet make_bytes_view(Janet message_abs, const uint8_t *data,
   w->data = data ? data : (const uint8_t *)"";
   w->len = len;
   w->offset = 0;
+  w->snap = NULL;
+  w->snap_cap = 0;
   w->buf = NULL;
   w->message_abs = message_abs;
   buf = data ? message_alias_buf(message_abs) : NULL;
