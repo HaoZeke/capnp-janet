@@ -546,8 +546,8 @@ connection must end with an Abort of its own. Send functions return
   A failed copy returns -1.
 - =capnp_rpc_fail_owned= :: =int capnp_rpc_fail_owned(int type, char *reason)=.
   =reason= is a =malloc= string.
-  A 0 return stores that buffer as the recorded exception.
-  That stored buffer is freed later.
+  A 0 return stores that string as the recorded exception.
+  That stored string is freed later.
   A -1 return frees a non-null =reason= before the call returns.
   A -1 return leaves an earlier recorded exception in place.
   Returns 0 during a dispatch and during a restorer call when 2 conditions hold.

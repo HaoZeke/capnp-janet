@@ -471,11 +471,11 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "A 0 return stores that buffer as the recorded exception.",
+        "A 0 return stores that string as the recorded exception.",
     ),
     (
         "docs/orgmode/reference.org",
-        "That stored buffer is freed later.",
+        "That stored string is freed later.",
     ),
     (
         "docs/orgmode/reference.org",
