@@ -60,6 +60,11 @@ enum {
  * brand-depth-32 and ann-nest21 report nestingLimit > 0.
  * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
+/* The struct size walk retries at 512.
+ * 15 flattened Wrap structs sit past the reader limit of 64.
+ * An interface brand and an annotation nest keep that limit.
+ * A data message keeps the reader limit of 64. */
+#define SCHEMA_DEPTH_LIMIT 512
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
@@ -2293,6 +2298,31 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
+/* 1 when a field of this struct carries $Json.flatten.
+ * The nested type itself is not read. */
+static int node_has_flatten(const capnp_ptr_t *node) {
+  capnp_ptr_t fields, f, anns, ann;
+  uint32_t i, n, j, na;
+  if (!node || capnp_get_struct_list(node, 3, &fields) ||
+      fields.kind != CAPNP_PK_LIST)
+    return 0;
+  n = capnp_list_len(&fields);
+  for (i = 0; i < n; i++) {
+    if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
+      continue;
+    if (capnp_getp(&f, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
+      continue;
+    na = capnp_list_len(&anns);
+    for (j = 0; j < na; j++) {
+      if (capnp_list_getp(&anns, j, &ann) != CAPNP_OK)
+        continue;
+      if (capnp_get_u64(&ann, 0, 0) == JSON_FLATTEN_ANN_ID)
+        return 1;
+    }
+  }
+  return 0;
+}
+
 /* The name check is not part of the size walk, so that read is given back.
  * A walk that has spent the limit leaves no words for the name. The name
  * is read on the counter from before the walk, and the walk's counter is
@@ -2370,11 +2400,39 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     }
     w.node = &node;
     name_budget = d->msg.traversal_left;
-    if (node.kind == CAPNP_PK_STRUCT && capnp_struct_pads(&node)) {
-      fault_text(&w);
-      rejected = 1;
-    } else if (node.kind == CAPNP_PK_STRUCT)
-      capnp_load_held(node.msg, 1);
+    if (node.kind == CAPNP_PK_STRUCT) {
+      uint64_t budget = d->msg.traversal_left;
+      /* The annotation read is not the size walk. A type nest without
+       * $Json.flatten keeps the depth fault from that walk. */
+      int flattened = node_has_flatten(&node);
+      d->msg.traversal_left = budget;
+      capnp_amp_clear(&d->msg);
+      capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
+      if (capnp_struct_pads(&node)) {
+        capnp_fault_t fault = capnp_load_fault(&d->msg);
+        /* A flattened struct chain is nested past 64.
+         * A type nest without $Json.flatten keeps the reader fault.
+         * An interface brand and an annotation nest keep this limit. */
+        if (fault.what == CAPNP_FAULT_DEPTH && which == ND_STRUCT &&
+            flattened) {
+          capnp_ptr_t sized = node;
+          capnp_amp_clear(&d->msg);
+          capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
+          d->msg.traversal_left = budget;
+          if (sized.depth_left < SCHEMA_DEPTH_LIMIT)
+            sized.depth_left = SCHEMA_DEPTH_LIMIT;
+          if (capnp_struct_pads(&sized)) {
+            fault_text(&w);
+            rejected = 1;
+          } else
+            capnp_load_held(node.msg, 1);
+        } else {
+          fault_text(&w);
+          rejected = 1;
+        }
+      } else
+        capnp_load_held(node.msg, 1);
+    }
     w.node_i = i;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
