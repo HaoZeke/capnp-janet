@@ -1224,11 +1224,32 @@ struct Root { w @0 :Int32; g @1 :Grow(Text); }
 struct RootFlat { w @0 :Int32; g @1 :Flat(Text); }
 struct RootFork { w @0 :Int32; g @1 :Fork(Text); }
 struct RootTwice { w @0 :Int32; g @1 :Twice(Text); }
+const ex :Root = (w = 7);
 EOF
 for typ in Root RootFlat RootFork RootTwice; do
   reject "$work/grow.capnp" "$typ" '{"w":7}' \
     "too many generic type bindings for JSON"
 done
+
+# JSON eval of that const uses the same 32768 binding walk.
+# 20 nested Twice values would otherwise keep copying brands.
+compile "$work/grow.capnp"
+"$helper" evaljson "$work/req.bin" ex "$work/lib.bin" >"$work/got.txt"
+rc=$(awk '/^rc /{print $2}' "$work/got.txt")
+if [[ $rc != 2 ]]; then
+  echo "flat-names eval rc $rc" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
+if [[ ! -f $work/lib.bin || $(wc -c <"$work/lib.bin") -ne 0 ]]; then
+  echo "flat-names eval wrote bytes" >&2
+  exit 1
+fi
+if ! grep -F "too many generic type bindings for JSON" "$work/got.txt" >/dev/null; then
+  echo "flat-names eval missing error" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
 
 # Fat repeats T 4096 times in 1 field type. The third brand would copy more
 # than 16000000 bindings, so the copy itself stops at the limit.

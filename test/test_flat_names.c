@@ -248,6 +248,32 @@ int main(int argc, char **argv) {
   int rc;
   if (argc == 6 && strcmp(argv[1], "alloc") == 0)
     return cmd_alloc(argv[2], argv[3], argv[4], argv[5]);
+  if (argc == 5 && strcmp(argv[1], "evaljson") == 0) {
+    char *json = NULL;
+    size_t jn = 0;
+    if (read_file(argv[2], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+      fprintf(stderr, "flat-names init\n");
+      free(req);
+      capnp_dyn_free(d);
+      return 1;
+    }
+    free(req);
+    rc = capnp_dyn_eval_ex(d, argv[3], 1, 1, &json, &jn);
+    printf("rc %d\nerr %s\n", rc, capnp_dyn_error(d) ? capnp_dyn_error(d) : "");
+    out = fopen(argv[4], "wb");
+    if (!out || (jn && fwrite(json, 1, jn, out) != jn)) {
+      fprintf(stderr, "flat-names write\n");
+      if (out)
+        fclose(out);
+      free(json);
+      capnp_dyn_free(d);
+      return 1;
+    }
+    fclose(out);
+    free(json);
+    capnp_dyn_free(d);
+    return 0;
+  }
   if (argc != 5 && argc != 6)
     return 2;
   if (read_file(argv[1], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {

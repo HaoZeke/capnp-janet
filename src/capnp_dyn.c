@@ -11241,6 +11241,14 @@ static int format_ev(capnp_dyn_t *d, const ev_t *ev, int json, int pretty,
     st = find_struct_id(d, ev->rt.type_id);
     if (!st)
       return CAPNP_ERR_KIND;
+    /* JSON decode and encode stop at JSON_BIND_LIMIT before they write.
+     * eval -ojson uses that same walk. 20 nested Twice values would
+     * otherwise copy each larger brand. */
+    {
+      int cy = flat_json_cycle(d, st, &ev->rt.brand);
+      if (cy)
+        return cy == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
+    }
     if (encode_json_struct(&b, d, st, &ev->rt.brand, &ev->ptr, NULL, NULL, 0,
                            &multi, 0, pretty, 0)) {
       free(b.data);
@@ -11349,6 +11357,7 @@ int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *len = 0;
+  dyn_set_err(d, "");
   prev_drop = drop_json_ann;
   if (json)
     drop_json_ann = 1;
