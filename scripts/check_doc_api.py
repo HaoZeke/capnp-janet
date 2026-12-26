@@ -607,11 +607,27 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "=make-image= panics with that string when the marshaled value contains 1 of those cfunctions and that table does not map it to a symbol.",
+        "=make-image= panics with that string when 2 conditions hold.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The marshaled value contains 1 of those cfunctions.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The symbol for that cfunction is absent from that table.",
     ),
     (
         "docs/newsfragments/+make-image-symbol.dev.md",
-        "When the marshaled value contains that cfunction and that map is absent, janet -c panics and writes no image.",
+        "janet -c panics and writes no image when 2 conditions hold.",
+    ),
+    (
+        "docs/newsfragments/+make-image-symbol.dev.md",
+        "The marshaled value contains that cfunction.",
+    ),
+    (
+        "docs/newsfragments/+make-image-symbol.dev.md",
+        "That map is absent.",
     ),
     (
         "docs/orgmode/tutorial.org",
