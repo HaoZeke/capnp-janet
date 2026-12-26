@@ -1512,11 +1512,11 @@ static int set_list_prim(const capnp_bptr_t *body, uint16_t dwords,
     memset(wbytes(body->b, start_seg, start_word), 0,
            nwords * CAPNP_WORD_BYTES);
     if (items && nbytes) {
-      /* Host-order elements are stored little-endian one at a time.
-       * wire_le is that encoding already, including a raw buffer, so
-       * those bytes are copied. A one-byte element is the same either
-       * way. A memcpy of host order is only right on a little-endian
-       * host, which is why the other widths go through the stores. */
+      /* Host-order elements are stored little-endian, 1 element at a time.
+       * wire_le bytes are that encoding already, so those bytes are copied.
+       * A 1-byte element is the same either way. A memcpy of host order is
+       * only right on a little-endian host, so the other widths use the
+       * little-endian stores. */
       uint8_t *dst = wbytes(body->b, start_seg, start_word);
       const uint8_t *src = (const uint8_t *)items;
       uint32_t i;

@@ -686,16 +686,16 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/get-f64= :: =(capnp/get-f64 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
-  On an aliased buffer, the copy stays readable after the buffer grows.
+  On an aliased buffer, a later call still reads the message after the buffer grows.
 - =capnp/text-view= :: =(capnp/text-view struct-ptr ptr-index)=. A
   =capnp/bytes-view= of the segment bytes, valid while the message is
   reachable. A view of an aliased buffer stores an offset into that
   buffer, so growth of the buffer keeps the view readable. =(length view)=
-  is the byte count without the NUL, and =(view i)= is one byte.
+  is the byte count without the NUL, and =(view i)= is the byte at =i=.
   =capnp/get-text= still returns an owned string.
 - =capnp/get-data= :: =(capnp/get-data struct-ptr ptr-index)=. A Janet string
   of the raw bytes. A length above the Janet string limit panics. On an
-  aliased buffer, the copy stays readable after the buffer grows.
+  aliased buffer, a later call still reads the message after the buffer grows.
 - =capnp/data-view= :: =(capnp/data-view struct-ptr ptr-index)=. A
   =capnp/bytes-view= of the data bytes. A view of an aliased buffer stores
   an offset into that buffer, so growth of the buffer keeps the view
@@ -705,8 +705,9 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/list-get-text= :: =(capnp/list-get-text list-ptr index)=.
 - =capnp/list-text-view= :: =(capnp/list-text-view list-ptr index)=. Borrowed
   element of =List(Text)=. A view of an aliased buffer stores an offset
-  into that buffer. =capnp/list-get-text= still returns an owned string,
-  and that copy stays readable after the buffer grows.
+  into that buffer, so growth of the buffer keeps the view readable.
+  =capnp/list-get-text= still returns an owned string. A later call still
+  reads that element after the buffer grows.
 - =capnp/list-get-bool= :: =(capnp/list-get-bool list index &opt default)=.
 - =capnp/list-get-i8= :: =(capnp/list-get-i8 list index &opt default)=.
 - =capnp/list-get-u8= :: =(capnp/list-get-u8 list index &opt default)=.
@@ -718,11 +719,12 @@ indexing. It also answers to iteration. An index past the end is nil.
 - =capnp/list-get-u64= :: =(capnp/list-get-u64 list index &opt default)=.
 - =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
 - =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
-- =capnp/list-bytes= :: =(capnp/list-bytes list &opt dest)= returns one
+- =capnp/list-bytes= :: =(capnp/list-bytes list &opt dest)= returns 1
   buffer of raw little-endian bytes, including a bit list. The length is
   =(count + 7) / 8= for a bit list and =count= times the element width
   otherwise. =dest=, when passed, must be a buffer, and its length becomes
-  that byte count. =(capnp/list-bytes body pointer-index kind bytes &opt count)=
+  that byte count. =dest= may be the buffer that holds the message.
+  =(capnp/list-bytes body pointer-index kind bytes &opt count)=
   writes that buffer and returns the body. =kind= is =:bool=, =:i8=,
   =:u8=, =:i16=, =:u16=, =:i32=, =:u32=, =:i64=, =:u64=, =:f32=, or
   =:f64=. =count= is the element count. For every kind except =:bool=,

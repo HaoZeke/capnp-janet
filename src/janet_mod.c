@@ -3029,7 +3029,7 @@ static const JanetReg capnp_cfuns[] = {
     {"message-view-buffer", cfun_message_view_buffer,
      "(capnp/message-view-buffer buf)\n\n"
      "Zero-copy view of a stream-framed Cap'n message; buf must stay live. "
-     "Growth of the buffer keeps reads on the same bytes."},
+     "A later read still sees the message bytes after the buffer grows."},
     {"root", cfun_root, "(capnp/root msg)\n\nRoot pointer of the message."},
     {"kind", cfun_kind, "(capnp/kind ptr)\n\n:null | :struct | :list | :cap"},
     {"getp", cfun_getp, "(capnp/getp struct-ptr index)\n\nPointer slot."},
@@ -3057,12 +3057,12 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/get-bool struct-ptr bit-offset &opt schema-default)"},
     {"get-text", cfun_get_text,
      "(capnp/get-text struct-ptr ptr-index)\n\n"
-     "Text at pointer slot. On an aliased buffer, the copy stays readable "
-     "after the buffer grows."},
+     "Text at pointer slot. On an aliased buffer, a later call still reads "
+     "the message after the buffer grows."},
     {"get-data", cfun_get_data,
      "(capnp/get-data struct-ptr ptr-index)\n\n"
-     "Data at pointer slot. On an aliased buffer, the copy stays readable "
-     "after the buffer grows."},
+     "Data at pointer slot. On an aliased buffer, a later call still reads "
+     "the message after the buffer grows."},
     {"text-view", cfun_text_view,
      "(capnp/text-view struct-ptr ptr-index)\n\n"
      "Borrowed text. Valid while the message is reachable. "
@@ -3081,8 +3081,9 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/list-get-text list-ptr index)\n\nElement of List(Text)."},
     {"list-text-view", cfun_list_text_view,
      "(capnp/list-text-view list-ptr index)\n\n"
-     "Borrowed element of List(Text). capnp/list-get-text still copies. "
-     "A view of an aliased buffer stores an offset into that buffer."},
+     "Borrowed element of List(Text). Growth of an aliased buffer keeps "
+     "the view readable. capnp/list-get-text still copies, and a later "
+     "call still reads that element."},
     {"list-get-bool", cfun_list_get_bool,
      "(capnp/list-get-bool list index &opt default)"},
     {"list-get-i8", cfun_list_get_i8,
