@@ -1024,7 +1024,7 @@ struct Hold { w @0 :$(hold_typ 15); }
 EOF
 reject "$work/hold15.capnp" Hold "$(plain_json 15)" "nestingLimit > 0"
 
-# A sibling $Json.flatten does not lift that 15 Wrap field.
+# A sibling $Json.flatten keeps that 15 Wrap field rejected.
 # capnpc-c++ 1.6.1 exits 1. The library writes 0 bytes.
 cat >"$work/holdmix.capnp" <<EOF
 @0xe4a8c0ffee26007c;
