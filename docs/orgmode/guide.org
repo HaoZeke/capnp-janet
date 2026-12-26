@@ -259,12 +259,14 @@ bootstrap. The handler is
 =interface-id= is an =int/u64=. =params= is a copy of the call parameters
 and you may keep it. =results= is an empty builder slot. You allocate
 the result with =capnp/alloc-struct=. The
-slot closes when the handler returns. Return nil, or any other value, to answer the call.
-A non-zero number is the exception path. Return a non-zero number
-after =capnp/rpc-fail= to send that exception.
+slot closes when the handler returns.
+Return nil, 0, or a value of another type to answer the call.
+A number other than 0 is the exception path.
+Return a number other than 0 after =capnp/rpc-fail= to send that exception.
 
 The fill function you pass to =capnp/rpc-call= receives the parameter
-struct. The handler returns and leaves that struct with the vat. A short data-word or pointer-word count
+struct and must not keep it. The struct closes when the fill function
+returns. A short data-word or pointer-word count
 drops fields past the end. =capnp/rpc-answer-cap= is the import id when
 the result content is a capability.
 A Bootstrap answer is that case. =capnp/rpc-answer= is the results struct. =capnp/rpc-finish=
@@ -296,8 +298,8 @@ The same program is =examples/rpc_adder.c=. You allocate both
 connections on the heap. =capnp_rpc_init= takes the send callback.
 =capnp_rpc_set_bootstrap= takes the dispatch function. The server
 pointer must be non-null. A null pointer is no bootstrap.
-The answer is then the refusal a vat with no public interface returns. The caller
-frees that pointer. =capnp_rpc_send_bootstrap=
+The answer is then the refusal a vat with no public interface returns.
+The caller keeps that pointer alive. =capnp_rpc_send_bootstrap=
 returns the question id, or =(uint32_t)-1= when the question table is
 full. You move the queued frames with =capnp_rpc_handle=.
 =capnp_rpc_answer_cap_id= is the import id. =capnp_rpc_send_call= takes
