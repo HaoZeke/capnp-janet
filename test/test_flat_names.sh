@@ -549,6 +549,61 @@ match "$work/arm.capnp" U '{"v":9}'
 match "$work/arm.capnp" U '{"tag":"a","v":4}'
 match "$work/arm.capnp" U '{"tag":"b","b":1}'
 
+# The matched name keeps its prefix when the other arm is active.
+# Cap'n Proto 1.6.1 writes v = 1 on that arm.
+cat >"$work/upfx.capnp" <<'EOF'
+@0xe4a8c0ffee260079;
+using Json = import "/capnp/compat/json.capnp";
+struct Box { v @0 :Int32; }
+struct U $Json.discriminator("tag") {
+  union {
+    a @0 :Box $Json.flatten();
+    b @1 :Box $Json.flatten(prefix = "p.");
+  }
+}
+EOF
+match "$work/upfx.capnp" U '{"tag":"b","v":1}'
+match "$work/upfx.capnp" U '{"tag":"a","p.v":1}'
+match "$work/upfx.capnp" U '{"v":1,"tag":"b"}'
+match "$work/upfx.capnp" U '{"tag":"b","p.v":1}'
+match "$work/upfx.capnp" U '{"tag":"a","v":1}'
+
+cat >"$work/upfx2.capnp" <<'EOF'
+@0xe4a8c0ffee26007a;
+using Json = import "/capnp/compat/json.capnp";
+struct Box { v @0 :Int32; w @1 :Int32; }
+struct U $Json.discriminator("tag") {
+  union {
+    a @0 :Box $Json.flatten(prefix = "aa.");
+    b @1 :Box $Json.flatten(prefix = "b.");
+  }
+}
+EOF
+match "$work/upfx2.capnp" U '{"tag":"b","aa.v":1}'
+match "$work/upfx2.capnp" U '{"tag":"a","b.w":2}'
+match "$work/upfx2.capnp" U '{"aa.v":1,"tag":"b"}'
+match "$work/upfx2.capnp" U '{"tag":"b","b.v":3}'
+match "$work/upfx2.capnp" U '{"tag":"a","aa.w":4}'
+
+cat >"$work/upfxg.capnp" <<'EOF'
+@0xe4a8c0ffee26007b;
+using Json = import "/capnp/compat/json.capnp";
+struct U $Json.discriminator("tag") {
+  union {
+    a :group $Json.flatten() {
+      v @0 :Int32;
+    }
+    b :group $Json.flatten(prefix = "p.") {
+      v @1 :Int32;
+    }
+  }
+}
+EOF
+match "$work/upfxg.capnp" U '{"tag":"b","v":1}'
+match "$work/upfxg.capnp" U '{"tag":"a","p.v":1}'
+match "$work/upfxg.capnp" U '{"v":1,"tag":"b"}'
+match "$work/upfxg.capnp" U '{"tag":"b","p.v":1}'
+
 # 2 type names that share 159 characters and differ at the next byte.
 # Cap'n Proto 1.6.1 keeps both names. The second type carries field x.
 na=$(python3 -c 'print("N"*159+"A")')

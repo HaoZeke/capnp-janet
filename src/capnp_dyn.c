@@ -10151,7 +10151,9 @@ decode_field_again:
         result = -1;
         goto decode_field_out;
       }
-      sub_key = key + strlen(af->flatten_prefix);
+      /* json.c++ slices the prefix of the name that matched.
+       * The active arm's flatten handler then reads that remainder.
+       * The active arm prefix is a different string. */
       if (af->is_group) {
         dyn_struct_t *g = find_struct_id(d, af->group_id);
         if (!g) {
