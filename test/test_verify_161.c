@@ -831,6 +831,78 @@ static void check_flat_union_chain(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* flat-brand.bin is 1 request.
+ * Hold flattens Box(Hold), and Box flattens its parameter.
+ * Cap'n Proto 1.6.1 rejects {"v":1} and writes 0 bytes.
+ * The display name is flat-brand.capnp:Hold.
+ * The root Box(Hold) rejects {"v":1}.
+ * The display name is flat-brand.capnp:Box.
+ * Nest flattens Wrap(Wrap(Leaf)).
+ * The 2 Wrap brands are 2 handlers, so {"v":1} is 48 bytes.
+ * Pair flattens Box(Leaf) under prefix a and prefix b.
+ * {"av":1,"bv":2} is 64 bytes. */
+static void check_flat_brand(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL, *msg = NULL;
+  size_t n = 0, mn = 0;
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m;
+  capnp_ptr_t root;
+  char *json = NULL;
+  size_t jn = 0;
+  const char *err;
+  int rc;
+  snprintf(path, sizeof(path), "%s/flat-brand.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("flat-brand", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  rc = capnp_dyn_decode_json(d, "Hold", "{\"v\":1}", 7, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "cyclic JSON flattening detected") ||
+      !strstr(err, "flat-brand.capnp:Hold"))
+    fail("flat-brand", err && err[0] ? err : "hold");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  rc = capnp_dyn_decode_json(d, "Box(Hold)", "{\"v\":1}", 7, &msg, &mn);
+  err = capnp_dyn_error(d);
+  if (rc != CAPNP_ERR_KIND || mn != 0 || !err ||
+      !strstr(err, "cyclic JSON flattening detected") ||
+      !strstr(err, "flat-brand.capnp:Box"))
+    fail("flat-brand", err && err[0] ? err : "root");
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "Nest", "{\"v\":1}", 7, &msg, &mn) != CAPNP_OK ||
+      mn != 48)
+    fail("flat-brand", "nest");
+  memset(&m, 0, sizeof(m));
+  if (msg && capnp_message_from_flat(&m, msg, mn) == CAPNP_OK &&
+      capnp_root(&m, &root) == CAPNP_OK &&
+      capnp_dyn_encode_json_short(d, "Nest", &root, &json, &jn) == CAPNP_OK) {
+    if (!json || strcmp(json, "{\"v\":1}") != 0)
+      fail("flat-brand", json ? json : "nest encode");
+  } else {
+    fail("flat-brand", "nest encode");
+  }
+  free(json);
+  capnp_message_free(&m);
+  free(msg);
+  msg = NULL;
+  mn = 0;
+  if (capnp_dyn_decode_json(d, "Pair", "{\"av\":1,\"bv\":2}", 16, &msg, &mn) !=
+          CAPNP_OK ||
+      mn != 64)
+    fail("flat-brand", "pair");
+  free(msg);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
@@ -843,5 +915,6 @@ int main(int argc, char **argv) {
   check_flat_chain(dir);
   check_flat_cycle(dir);
   check_flat_union_chain(dir);
+  check_flat_brand(dir);
   return g_fail ? 1 : 0;
 }

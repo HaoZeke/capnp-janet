@@ -307,6 +307,38 @@ static int clone_rtype(const rtype_t *src, rtype_t *dst) {
   return clone_brand_env(&src->brand, &dst->brand);
 }
 
+static int rtype_same(const rtype_t *a, const rtype_t *b);
+
+/* JsonCodec keys a handler by StructSchema, which is the node id plus the brand.
+ * 2 uses of 1 struct id with different brands are 2 handlers. */
+static int brand_same(const brand_env_t *a, const brand_env_t *b) {
+  uint32_t i, j;
+  uint32_t na = (a && a->scopes) ? a->nscopes : 0;
+  uint32_t nb = (b && b->scopes) ? b->nscopes : 0;
+
+  if (na != nb)
+    return 0;
+  for (i = 0; i < na; i++) {
+    if (a->scopes[i].scope_id != b->scopes[i].scope_id ||
+        a->scopes[i].nbinds != b->scopes[i].nbinds)
+      return 0;
+    for (j = 0; j < a->scopes[i].nbinds; j++) {
+      if (!rtype_same(&a->scopes[i].binds[j], &b->scopes[i].binds[j]))
+        return 0;
+    }
+  }
+  return 1;
+}
+
+static int rtype_same(const rtype_t *a, const rtype_t *b) {
+  if (!a || !b)
+    return a == b;
+  if (a->which != b->which || a->list_depth != b->list_depth ||
+      a->type_id != b->type_id || a->any_kind != b->any_kind)
+    return 0;
+  return brand_same(&a->brand, &b->brand);
+}
+
 static int is_ptr_type(uint16_t w) {
   return w == TY_TEXT || w == TY_DATA || w == TY_LIST || w == TY_STRUCT ||
          w == TY_IFACE || w == TY_ANY;
@@ -4357,18 +4389,47 @@ static const char *json_out_name(const dyn_field_t *f) {
   return f->name;
 }
 
-static int flat_path_has(const uint64_t *seen, uint32_t n, uint64_t id);
+/* seen_lim starts at 1 slot per schema struct. A different brand of a struct
+ * id that is already on the path needs another slot, so the arrays grow. */
+static int flat_seen_room(uint64_t **seen, const brand_env_t ***seen_br,
+                          uint32_t *lim, uint32_t need) {
+  uint32_t nlim;
+  uint64_t *ns;
+  const brand_env_t **nb;
+
+  if (need <= *lim)
+    return 0;
+  nlim = *lim ? *lim : 8u;
+  while (nlim < need) {
+    if (nlim > UINT32_MAX / 2u)
+      return -1;
+    nlim *= 2u;
+  }
+  ns = (uint64_t *)realloc(*seen, (size_t)nlim * sizeof(*ns));
+  if (!ns)
+    return -1;
+  *seen = ns;
+  nb = (const brand_env_t **)realloc(*seen_br, (size_t)nlim * sizeof(*nb));
+  if (!nb)
+    return -1;
+  memset(nb + *lim, 0, (size_t)(nlim - *lim) * sizeof(*nb));
+  *seen_br = nb;
+  *lim = nlim;
+  return 0;
+}
 
 /* A flattened group, struct, or union arm adds 0 steps.
  * The walk keeps the caller's depth.
- * A repeated struct id stops that branch.
+ * A repeated struct id with the same brand stops that branch.
+ * A different brand is another handler.
  * Each pointer still observes the reader nesting limit. */
 static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
                               const brand_env_t *env, const capnp_ptr_t *s,
                               const disc_opts_t *disc_override,
                               const char *union_decl_name, const char *prefix,
-                              flat_json_list_t *out, int depth, uint64_t *seen,
-                              uint32_t nseen, uint32_t seen_lim) {
+                              flat_json_list_t *out, int depth, uint64_t **seen_p,
+                              const brand_env_t ***seen_br_p, uint32_t nseen,
+                              uint32_t *seen_lim) {
   uint32_t i;
   uint16_t which = 0xffff;
   disc_opts_t dopts;
@@ -4377,11 +4438,17 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
 
   if (depth > value_depth)
     return -1;
-  if (seen && st &&
-      (flat_path_has(seen, nseen, st->id) || nseen >= seen_lim))
-    return 0;
-  if (seen && st)
-    seen[nseen] = st->id;
+  if (seen_p && st) {
+    uint32_t k;
+    if (flat_seen_room(seen_p, seen_br_p, seen_lim, nseen + 1u))
+      return -1;
+    for (k = 0; k < nseen; k++) {
+      if ((*seen_p)[k] == st->id && brand_same((*seen_br_p)[k], env))
+        return 0;
+    }
+    (*seen_p)[nseen] = st->id;
+    (*seen_br_p)[nseen] = env;
+  }
   s = as_struct(s, &empty);
   memset(&dopts, 0, sizeof(dopts));
   if (!drop_json_ann && disc_override && disc_override->present)
@@ -4410,7 +4477,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         dyn_struct_t *g = find_struct_id(d, f->group_id);
         if (!g ||
             gather_json_fields(d, g, env, s, &f->sub_disc, f->name, next_prefix,
-                               out, depth, seen, nseen + 1, seen_lim))
+                               out, depth, seen_p, seen_br_p, nseen + 1,
+                               seen_lim))
           return -1;
       } else {
         rtype_t ft;
@@ -4423,8 +4491,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         enc_expect_struct(&child);
         if (!cs ||
             gather_json_fields(d, cs, &ft.brand, &child, NULL, NULL,
-                               next_prefix, out, depth, seen, nseen + 1,
-                               seen_lim)) {
+                               next_prefix, out, depth, seen_p, seen_br_p,
+                               nseen + 1, seen_lim)) {
           free_rtype(&ft);
           return -1;
         }
@@ -4475,8 +4543,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           dyn_struct_t *g = find_struct_id(d, uf->group_id);
           if (!g ||
               gather_json_fields(d, g, env, s, &uf->sub_disc, uf->name,
-                                 next_prefix, out, depth, seen, nseen + 1,
-                                 seen_lim))
+                                 next_prefix, out, depth, seen_p, seen_br_p,
+                                 nseen + 1, seen_lim))
             return -1;
         } else {
           rtype_t ft;
@@ -4489,7 +4557,8 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           enc_expect_struct(&child);
           if (!cs ||
               gather_json_fields(d, cs, &ft.brand, &child, NULL, NULL,
-                                 next_prefix, out, depth, seen, nseen + 1,
+                                 next_prefix, out, depth, seen_p, seen_br_p,
+                                 nseen + 1,
                                  seen_lim)) {
             free_rtype(&ft);
             return -1;
@@ -5111,14 +5180,19 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
   {
     uint32_t seen_lim = (d && d->nstructs) ? d->nstructs : 1u;
     uint64_t *seen = (uint64_t *)calloc(seen_lim, sizeof(*seen));
+    const brand_env_t **seen_br =
+        (const brand_env_t **)calloc(seen_lim, sizeof(*seen_br));
     int grc;
-    if (!seen) {
+    if (!seen || !seen_br) {
+      free(seen);
+      free(seen_br);
       free_flat_json_list(&fl);
       return -1;
     }
     grc = gather_json_fields(d, st, env, s, disc_override, union_decl_name, "",
-                             &fl, depth, seen, 0, seen_lim);
+                             &fl, depth, &seen, &seen_br, 0, &seen_lim);
     free(seen);
+    free(seen_br);
     if (grc) {
       free_flat_json_list(&fl);
       return -1;
@@ -5153,109 +5227,164 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
   free_json_list(&jl);
   return buf_ch(b, '}');
 }
-/* The struct id a field reaches, after list elements.
- * through_list is 1 when any element step was a list. */
-static dyn_struct_t *flat_field_struct(const capnp_dyn_t *d, const dyn_field_t *f,
-                                      int *through_list) {
-  capnp_ptr_t cur;
-  int depth = 0;
-
-  if (through_list)
-    *through_list = 0;
-  if (!f)
-    return NULL;
-  if (f->is_group)
-    return find_struct_id(d, f->group_id);
-  if (!f->has_type_proto)
-    return NULL;
-  cur = f->type_proto;
-  while (depth <= TYPE_MAX_DEPTH && cur.kind == CAPNP_PK_STRUCT) {
-    uint16_t w = capnp_get_u16(&cur, 0, 0xffff);
-    capnp_ptr_t el;
-    if (w == TY_STRUCT)
-      return find_struct_id(d, capnp_get_u64(&cur, 8, 0));
-    if (w != TY_LIST)
-      return NULL;
-    if (through_list)
-      *through_list = 1;
-    if (capnp_getp(&cur, 0, &el) != CAPNP_OK || el.kind != CAPNP_PK_STRUCT)
-      return NULL;
-    cur = el;
-    depth++;
-  }
-  return NULL;
-}
-
 /* JsonCodec::loadAnnotatedHandler stores a null handler, then reads fields.
  * A group loads during that read. A flattened struct loads during that read.
- * A repeated struct id on that stack is cyclic JSON flattening.
+ * The handler key is the struct id plus its brand.
+ * A repeated key on that stack is cyclic JSON flattening.
  * Cap'n Proto 1.6.1 reports the cycle and writes 0 bytes.
  * A handler that has finished is reused.
- * 1 struct reached by 2 branches stays acyclic.
+ * 1 struct id reached with 2 brands is 2 handlers.
  * A field that is not flattened is read after the handler is stored.
- * The frames live on the heap, with 1 slot per schema struct.
+ * The frames live on the heap.
  * Returns 0 when the graph has no cycle, -1 on a cycle, -2 on allocation. */
-static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root) {
-  typedef struct flat_cyc_fr {
-    dyn_struct_t *st;
-    uint32_t i;
-    int state;
-  } flat_cyc_fr_t;
-  uint8_t *color;
-  flat_cyc_fr_t *frs;
-  dyn_struct_t **queue;
-  dyn_struct_t *hit;
-  uint32_t limit, nfr, nq, qcap, qh;
-  int rc;
+
+typedef struct flat_cyc_node {
+  dyn_struct_t *st;
+  brand_env_t brand;
+  uint32_t i;
+  int state;
+} flat_cyc_node_t;
+
+static int cyc_grow(flat_cyc_node_t **arr, uint32_t *cap, uint32_t need) {
+  uint32_t ncap;
+  flat_cyc_node_t *p;
+  if (need <= *cap)
+    return 0;
+  ncap = *cap ? *cap : 8u;
+  while (ncap < need) {
+    if (ncap > UINT32_MAX / 2u)
+      return -1;
+    ncap *= 2u;
+  }
+  p = (flat_cyc_node_t *)realloc(*arr, (size_t)ncap * sizeof(*p));
+  if (!p)
+    return -1;
+  memset(p + *cap, 0, (size_t)(ncap - *cap) * sizeof(*p));
+  *arr = p;
+  *cap = ncap;
+  return 0;
+}
+
+static int cyc_has(const flat_cyc_node_t *arr, uint32_t n, dyn_struct_t *st,
+                   const brand_env_t *brand) {
+  uint32_t i;
+  if (!st)
+    return 0;
+  for (i = 0; i < n; i++) {
+    if (arr[i].st && arr[i].st->id == st->id && brand_same(&arr[i].brand, brand))
+      return 1;
+  }
+  return 0;
+}
+
+static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
+  uint32_t i;
+  if (!arr)
+    return;
+  for (i = 0; i < n; i++)
+    free_brand_env(&arr[i].brand);
+}
+
+/* 0 on no edge, -1 on allocation failure.
+ * immediate is 1 for a group or a flattened struct.
+ * depend is 1 for a struct read after the handler is stored.
+ * Json.Value keeps the special handler, so it is not an annotated handler. */
+static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
+                          const brand_env_t *env, dyn_struct_t **sub,
+                          brand_env_t *sub_brand, int *immediate, int *depend) {
+  rtype_t ft;
+  int lists;
+  *sub = NULL;
+  *immediate = 0;
+  *depend = 0;
+  memset(sub_brand, 0, sizeof(*sub_brand));
+  if (!f)
+    return 0;
+  if (f->is_group) {
+    *sub = find_struct_id(d, f->group_id);
+    if (!*sub || (*sub)->id == JSON_VALUE_TYPE_ID)
+      return 0;
+    if (clone_brand_env(env, sub_brand))
+      return -1;
+    *immediate = 1;
+    return 0;
+  }
+  if (!f->has_type_proto)
+    return 0;
+  if (resolve_field_type(d, f, env, &ft))
+    return -1;
+  lists = ft.list_depth;
+  if (ft.which != TY_STRUCT) {
+    free_rtype(&ft);
+    return 0;
+  }
+  *sub = find_struct_id(d, ft.type_id);
+  if (!*sub || (*sub)->id == JSON_VALUE_TYPE_ID) {
+    free_rtype(&ft);
+    return 0;
+  }
+  *sub_brand = ft.brand;
+  memset(&ft.brand, 0, sizeof(ft.brand));
+  free_rtype(&ft);
+  if (f->json_flatten && lists == 0)
+    *immediate = 1;
+  else
+    *depend = 1;
+  return 0;
+}
+
+static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
+                           const brand_env_t *root_brand) {
+  flat_cyc_node_t *stack = NULL, *done = NULL, *queue = NULL;
+  uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0, qh = 0;
+  dyn_struct_t *hit = NULL;
+  int rc = 0;
 
   if (!d || !root)
     return 0;
-  limit = d->nstructs ? d->nstructs : 1u;
-  color = (uint8_t *)calloc(limit, 1);
-  frs = (flat_cyc_fr_t *)calloc(limit, sizeof(*frs));
-  queue = NULL;
-  nfr = 0;
-  nq = 0;
-  qcap = 0;
-  qh = 0;
-  hit = NULL;
-  rc = 0;
-  if (!color || !frs) {
-    free(color);
-    free(frs);
+  scap = d->nstructs ? d->nstructs : 1u;
+  dcap = scap;
+  stack = (flat_cyc_node_t *)calloc(scap, sizeof(*stack));
+  done = (flat_cyc_node_t *)calloc(dcap, sizeof(*done));
+  if (!stack || !done) {
+    free(stack);
+    free(done);
     return -2;
   }
-  frs[0].st = root;
-  frs[0].state = 0;
+  stack[0].st = root;
+  if (clone_brand_env(root_brand, &stack[0].brand)) {
+    free(stack);
+    free(done);
+    return -2;
+  }
   nfr = 1;
   while (nfr > 0 || qh < nq) {
-    flat_cyc_fr_t *fr;
-    uint32_t ix;
+    flat_cyc_node_t *fr;
     if (nfr == 0) {
-      dyn_struct_t *st = queue[qh++];
-      uint32_t sx;
-      if (!st)
+      flat_cyc_node_t item = queue[qh];
+      memset(&queue[qh], 0, sizeof(queue[qh]));
+      qh++;
+      if (!item.st || cyc_has(done, ndone, item.st, &item.brand)) {
+        free_brand_env(&item.brand);
         continue;
-      sx = (uint32_t)(st - d->structs);
-      if (sx >= limit || color[sx] != 0)
-        continue;
-      frs[0].st = st;
-      frs[0].i = 0;
-      frs[0].state = 0;
+      }
+      stack[0] = item;
+      stack[0].i = 0;
+      stack[0].state = 0;
       nfr = 1;
     }
-    fr = &frs[nfr - 1];
+    fr = &stack[nfr - 1];
     if (fr->state == 0) {
-      ix = fr->st ? (uint32_t)(fr->st - d->structs) : limit;
-      if (!fr->st || ix >= limit || color[ix] == 2) {
+      if (!fr->st || cyc_has(done, ndone, fr->st, &fr->brand)) {
+        free_brand_env(&fr->brand);
+        memset(fr, 0, sizeof(*fr));
         nfr--;
         continue;
       }
-      if (color[ix] == 1) {
+      if (nfr > 1 && cyc_has(stack, nfr - 1, fr->st, &fr->brand)) {
         hit = fr->st;
         break;
       }
-      color[ix] = 1;
       fr->i = 0;
       fr->state = 1;
     }
@@ -5267,58 +5396,68 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root) {
       int pushed = 0;
       while (fr->i < fr->st->nfields) {
         const dyn_field_t *f = &fr->st->fields[fr->i];
-        int through = 0;
-        dyn_struct_t *sub = flat_field_struct(d, f, &through);
-        int immediate = 0;
-        if (sub && sub->id == JSON_VALUE_TYPE_ID)
-          sub = NULL;
-        if (sub && f->is_group)
-          immediate = 1;
-        else if (sub && f->json_flatten && !through)
-          immediate = 1;
-        if (sub && !immediate) {
-          if (nq == qcap) {
-            uint32_t ncap = qcap ? qcap * 2u : 8u;
-            dyn_struct_t **nqitems;
-            if (qcap > UINT32_MAX / 2u) {
-              rc = -2;
-              break;
-            }
-            nqitems = (dyn_struct_t **)realloc(queue, (size_t)ncap * sizeof(*queue));
-            if (!nqitems) {
-              rc = -2;
-              break;
-            }
-            queue = nqitems;
-            qcap = ncap;
-          }
-          queue[nq++] = sub;
+        dyn_struct_t *sub = NULL;
+        brand_env_t edge;
+        int immediate = 0, depend = 0;
+        memset(&edge, 0, sizeof(edge));
+        if (flat_take_edge(d, f, &fr->brand, &sub, &edge, &immediate, &depend)) {
+          rc = -2;
+          break;
         }
-        if (immediate) {
-          uint32_t sx = (uint32_t)(sub - d->structs);
-          if (sx < limit && color[sx] == 1) {
+        if (depend && sub) {
+          if (!cyc_has(done, ndone, sub, &edge) &&
+              !cyc_has(queue, nq, sub, &edge)) {
+            if (cyc_grow(&queue, &qcap, nq + 1u)) {
+              free_brand_env(&edge);
+              rc = -2;
+              break;
+            }
+            queue[nq].st = sub;
+            queue[nq].brand = edge;
+            queue[nq].i = 0;
+            queue[nq].state = 0;
+            memset(&edge, 0, sizeof(edge));
+            nq++;
+          }
+        }
+        if (immediate && sub) {
+          if (cyc_has(stack, nfr, sub, &edge)) {
+            free_brand_env(&edge);
             hit = sub;
             break;
           }
-          if (sx < limit && color[sx] == 0) {
+          if (!cyc_has(done, ndone, sub, &edge)) {
+            if (cyc_grow(&stack, &scap, nfr + 1u)) {
+              free_brand_env(&edge);
+              rc = -2;
+              break;
+            }
+            fr = &stack[nfr - 1];
             fr->state = 2;
-            frs[nfr].st = sub;
-            frs[nfr].i = 0;
-            frs[nfr].state = 0;
+            stack[nfr].st = sub;
+            stack[nfr].brand = edge;
+            stack[nfr].i = 0;
+            stack[nfr].state = 0;
+            memset(&edge, 0, sizeof(edge));
             nfr++;
             pushed = 1;
             break;
           }
         }
+        free_brand_env(&edge);
         fr->i++;
       }
       if (rc || hit)
         break;
       if (pushed)
         continue;
-      ix = (uint32_t)(fr->st - d->structs);
-      if (ix < limit)
-        color[ix] = 2;
+      if (cyc_grow(&done, &dcap, ndone + 1u)) {
+        rc = -2;
+        break;
+      }
+      done[ndone] = *fr;
+      memset(fr, 0, sizeof(*fr));
+      ndone++;
       nfr--;
     }
   }
@@ -5337,8 +5476,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root) {
     dyn_set_err(d, msg);
     rc = -1;
   }
-  free(color);
-  free(frs);
+  cyc_free_nodes(stack, nfr);
+  cyc_free_nodes(done, ndone);
+  cyc_free_nodes(queue, nq);
+  free(stack);
+  free(done);
   free(queue);
   return rc;
 }
@@ -5389,7 +5531,7 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
     return CAPNP_ERR_KIND;
   }
   if (json) {
-    int cy = flat_json_cycle(d, st);
+    int cy = flat_json_cycle(d, st, &rt.brand);
     if (cy) {
       free_rtype(&rt);
       return cy == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
@@ -8385,18 +8527,42 @@ typedef struct flat_claim_fr {
   const disc_opts_t *disc_override;
   const char *union_decl_name;
   const char *key;
+  brand_env_t brand;
   uint32_t i;
   int in_union;
   int state;
 } flat_claim_fr_t;
 
-static int flat_path_has(const uint64_t *seen, uint32_t n, uint64_t id) {
+static int claim_path_has(const flat_claim_fr_t *frs, uint32_t n, uint64_t id,
+                          const brand_env_t *brand) {
   uint32_t i;
   for (i = 0; i < n; i++) {
-    if (seen[i] == id)
+    if (frs[i].st && frs[i].st->id == id && brand_same(&frs[i].brand, brand))
       return 1;
   }
   return 0;
+}
+
+static int claim_grow(flat_claim_fr_t **frs, uint32_t *cap) {
+  uint32_t ncap;
+  flat_claim_fr_t *p;
+  if (*cap > UINT32_MAX / 2u)
+    return -1;
+  ncap = *cap ? *cap * 2u : 8u;
+  p = (flat_claim_fr_t *)realloc(*frs, (size_t)ncap * sizeof(*p));
+  if (!p)
+    return -1;
+  memset(p + *cap, 0, (size_t)(ncap - *cap) * sizeof(*p));
+  *frs = p;
+  *cap = ncap;
+  return 0;
+}
+
+static void claim_release(flat_claim_fr_t *frs, uint32_t nfr) {
+  while (nfr > 0) {
+    nfr--;
+    free_brand_env(&frs[nfr].brand);
+  }
 }
 
 static const disc_opts_t *flat_disc_src(const dyn_struct_t *st,
@@ -8411,10 +8577,12 @@ static const disc_opts_t *flat_disc_src(const dyn_struct_t *st,
 /* 1 means the walk is finished. 0 means the parent frame resumes. */
 static int flat_claim_leave(flat_claim_fr_t *frs, uint32_t *nfr, uint32_t *nseen,
                             int *child_ok, int ok, int *result) {
+  if (*nfr > 0) {
+    free_brand_env(&frs[*nfr - 1].brand);
+    (*nfr)--;
+  }
   if (*nseen > 0)
     (*nseen)--;
-  if (*nfr > 0)
-    (*nfr)--;
   *child_ok = ok;
   if (*nfr == 0) {
     *result = ok ? 1 : 0;
@@ -8427,26 +8595,27 @@ static int flat_claim_leave(flat_claim_fr_t *frs, uint32_t *nfr, uint32_t *nseen
 /* A flattened struct or group can match key before the union tag is seen.
  * A flattened group, struct, or union arm adds 0 steps.
  * The walk keeps the caller's depth.
- * A repeated struct id stops that branch.
+ * A repeated struct id with the same brand stops that branch.
+ * A different brand is another handler.
  * Frames for the walk live on the heap.
- * The frame list holds 1 slot per schema struct. */
+ * The frame list starts at 1 slot per schema struct. */
 static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
                                   const disc_opts_t *disc_override,
                                   const char *union_decl_name, const char *key,
-                                  int *needs_union_tag, int depth) {
+                                  int *needs_union_tag, const brand_env_t *brand,
+                                  int depth) {
   flat_claim_fr_t *frs;
-  uint64_t *seen;
-  uint32_t limit, nfr, nseen;
+  uint32_t cap, nfr, nseen;
   int child_ok, result;
 
   if (!st || depth > value_depth)
     return 0;
-  limit = (d && d->nstructs) ? d->nstructs : 1u;
-  frs = (flat_claim_fr_t *)calloc(limit, sizeof(*frs));
-  seen = (uint64_t *)calloc(limit, sizeof(*seen));
-  if (!frs || !seen) {
+  cap = (d && d->nstructs) ? d->nstructs : 1u;
+  frs = (flat_claim_fr_t *)calloc(cap, sizeof(*frs));
+  if (!frs)
+    return 0;
+  if (clone_brand_env(brand, &frs[0].brand)) {
     free(frs);
-    free(seen);
     return 0;
   }
   frs[0].st = st;
@@ -8474,7 +8643,8 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       fr->state = 1;
     }
     if (fr->state == 0) {
-      if (!fr->st || flat_path_has(seen, nseen, fr->st->id) || nseen >= limit) {
+      if (!fr->st || claim_path_has(frs, nseen, fr->st->id, &fr->brand)) {
+        free_brand_env(&fr->brand);
         nfr--;
         child_ok = 0;
         if (nfr == 0)
@@ -8482,7 +8652,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         frs[nfr - 1].state = 2;
         continue;
       }
-      seen[nseen++] = fr->st->id;
+      nseen++;
       src = flat_disc_src(fr->st, fr->disc_override);
       if (src) {
         if (src->has_name)
@@ -8514,24 +8684,49 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         if (strncmp(fr->key, f->flatten_prefix, plen) == 0) {
           const char *sub_key = fr->key + plen;
           const dyn_struct_t *sub_st = NULL;
-          if (f->is_group)
+          brand_env_t sub_brand;
+          int have_brand = 0;
+          memset(&sub_brand, 0, sizeof(sub_brand));
+          if (f->is_group) {
             sub_st = find_struct_id(d, f->group_id);
-          else if (f->has_type_proto &&
-                   capnp_get_u16(&f->type_proto, 0, 0xffff) == TY_STRUCT)
-            sub_st = find_struct_id(d, capnp_get_u64(&f->type_proto, 8, 0));
-          if (sub_st && nfr < limit && !flat_path_has(seen, nseen, sub_st->id)) {
+            if (sub_st && clone_brand_env(&fr->brand, &sub_brand) == 0)
+              have_brand = 1;
+            else
+              sub_st = NULL;
+          } else if (f->has_type_proto) {
+            rtype_t ft;
+            if (resolve_field_type(d, f, &fr->brand, &ft) == 0) {
+              if (ft.list_depth == 0 && ft.which == TY_STRUCT) {
+                sub_st = find_struct_id(d, ft.type_id);
+                sub_brand = ft.brand;
+                memset(&ft.brand, 0, sizeof(ft.brand));
+                have_brand = 1;
+              }
+              free_rtype(&ft);
+            }
+          }
+          if (sub_st && have_brand &&
+              !claim_path_has(frs, nseen, sub_st->id, &sub_brand)) {
+            if (nfr >= cap && claim_grow(&frs, &cap)) {
+              free_brand_env(&sub_brand);
+              claim_release(frs, nfr);
+              free(frs);
+              return 0;
+            }
+            fr = &frs[nfr - 1];
             fr->in_union = in_union;
             fr->state = 2;
+            memset(&frs[nfr], 0, sizeof(frs[nfr]));
             frs[nfr].st = sub_st;
+            frs[nfr].brand = sub_brand;
             frs[nfr].disc_override = f->is_group ? &f->sub_disc : NULL;
             frs[nfr].union_decl_name = f->is_group ? f->name : NULL;
             frs[nfr].key = sub_key;
-            frs[nfr].i = 0;
-            frs[nfr].in_union = 0;
             frs[nfr].state = 0;
             nfr++;
             break;
           }
+          free_brand_env(&sub_brand);
         }
       } else if (!(in_union && src && src->present && src->has_value_name) &&
                  strcmp(fr->key, f->json_name) == 0) {
@@ -8549,8 +8744,8 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         break;
     }
   }
+  claim_release(frs, nfr);
   free(frs);
-  free(seen);
   return result;
 }
 
@@ -8763,7 +8958,7 @@ decode_field_again:
       dyn_struct_t *g = find_struct_id(d, f->group_id);
       int needs_tag = 0;
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
-                                      &needs_tag, depth + 1)) {
+                                      &needs_tag, env, depth + 1)) {
         /* A flattened group adds 0 steps. It stays in the parent JSON object. */
         view = group_view(g, st);
         st = &view;
@@ -8782,7 +8977,7 @@ decode_field_again:
       }
       cs = find_struct_id(d, ft.type_id);
       if (cs && schema_claims_flat_key(d, cs, NULL, NULL, sub_key, &needs_tag,
-                                       depth + 1)) {
+                                       &ft.brand, depth + 1)) {
         capnp_bptr_t child;
         if (ensure_flattened_struct_slot(st, f, cs, body, &child)) {
           free_rtype(&ft);
@@ -8822,14 +9017,15 @@ decode_field_again:
     if (f->is_group) {
       dyn_struct_t *g = find_struct_id(d, f->group_id);
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
-                                      NULL, depth + 1))
+                                      NULL, env, depth + 1))
         claims = 1;
     } else {
       rtype_t ft;
       if (resolve_field_type(d, f, env, &ft) == 0) {
         dyn_struct_t *cs = find_struct_id(d, ft.type_id);
         if (cs &&
-            schema_claims_flat_key(d, cs, NULL, NULL, sub_key, NULL, depth + 1))
+            schema_claims_flat_key(d, cs, NULL, NULL, sub_key, NULL, &ft.brand,
+                                   depth + 1))
           claims = 1;
         free_rtype(&ft);
       }
@@ -9107,7 +9303,7 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
     return CAPNP_ERR_KIND;
   }
   if (json) {
-    int cy = flat_json_cycle(d, st);
+    int cy = flat_json_cycle(d, st, &rt.brand);
     if (cy) {
       free_rtype(&rt);
       return cy == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
