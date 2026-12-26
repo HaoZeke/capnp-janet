@@ -368,9 +368,11 @@ from its own send callback and reads with =capnp_read_frame=.
 
 ** Restore
 
-=capnp/rpc-restore= takes =(fn [object-id] handler-or-nil)=. =object-id=
-is the Bootstrap text and is valid only for that call. It is a byte
-list, including the trailing NUL. Nil declines the name. A function
+=capnp/rpc-restore= takes =(fn [object-id] handler-or-nil)=.
+=object-id= is a copy of the Bootstrap text.
+It is a byte list, including the trailing NUL.
+You may keep that copy.
+Nil declines the name. A function
 becomes the bootstrap handler for the capability this restore returns.
 =capnp/rpc-fail=, then nil, sends that exception. A throw fails the
 restore.
@@ -403,7 +405,10 @@ unimplemented. You then return a Janet number other than 0.
 A return of 1 sends the recorded exception.
 0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.
 nil after =capnp/rpc-fail= from this handler answers the call.
-Outside a handler the call returns false and changes nothing. The C calls are =capnp_rpc_fail=,
+=capnp/rpc-fail= returns true from the handler and from the restorer.
+It returns false outside those calls and changes nothing.
+The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.
+The C calls are =capnp_rpc_fail=,
 =capnp_rpc_fail_owned=, and =capnp_rpc_unimplemented=. The reason
 =capnp_rpc_unimplemented= sends names the interface, the type id, and
 the method.
@@ -435,8 +440,7 @@ panics when the window is full or the stream has already failed.
 You handle each Return before =capnp/rpc-stream-finish=.
 That function calls =capnp_rpc_send_finish= for each outstanding question.
 A Return with =noFinishNeeded= drops the local copy and sends no frame.
-=examples/rpc_adder.janet= is that case.
-The result is a struct with 0 capabilities, so finish sends no frame.
+=examples/rpc_adder.janet= returns a struct with 0 capabilities, so that Return sets =noFinishNeeded=.
 The program sends the call, exchanges the Return, reads the sum, then finishes.
 A call that is still unanswered sends 1 Finish frame.
 A call that failed sends 1 Finish frame.

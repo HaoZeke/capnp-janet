@@ -121,7 +121,21 @@ You regenerate the fixtures with
 * C embed
 
 You call =capnp_janet_register(env)= after =janet_init= when you
-amalgamate Janet. A compiled =.jimage= keeps the frozen Janet functions,
-and the host registers the native =capnp/*= cfunctions again before
-unmarshal. The [[file:architecture.org][architecture]] page describes that
-order.
+amalgamate Janet. =make-image= stores the Janet function and records
+each native =capnp/*= cfunction as its symbol.
+=(import capnp)= and then =janet -c= panics with
+=no registry value and cannot marshal=.
+=capnp_janet_register= does not fill =make-image-dict=, and =make-image=
+panics with that string.
+Put each cfunction into =make-image-dict= with its symbol as the value
+before =make-image=.
+=load-image= reads =load-image-dict=.
+The =make-image-dict= binding holds its table in the =:value= entry.
+The =load-image-dict= binding holds its table in the =:value= entry.
+=capnp_janet_register= leaves the native cfunctions out of
+=load-image-dict=.
+A missing registry entry unmarshals as nil.
+=capnp_janet_lookup_into= on that table binds the call.
+=(unmarshal image (env-lookup env))= binds the call after
+=capnp_janet_register=.
+The [[file:reference.org][reference]] lists those 2 calls.

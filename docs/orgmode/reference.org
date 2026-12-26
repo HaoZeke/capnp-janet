@@ -501,6 +501,8 @@ connection must end with an Abort of its own. Send functions return
 - =capnp_rpc_set_restorer= :: =void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx, capnp_rpc_restorer_fn restore)=.
   =object_id= is text and is valid only for the call. A failed read skips
   the callback. A null server from the callback declines the name.
+  =capnp_rpc_fail= during the call answers with that exception when the callback returns a null server.
+  A returned server leaves that exception unsent.
 - =capnp_rpc_export= :: =int capnp_rpc_export(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
   Returns the export id, or -1 when the table is full.
 - =capnp_rpc_handle= :: =int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)=.
@@ -558,8 +560,9 @@ connection must end with an Abort of its own. Send functions return
 - =capnp_rpc_stream_finish= :: =int capnp_rpc_stream_finish(capnp_rpc_conn_t *c, capnp_rpc_stream_t *s)=.
   Calls =capnp_rpc_send_finish= for each outstanding question.
   A Return with =noFinishNeeded= drops the local copy and sends no frame.
-  A call that is still unanswered sends 1 Finish frame and returns =CAPNP_ERR_ARG=.
-  A call that failed sends 1 Finish frame and returns =CAPNP_ERR_ARG=.
+  A call that is still unanswered sends 1 Finish frame.
+  A call that failed sends 1 Finish frame.
+  Either outcome makes this function return =CAPNP_ERR_ARG=.
   Feed each Return to =capnp_rpc_handle= before this call.
   The function returns without waiting for another peer message.
 
@@ -765,11 +768,19 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-answer= :: =(capnp/rpc-answer conn question-id)=. Results struct.
 - =capnp/rpc-finish= :: =(capnp/rpc-finish conn question-id)=.
 - =capnp/rpc-serve= :: =(capnp/rpc-serve conn handler)=. =handler= is
-  =(fn [interface-id method-id params results] ...)=. =params= and
-  =results= are valid only for the call.
+  =(fn [interface-id method-id params results] ...)=.
+  =params= is a copy of the call parameters and you may keep it.
+  =results= is an empty builder slot.
+  You allocate the result with =capnp/alloc-struct=.
+  The slot closes when the handler returns.
+  A later use of that slot panics with =capnp/builder: value is no longer valid=.
+  A struct allocated from that slot panics with the same string.
 - =capnp/rpc-restore= :: =(capnp/rpc-restore conn restorer)=. =restorer=
-  is =(fn [object-id] handler-or-nil)=. The id is text and is valid only
-  for the call. Nil declines. =capnp/rpc-fail= and then nil sends that
+  is =(fn [object-id] handler-or-nil)=.
+  The id is a copy of the Bootstrap text.
+  It is a byte list, including the trailing NUL.
+  You may keep that copy.
+  Nil declines. =capnp/rpc-fail= and then nil sends that
   exception. A throw fails the call with the reason.
 - =capnp/rpc-fail= :: =(capnp/rpc-fail type reason)=. From inside
   =capnp/rpc-serve=, return a Janet number other than 0 to send that
@@ -782,7 +793,9 @@ nil. An in-range index of a primitive list panics.
   0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.
   nil after =capnp/rpc-fail= from that handler answers the call.
   =capnp/rpc-fail= and then 1 sends the recorded exception.
-  Returns false outside a handler.
+  Returns true from that handler and from the restorer.
+  Returns false outside those calls and changes nothing.
+  The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.
 - =capnp/rpc-listen-tcp= :: =(capnp/rpc-listen-tcp host port)= returns
   =[listener bound-port]=.
 - =capnp/rpc-listen-unix= :: =(capnp/rpc-listen-unix path)=.
@@ -799,7 +812,7 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-stream-finish= :: =(capnp/rpc-stream-finish conn stream)=.
   A Return with =noFinishNeeded= sends no frame.
   An unanswered call and a failed call each send 1 Finish frame.
-  The call panics with =capnp/rpc-stream-finish: a call failed=.
+  The Janet call panics with =capnp/rpc-stream-finish: a call failed=.
   Feed each Return to =capnp/rpc-handle= or =capnp/rpc-recv= first.
 
 Generated modules add =Type-init-root=, =Type-get-field=,

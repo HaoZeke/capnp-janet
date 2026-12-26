@@ -72,6 +72,7 @@ def method_names():
 
 CLAIM_FILES = (
     "docs/orgmode/guide.org",
+    "docs/orgmode/tutorial.org",
     "docs/orgmode/architecture.org",
     "docs/orgmode/install.org",
     "docs/orgmode/reference.org",
@@ -123,6 +124,18 @@ FORBIDDEN = (
     "leaves that reason in the Return frame",
     "Sends Finish for each outstanding call",
     "returns before the peer answers",
+    "Ubuntu's Meson 1.3.2 installs that program with no rpath.",
+    "Ubuntu's Meson 1.3.2 installs capnpc-janet with no rpath.",
+    "The Ubuntu package is 1.3.2-1ubuntu1.",
+    "=results= are valid only for the call.",
+    "is valid only for that call",
+    "The id is text and is valid only",
+    "Returns false outside a handler.",
+    "Outside a handler the call returns false and changes nothing.",
+    "and returns =CAPNP_ERR_ARG=.",
+    "The call panics with =capnp/rpc-stream-finish: a call failed=.",
+    "registers the native =capnp/*= cfunctions again before",
+    "module is the CLI path: =(import capnp)=, then =janet -c=.",
 )
 
 # Corrected claims. Each must stay in the named page.
@@ -221,6 +234,18 @@ REQUIRED = (
         "docs/orgmode/guide.org",
         "nil after =capnp/rpc-fail= from this handler answers the call.",
     ),
+    (
+        "docs/orgmode/guide.org",
+        "=capnp/rpc-fail= returns true from the handler and from the restorer.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "It returns false outside those calls and changes nothing.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.",
+    ),
     ("docs/orgmode/guide.org", "The struct closes when the fill function returns."),
     ("docs/orgmode/guide.org", "capnp/builder: value is no longer valid"),
     (
@@ -228,6 +253,8 @@ REQUIRED = (
         "The caller owns the server pointer and keeps it alive.",
     ),
     ("docs/orgmode/guide.org", "=capnp_rpc_free= leaves that pointer stored."),
+    ("docs/orgmode/guide.org", "=object-id= is a copy of the Bootstrap text."),
+    ("docs/orgmode/guide.org", "You may keep that copy."),
     ("docs/orgmode/guide.org", "=capnp/rpc-fail=, then nil, sends that exception."),
     (
         "docs/orgmode/reference.org",
@@ -258,6 +285,54 @@ REQUIRED = (
         "=capnp/rpc-fail= and then nil sends that",
     ),
     (
+        "docs/orgmode/reference.org",
+        "=params= is a copy of the call parameters and you may keep it.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "You allocate the result with =capnp/alloc-struct=.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The slot closes when the handler returns.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A later use of that slot panics with =capnp/builder: value is no longer valid=.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A struct allocated from that slot panics with the same string.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The id is a copy of the Bootstrap text.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "You may keep that copy.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns true from that handler and from the restorer.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns false outside those calls and changes nothing.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=capnp_rpc_fail= during the call answers with that exception when the callback returns a null server.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A returned server leaves that exception unsent.",
+    ),
+    (
         "docs/orgmode/architecture.org",
         "A segment opened for the object and its 1-word pad adds its capacity to that sum.",
     ),
@@ -267,12 +342,24 @@ REQUIRED = (
     ),
     ("docs/orgmode/architecture.org", "which is =2^29 - 1=."),
     (
-        "docs/orgmode/install.org",
-        "Ubuntu's Meson 1.3.2 installs that program with no rpath.",
+        "docs/orgmode/architecture.org",
+        "=(import capnp)= and then =janet -c= panics with =no registry value and cannot marshal=.",
     ),
     (
         "docs/orgmode/install.org",
-        "The PyPI package meson 1.12.1 removes the build =$ORIGIN/= entry on install.",
+        "Ubuntu's package meson 1.3.2-1ubuntu1 and the PyPI package meson 1.12.1 remove the build =$ORIGIN/= entry on install.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "With gcc 13.3.0, that install has no =RPATH= and no =RUNPATH=.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "With conda-forge gcc 15.3.0, that install keeps =RPATH= as the pixi =lib= directory.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "conda-forge gcc 15.3.0 stores =RPATH= as =$ORIGIN/= plus the pixi =lib= directory on the build-tree program.",
     ),
     (
         "docs/orgmode/install.org",
@@ -292,6 +379,10 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
+        "=examples/rpc_adder.janet= returns a struct with 0 capabilities, so that Return sets =noFinishNeeded=.",
+    ),
+    (
+        "docs/orgmode/guide.org",
         "A call that is still unanswered sends 1 Finish frame.",
     ),
     (
@@ -308,11 +399,35 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "A call that failed sends 1 Finish frame and returns =CAPNP_ERR_ARG=.",
+        "Either outcome makes this function return =CAPNP_ERR_ARG=.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The Janet call panics with =capnp/rpc-stream-finish: a call failed=.",
     ),
     ("docs/orgmode/wire.org", "whole number of words"),
     ("README.md", "capnp_message_t message = {0}"),
     ("README.md", "`List(Void)` upgrades to empty structs"),
+    (
+        "docs/orgmode/tutorial.org",
+        "=(import capnp)= and then =janet -c= panics with =no registry value and cannot marshal=.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "Put each cfunction into =make-image-dict= with its symbol as the value before =make-image=.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A missing registry entry unmarshals as nil.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "=capnp_janet_lookup_into= on that table binds the call.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "=(unmarshal image (env-lookup env))= binds the call after =capnp_janet_register=.",
+    ),
 )
 
 

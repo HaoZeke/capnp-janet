@@ -45,8 +45,9 @@ Janet for Mortals, chapter 2, describes. Native
 =capnp/*= cfunctions are not stored in the image. You register them
 again, then you unmarshal with =janet_env_lookup= or
 =capnp_janet_lookup_into=, and the bytecode calls resolve. A pack with no
-Cap'n calls unmarshals with core lookup only. The optional =capnp.so=
-module is the CLI path: =(import capnp)=, then =janet -c=.
+Cap'n calls unmarshals with core lookup only.
+=(import capnp)= and then =janet -c= panics with
+=no registry value and cannot marshal=.
 
 * Embed sketch
 
