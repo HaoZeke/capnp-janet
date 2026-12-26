@@ -111,14 +111,16 @@ $ pixi run -e janet -- env JANET_PATH=build-janet janet -e '(import capnp) (impo
 employment union. =test/test_addressbook.c= sets fields in schema order
 and compares =test/fixtures/addressbook_alice_bob.bin= with official
 =capnp encode=. That comparison checks allocation order.
-=test/test_differential.sh= checks canonical bytes, which do not depend on
-that order. You regenerate the fixtures with
+=test/test_differential.sh= checks canonical bytes.
+A reverse field order matches the schema-order canonical bytes.
+You regenerate the fixtures with
 =./scripts/gen-sample-fixtures.sh= when =capnp= is on =PATH=.
 =examples/read_addressbook.janet= reads the golden. The guide includes it.
 
 * C embed
 
 You call =capnp_janet_register(env)= after =janet_init= when you
-amalgamate Janet. A compiled =.jimage= does not store the native
-=capnp/*= cfunctions. You register them again, then you unmarshal. The
-[[file:architecture.org][architecture]] page describes that order.
+amalgamate Janet. A compiled =.jimage= keeps the frozen Janet functions,
+and the host registers the native =capnp/*= cfunctions again before
+unmarshal. The [[file:architecture.org][architecture]] page describes that
+order.
