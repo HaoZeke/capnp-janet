@@ -9,14 +9,16 @@ CMake installs the C library and =capnpc-janet=.
 
 * Janet module
 
-You need Janet 1.36 or newer, a C11 compiler, and spork.
+You need Janet 1.38 or newer, a C11 compiler, and spork.
+Janet 1.38 is the first release with =janet --install=.
 =bundle/init.janet= loads =project.janet= through =spork/declare-cc=.
 spork installs =janet-pm= into =(dyn :syspath)/bin=.
 The script's shebang is =janet=, so =janet= has to be on =PATH=.
 
 =janet --install= writes into =(dyn :syspath)=.
-With =JANET_PATH= set, the first entry becomes that directory.
-Janet then searches that directory alone.
+Set =JANET_PATH= to 1 directory and that directory becomes =(dyn :syspath)=.
+When =JANET_PATH= lists more than 1 directory, Janet 1.38 through 1.41 store the last entry in =(dyn :syspath)=, and Janet 1.42 stores the first entry.
+Janet searches every entry, and it does not search the compiled-in directory.
 Leave =JANET_PATH= unset for a writable compiled-in directory.
 For a read-only compiled-in directory, set =JANET_PATH= and keep it for later imports.
 Install spork into that directory before capnp.

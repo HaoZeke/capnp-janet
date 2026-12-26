@@ -22,8 +22,9 @@ environment builds the C library and does not include Janet.
 [`docs/orgmode/install.org`](docs/orgmode/install.org) is the how-to for
 `janet-pm`, Meson, CMake, and `capnpc-janet`.
 
-Janet 1.36 or newer, with spork already installed. spork puts `janet-pm`
-on `(dyn :syspath)/bin`. From a clone of this repository:
+Janet 1.38 or newer, with spork already installed. Janet 1.38 is the
+first release with `janet --install`. spork puts `janet-pm` on
+`(dyn :syspath)/bin`. From a clone of this repository:
 
 ```console
 $ janet --install .
