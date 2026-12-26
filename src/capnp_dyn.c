@@ -6249,7 +6249,8 @@ static int flat_enum_names(capnp_dyn_t *d, const dyn_enum_t *en) {
   return rc;
 }
 
-/* 0 when the enum is queued, or the field is not an enum.
+/* 0 when an enum field is queued.
+ * A group or a type other than an enum returns 0.
  * -1 reports allocation failure.
  * List elements unwrap to the enum.
  * An enum that already has a handler is not queued again.
