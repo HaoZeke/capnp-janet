@@ -48,6 +48,14 @@ command -v "$cxx" >/dev/null || {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The installed capnp binary carries the libdir as its run path.
+# This generator needs that same path, or the dynamic loader exits 127.
+libdir=$(pkg-config --variable=libdir capnp)
+if [[ -z $libdir || ! -d $libdir ]]; then
+  echo "gen-canon-charge: capnp libdir is missing" >&2
+  exit 1
+fi
 # shellcheck disable=SC2046
-"$cxx" -std=c++14 -O2 -o "$work/gen" "$src" $(pkg-config --cflags --libs capnp)
+"$cxx" -std=c++14 -O2 -o "$work/gen" "$src" $(pkg-config --cflags --libs capnp) \
+  -Wl,-rpath,"$libdir"
 "$work/gen"
