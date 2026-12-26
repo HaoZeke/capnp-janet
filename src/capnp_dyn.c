@@ -6024,6 +6024,17 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
         memset(&ft.brand, 0, sizeof(ft.brand));
         free_rtype(&ft);
       }
+      /* Json.Value keeps the special handler.
+       * A flattened Json.Value asks for a second handler.
+       * Cap'n Proto 1.6.1 reports that the type already has a different handler.
+       * The byte count is 0. */
+      if (sub->id == JSON_VALUE_TYPE_ID) {
+        dyn_set_err(d, "expected existing == replacement; "
+                       "type already has a different registered handler");
+        free_brand_env(&child_brand);
+        rc = -1;
+        break;
+      }
       if (!flat_name_find(cache, sub, &child_brand)) {
         int cr = flat_names_build(d, sub, &child_brand, cache, &frame);
         if (cr) {

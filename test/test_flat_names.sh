@@ -122,6 +122,25 @@ struct UOk $Json.discriminator("tag") {
 EOF
 match "$work/unionok.capnp" UOk '{"tag":"a","v":1}'
 
+cat >"$work/jsonvalue.capnp" <<'EOF'
+@0xe4a8c0ffee260045;
+using Json = import "/capnp/compat/json.capnp";
+struct Hold { v @0 :Json.Value $Json.flatten(); }
+EOF
+reject "$work/jsonvalue.capnp" Hold '{}' \
+  "type already has a different registered handler"
+printf '%s' '{}' | capnp convert -I"$CAPNP_INC" --no-standard-import \
+  json:binary "$work/jsonvalue.capnp" Hold >"$work/jv-ora.bin" 2>"$work/jv-ora.err" || true
+if [[ -s $work/jv-ora.bin ]]; then
+  echo "flat-names Json.Value wrote bytes" >&2
+  exit 1
+fi
+if ! grep -F "type already has a different registered handler" "$work/jv-ora.err" >/dev/null; then
+  echo "flat-names Json.Value oracle" >&2
+  cat "$work/jv-ora.err" >&2
+  exit 1
+fi
+
 cat >"$work/flat-repeat.capnp" <<'EOF'
 @0xe4a8c0ffee260041;
 using Json = import "/capnp/compat/json.capnp";
