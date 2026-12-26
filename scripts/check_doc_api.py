@@ -133,7 +133,11 @@ FORBIDDEN = (
     "Returns false outside a handler.",
     "Outside a handler the call returns false and changes nothing.",
     "The fill function passed to =capnp/rpc-call= returns false when it runs outside those calls.",
+    "charges the struct's data words.",
     "-1 outside a dispatch.",
+    "Returns 0 during a dispatch and during a restorer call.",
+    "Returns -1 outside those calls.",
+    "Same answer.",
     "and returns =CAPNP_ERR_ARG=.",
     "The call panics with =capnp/rpc-stream-finish: a call failed=.",
     "registers the native =capnp/*= cfunctions again before",
@@ -144,6 +148,18 @@ FORBIDDEN = (
     "=make-image= stores the Janet function and records",
     "Put each cfunction into =make-image-dict= with its symbol as the value before =make-image=.",
     "=capnp_janet_lookup_into= on that table binds the call.",
+    "maps the cfunction to the symbol",
+    "maps that cfunction to the symbol",
+    "interfaces, and list helpers.",
+    "=make-image= reads the =:value= table of =make-image-dict=.",
+    "=load-image= reads the =:value= table of =load-image-dict=.",
+    "only when that =:value= table maps the cfunction to the symbol",
+    "only when the :value table of make-image-dict maps",
+    "only when that =:value= table maps the cfunction to the symbol and the marshaled value contains that cfunction.",
+    "A put on the =make-image-dict= binding does not record the cfunction.",
+    "The same call on the =load-image-dict= binding stores each cfunction on the binding and leaves the =:value= table unchanged.",
+    "=capnp_janet_register= leaves those cfunctions out of that file.",
+    "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
 )
 
 # Corrected claims. Each must stay in the named page.
@@ -216,6 +232,10 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "StructBuilder::setDataField"),
     ("docs/orgmode/guide.org", "000000000000020000000000000000000100000018000000"),
     ("docs/orgmode/guide.org", "Trailing null pointer slots are truncated"),
+    (
+        "docs/orgmode/guide.org",
+        "charges the struct data words and pointer words.",
+    ),
     ("docs/orgmode/reference.org", "000000000000020000000000000000000100000018000000"),
     ("docs/orgmode/reference.org", "Trailing null pointer slots are truncated"),
     ("docs/orgmode/reference.org", "A chain of 64 objects with that leaf"),
@@ -244,7 +264,15 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
-        "=capnp/rpc-fail= returns true from the handler and from the restorer.",
+        "=capnp/rpc-fail= returns true from the handler and from the restorer when type is from 0 through 65535.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A negative type returns false from those calls and changes nothing.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A type above 65535 returns false from those calls and changes nothing.",
     ),
     (
         "docs/orgmode/guide.org",
@@ -256,7 +284,15 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
-        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.",
+        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A negative type returns false from that fill and changes nothing.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "A type above 65535 returns false from that fill and changes nothing.",
     ),
     (
         "docs/orgmode/guide.org",
@@ -264,7 +300,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/guide.org",
-        "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
+        "The C fill callback returns 0 when the Janet call succeeds.",
     ),
     ("docs/orgmode/guide.org", "The struct closes when the fill function returns."),
     ("docs/orgmode/guide.org", "capnp/builder: value is no longer valid"),
@@ -334,7 +370,15 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns true from that handler and from the restorer.",
+        "Returns true from that handler and from the restorer when type is from 0 through 65535.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A negative type returns false from those calls and changes nothing.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A type above 65535 returns false from those calls and changes nothing.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -346,7 +390,15 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.",
+        "=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A negative type returns false from that fill and changes nothing.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A type above 65535 returns false from that fill and changes nothing.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -354,15 +406,27 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
+        "The C fill callback returns 0 when the Janet call succeeds.",
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns 0 during a dispatch and during a restorer call.",
+        "Returns 0 during a dispatch and during a restorer call when the reason is non-null, the type is in 0 through 65535, and the copy succeeds.",
     ),
     (
         "docs/orgmode/reference.org",
-        "Returns -1 outside those calls.",
+        "Returns -1 outside those calls, when the reason is null, when the type is outside that range, or when the copy fails.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Records that exception without copying =reason=.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns 0 during a dispatch and during a restorer call when the reason is non-null and the type is in 0 through 65535.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "Returns -1 outside those calls, when the reason is null, or when the type is outside that range.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -374,7 +438,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/reference.org",
-        "=capnp_janet_register= leaves those cfunctions out of that file.",
+        "=capnp_janet_register= leaves those cfunctions out of the =.jimage=.",
     ),
     (
         "docs/orgmode/reference.org",
@@ -470,15 +534,55 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "Put each cfunction into the =:value= table of =make-image-dict= with its symbol as the value before =make-image=.",
+        "The name =make-image-dict= is the =:value= table of that binding.",
     ),
     (
         "docs/orgmode/tutorial.org",
-        "It records a native =capnp/*= cfunction as a symbol only when that =:value= table maps the cfunction to the symbol and the marshaled value contains that cfunction.",
+        "That table is the one captured when =make-image= was defined.",
     ),
     (
         "docs/orgmode/tutorial.org",
-        "A put on the =make-image-dict= binding does not record the cfunction.",
+        "Replacing the =:value= entry leaves =make-image= on that captured table.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The name reads the current =:value= entry.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "Put each cfunction into that captured table with its symbol as the value before =make-image=.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "It records a native =capnp/*= cfunction as a symbol only when 2 conditions hold.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "That captured table maps the cfunction to a symbol.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The marshaled value contains that cfunction.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The image contains that mapped symbol.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The name =load-image-dict= is the =:value= table of that binding.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "That table is the one captured when =load-image= was defined.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "Replacing the =:value= entry leaves =load-image= on that captured table.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A put on the =make-image-dict= binding leaves the =:value= table unchanged.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -490,7 +594,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "The same call on the =load-image-dict= binding stores each cfunction on the binding and leaves the =:value= table unchanged.",
+        "=capnp_janet_lookup_into= on the =load-image-dict= binding stores each cfunction on the binding and leaves the =:value= table unchanged.",
     ),
     (
         "docs/orgmode/tutorial.org",
@@ -503,6 +607,30 @@ REQUIRED = (
     (
         "docs/orgmode/tutorial.org",
         "Those 3 calls are under Janet registration.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A struct in that file gets typed readers and builders.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A union adds a selector.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A group adds an initializer.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A scalar default is an argument on its reader.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "A list adds a helper.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "An interface adds that interface id and its methods.",
     ),
 )
 

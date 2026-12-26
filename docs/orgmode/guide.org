@@ -171,8 +171,9 @@ That struct canonicalizes to
 =000000000000020000000000000000000100000018000000=.
 =capnp_canonicalize= returns 0, and C++ 1.4.0 =AnyStruct::canonicalize=
 returns those bytes. =capnp_root= charges the root pointer twice and
-charges the struct's data words. =capnp_canonicalize= then follows
-=StructReader::totalSize=, which counts that struct body and unreads it.
+charges the struct data words and pointer words. =capnp_canonicalize=
+then follows =StructReader::totalSize=, which counts that struct body
+and unreads it.
 =setStructPointer= drops the trailing zeros before =copyPointer= reads
 the children. A zero-size struct is offset -1 (=0xFFFFFFFC=).
 =capnp_canonicalize= returns the raw segment.
@@ -405,12 +406,16 @@ unimplemented. You then return a Janet number other than 0.
 A return of 1 sends the recorded exception.
 0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.
 nil after =capnp/rpc-fail= from this handler answers the call.
-=capnp/rpc-fail= returns true from the handler and from the restorer.
+=capnp/rpc-fail= returns true from the handler and from the restorer when type is from 0 through 65535.
+A negative type returns false from those calls and changes nothing.
+A type above 65535 returns false from those calls and changes nothing.
 It returns false outside those calls and changes nothing.
 =capnp/rpc-fail= returns false from the fill function passed to =capnp/rpc-call= when that fill runs outside the handler and the restorer.
-=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer.
+=capnp/rpc-fail= returns true when that fill runs inside the handler or the restorer and type is from 0 through 65535.
+A negative type returns false from that fill and changes nothing.
+A type above 65535 returns false from that fill and changes nothing.
 The Janet return value of that fill function is discarded.
-=rpc_fill_cb= returns 0 when the Janet call succeeds.
+The C fill callback returns 0 when the Janet call succeeds.
 The C calls are =capnp_rpc_fail=,
 =capnp_rpc_fail_owned=, and =capnp_rpc_unimplemented=. The reason
 =capnp_rpc_unimplemented= sends names the interface, the type id, and
