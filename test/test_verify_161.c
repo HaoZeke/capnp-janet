@@ -461,6 +461,52 @@ static void check_json_value_list(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* json-value-flat.bin is `capnp compile -o-` of
+ * using Json = import "/capnp/compat/json.capnp";
+ * struct Hold { g :group $Json.flatten() { v @0 :Json.Value; } }.
+ * The group adds 0 steps. 63 nested arrays decode. 64 nested arrays
+ * are a parse error, as in Cap'n Proto 1.6.1. */
+static void check_json_value_flat(const char *dir) {
+  char path[512];
+  uint8_t *req = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  char *inner, *s;
+  snprintf(path, sizeof(path), "%s/json-value-flat.bin", dir);
+  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+    fail("json-value-flat", "init");
+    free(req);
+    capnp_dyn_free(d);
+    return;
+  }
+  free(req);
+  inner = wrap_str("[", "]", 63, "null");
+  s = (char *)malloc(strlen(inner) + 16u);
+  if (!s) {
+    free(inner);
+    fail("json-value-flat", "alloc");
+    capnp_dyn_free(d);
+    return;
+  }
+  sprintf(s, "{\"v\": %s}", inner);
+  free(inner);
+  check_decode(d, "json-value-flat63", "Hold", 1, s, 1, 0);
+  free(s);
+  inner = wrap_str("[", "]", 64, "null");
+  s = (char *)malloc(strlen(inner) + 16u);
+  if (!s) {
+    free(inner);
+    fail("json-value-flat", "alloc");
+    capnp_dyn_free(d);
+    return;
+  }
+  sprintf(s, "{\"v\": %s}", inner);
+  free(inner);
+  check_decode(d, "json-value-flat64", "Hold", 1, s, 0, 1);
+  free(s);
+  capnp_dyn_free(d);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/verify161";
   check_expect(dir);
@@ -469,5 +515,6 @@ int main(int argc, char **argv) {
   check_json_value_field(dir);
   check_list_chain(dir);
   check_json_value_list(dir);
+  check_json_value_flat(dir);
   return g_fail ? 1 : 0;
 }

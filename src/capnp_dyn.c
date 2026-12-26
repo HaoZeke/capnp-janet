@@ -8334,9 +8334,10 @@ static int decode_json_field_entry(
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
                                       &needs_tag, depth + 1)) {
         dyn_struct_t view = group_view(g, st);
+        /* A flattened group adds 0 steps. It stays in the parent JSON object. */
         return decode_json_field_entry(d, &view, env, &f->sub_disc, f->name,
                                        sub_key, val, body, unions_seen,
-                                       depth + 1);
+                                       depth);
       }
     } else {
       rtype_t ft;
@@ -8354,7 +8355,7 @@ static int decode_json_field_entry(
           return -1;
         }
         rc = decode_json_field_entry(d, cs, &ft.brand, NULL, NULL, sub_key, val,
-                                     &child, unions_seen, depth + 1);
+                                     &child, unions_seen, depth);
         free_rtype(&ft);
         return rc;
       }
@@ -8414,7 +8415,7 @@ static int decode_json_field_entry(
         view = group_view(g, st);
         return decode_json_field_entry(d, &view, env, &af->sub_disc, af->name,
                                        sub_key, val, body, unions_seen,
-                                       depth + 1);
+                                       depth);
       } else {
         rtype_t ft;
         dyn_struct_t *cs;
@@ -8428,7 +8429,7 @@ static int decode_json_field_entry(
           return -1;
         }
         rc = decode_json_field_entry(d, cs, &ft.brand, NULL, NULL, sub_key, val,
-                                     &child, unions_seen, depth + 1);
+                                     &child, unions_seen, depth);
         free_rtype(&ft);
         return rc;
       }
