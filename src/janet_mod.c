@@ -1617,9 +1617,25 @@ static Janet cfun_list_bytes(int32_t argc, Janet *argv) {
     seg = &p->msg->segs[p->seg];
     if (nbytes > (seg->words - p->word) * (size_t)CAPNP_WORD_BYTES)
       janet_panicf("%s: list is out of range", where);
-    out = argc == 2 ? janet_getbuffer(argv, 1) : janet_buffer((int32_t)nbytes);
-    janet_buffer_setcount(out, (int32_t)nbytes);
-    memcpy(out->data, seg->data + p->word * CAPNP_WORD_BYTES, nbytes);
+    {
+      /* dest can be the buffer this message aliases. The payload then
+       * overlaps the front of that buffer. Move those bytes before
+       * setcount, while this allocation still holds them. A different
+       * dest keeps memcpy. */
+      const uint8_t *src = seg->data + p->word * CAPNP_WORD_BYTES;
+      JanetBuffer *alias = message_alias_buf(list->message_abs);
+      out = argc == 2 ? janet_getbuffer(argv, 1) : janet_buffer((int32_t)nbytes);
+      if (alias && out == alias) {
+        if (!out->data || (size_t)out->count < nbytes ||
+            (size_t)out->capacity < nbytes)
+          janet_panicf("%s: list is out of range", where);
+        memmove(out->data, src, nbytes);
+        janet_buffer_setcount(out, (int32_t)nbytes);
+      } else {
+        janet_buffer_setcount(out, (int32_t)nbytes);
+        memcpy(out->data, src, nbytes);
+      }
+    }
     return janet_wrap_buffer(out);
   }
 
@@ -3092,7 +3108,8 @@ static const JanetReg capnp_cfuns[] = {
     {"list-bytes", cfun_list_bytes,
      "(capnp/list-bytes list &opt dest)\n\n"
      "Return a buffer of the raw little-endian bytes. dest, when passed, "
-     "must be a buffer, and its length becomes the payload size.\n\n"
+     "must be a buffer, and its length becomes the payload size. dest "
+     "may be the buffer that holds the message.\n\n"
      "(capnp/list-bytes body pointer-index kind bytes &opt count)\n\n"
      "Write that buffer and return the body. kind is :bool, :i8, :u8, "
      ":i16, :u16, :i32, :u32, :i64, :u64, :f32, or :f64. count is the "
