@@ -53,8 +53,8 @@ for the view lifetime.
 
 A typed setter takes the schema default as an optional final argument and
 stores =value XOR default=. You use =init-struct=, =init-struct-list=, and
-=struct-list-at= for nested structs. The [[file:guide.org][guide]] shows
-those calls.
+=struct-list-at= for nested structs. The [[file:reference.org][reference]]
+lists those calls. The [[file:guide.org][guide]] describes =struct-list-at=.
 
 =examples/arena.janet= runs this program. From the repository root:
 
