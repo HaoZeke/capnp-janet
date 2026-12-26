@@ -163,6 +163,7 @@ FORBIDDEN = (
     "An interface adds that interface id and its methods.",
     "The methods table is added when that interface or a superclass declares a method.",
     "The walk starts at that interface and then enters superclasses depth first, in direct superclass list order, and it stops after 64 interfaces have been entered.",
+    "The walk starts at that interface.",
     "A struct in that file gets typed readers and builders.",
     "A list adds a helper.",
     "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
@@ -719,7 +720,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "The walk starts at that interface.",
+        "The walk starts at the interface declared in the requested file.",
     ),
     (
         "docs/orgmode/tutorial.org",
