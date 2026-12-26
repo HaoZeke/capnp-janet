@@ -393,6 +393,23 @@ test(
   timeout: 180,
 )
 
+test_flat_names = executable(
+  'test_flat_names',
+  'test/test_flat_names.c',
+  include_directories: test_inc,
+  dependencies: dyn_deps,
+)
+test(
+  'flat_names',
+  bash,
+  args: [
+    meson.project_source_root() / 'test/test_flat_names.sh',
+    test_flat_names.full_path(),
+  ],
+  depends: [test_flat_names],
+  timeout: 60,
+)
+
 # Linked from the objects so the test can count capnp_list_get_struct.
 test_schema_parity = executable(
   'test_schema_parity',
