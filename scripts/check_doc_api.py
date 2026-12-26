@@ -1058,8 +1058,9 @@ REQUIRED_COPIES = (
 def claim_problems(texts):
     problems = []
     for path, text in texts.items():
+        text = flat(text)
         for phrase in FORBIDDEN:
-            if phrase in text:
+            if flat(phrase) in text:
                 problems.append("%s still says %r" % (path, phrase))
     for path, phrase in REQUIRED:
         text = flat(texts.get(path, ""))
