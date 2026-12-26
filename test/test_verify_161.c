@@ -226,6 +226,43 @@ static void check_decode(capnp_dyn_t *d, const char *name, const char *type,
   free(msg);
 }
 
+/* Encode the decoded message with the default reader limit. Cap'n Proto
+ * 1.6.1 encodes 62 nested arrays in a Json.Value field and rejects 63.
+ * A list element is 1 step tighter: 61 encode, and 62 are too deep. */
+static void check_encode(capnp_dyn_t *d, const char *name, const char *type,
+                         const char *text, int want_ok) {
+  uint8_t *msg = NULL;
+  size_t n = 0;
+  capnp_message_t m;
+  capnp_ptr_t root;
+  char *json = NULL;
+  size_t jn = 0;
+  int rc;
+  if (capnp_dyn_decode_json(d, type, text, strlen(text), &msg, &n) != CAPNP_OK) {
+    fail(name, capnp_dyn_error(d));
+    free(msg);
+    return;
+  }
+  memset(&m, 0, sizeof(m));
+  if (capnp_message_from_flat(&m, msg, n) != CAPNP_OK ||
+      capnp_root(&m, &root) != CAPNP_OK) {
+    fail(name, "reread");
+    free(msg);
+    capnp_message_free(&m);
+    return;
+  }
+  rc = capnp_dyn_encode_json(d, type, &root, &json, &jn);
+  if (want_ok) {
+    if (rc != CAPNP_OK)
+      fail(name, "encode rejected");
+  } else if (rc != CAPNP_ERR_DEPTH) {
+    fail(name, rc == CAPNP_OK ? "encode accepted" : "not depth");
+  }
+  free(json);
+  capnp_message_free(&m);
+  free(msg);
+}
+
 static void check_nest(const char *dir) {
   char path[512];
   uint8_t *req = NULL;
@@ -378,6 +415,30 @@ static void check_json_value_field(const char *dir) {
   free(inner);
   check_decode(d, "json-value-field63", "Hold", 1, s, 1, 0);
   free(s);
+  inner = wrap_str("[", "]", 62, "null");
+  s = (char *)malloc(strlen(inner) + 16u);
+  if (!s) {
+    free(inner);
+    fail("json-value-field", "alloc");
+    capnp_dyn_free(d);
+    return;
+  }
+  sprintf(s, "{\"v\": %s}", inner);
+  free(inner);
+  check_encode(d, "json-value-field62-enc", "Hold", s, 1);
+  free(s);
+  inner = wrap_str("[", "]", 63, "null");
+  s = (char *)malloc(strlen(inner) + 16u);
+  if (!s) {
+    free(inner);
+    fail("json-value-field", "alloc");
+    capnp_dyn_free(d);
+    return;
+  }
+  sprintf(s, "{\"v\": %s}", inner);
+  free(inner);
+  check_encode(d, "json-value-field63-enc", "Hold", s, 0);
+  free(s);
   inner = wrap_str("[", "]", 64, "null");
   s = (char *)malloc(strlen(inner) + 16u);
   if (!s) {
@@ -452,6 +513,16 @@ static void check_json_value_list(const char *dir) {
   s = wrap_str("{\"kids\": [", "]}", 1, inner);
   free(inner);
   check_decode(d, "json-value-list62", "Hold", 1, s, 1, 0);
+  free(s);
+  inner = wrap_str("[", "]", 61, "null");
+  s = wrap_str("{\"kids\": [", "]}", 1, inner);
+  free(inner);
+  check_encode(d, "json-value-list61-enc", "Hold", s, 1);
+  free(s);
+  inner = wrap_str("[", "]", 62, "null");
+  s = wrap_str("{\"kids\": [", "]}", 1, inner);
+  free(inner);
+  check_encode(d, "json-value-list62-enc", "Hold", s, 0);
   free(s);
   inner = wrap_str("[", "]", 63, "null");
   s = wrap_str("{\"kids\": [", "]}", 1, inner);

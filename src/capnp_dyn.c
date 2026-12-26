@@ -4568,6 +4568,27 @@ static int encode_json_data_bytes(buf_t *b, const uint8_t *data, size_t len,
   return buf_ch(b, ']');
 }
 
+/* An inline element is not another pointer. copyPointer reads that
+ * element's pointers at the list's nesting limit, and a null word does
+ * not spend a level. getStructElement stores one less, so the element
+ * is read at the list's own limit here. */
+static int list_elem_at_list_depth(const capnp_ptr_t *list, uint32_t i,
+                                   capnp_ptr_t *el) {
+  capnp_ptr_t hold;
+  int limit, rc;
+  if (!list || list->kind != CAPNP_PK_LIST)
+    return CAPNP_ERR_KIND;
+  limit = list->depth_left;
+  hold = *list;
+  if (hold.depth_left <= 0)
+    hold.depth_left = 1;
+  rc = capnp_list_get_struct(&hold, i, el);
+  if (rc != CAPNP_OK)
+    return rc;
+  el->depth_left = limit;
+  return CAPNP_OK;
+}
+
 /* Follow every pointer under @p the way WireHelpers::copyPointer does,
  * noting the first one that cannot be read. */
 static void check_copy_ptr(const capnp_ptr_t *p, int depth) {
@@ -4584,10 +4605,17 @@ static void check_copy_ptr(const capnp_ptr_t *p, int depth) {
       else
         check_copy_ptr(&c, depth + 1);
     }
-  } else if (p->kind == CAPNP_PK_LIST &&
-             (p->esize == CAPNP_SZ_PTR || p->esize == CAPNP_SZ_COMPOSITE)) {
+  } else if (p->kind == CAPNP_PK_LIST && p->esize == CAPNP_SZ_PTR) {
     for (i = 0; i < p->count; i++) {
       rc = capnp_list_getp(p, i, &c);
+      if (rc != CAPNP_OK)
+        note_wire(rc);
+      else
+        check_copy_ptr(&c, depth + 1);
+    }
+  } else if (p->kind == CAPNP_PK_LIST && p->esize == CAPNP_SZ_COMPOSITE) {
+    for (i = 0; i < p->count; i++) {
+      rc = list_elem_at_list_depth(p, i, &c);
       if (rc != CAPNP_OK)
         note_wire(rc);
       else
@@ -4663,7 +4691,8 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
       buf_t eb;
       int cm = 0;
       memset(&eb, 0, sizeof(eb));
-      enc_list_struct(&arr, i, &el);
+      if (list_elem_at_list_depth(&arr, i, &el) != CAPNP_OK)
+        note_wire(CAPNP_ERR_DEPTH);
       if (encode_json_value_struct(&eb, &el, sub_indent, &cm, 0, pretty,
                                    depth + 1) ||
           add_json_item(&jl, eb.data, eb.n, cm)) {
@@ -4699,7 +4728,8 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
       buf_t eb;
       int cm = 0;
       memset(&eb, 0, sizeof(eb));
-      enc_list_struct(&obj, i, &fld);
+      if (list_elem_at_list_depth(&obj, i, &fld) != CAPNP_OK)
+        note_wire(CAPNP_ERR_DEPTH);
       enc_get_text(&fld, 0, &fn, &fn_len);
       enc_getp(&fld, 1, &fval);
       enc_expect_struct(&fval);
@@ -4743,7 +4773,8 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
       buf_t eb;
       int cm = 0;
       memset(&eb, 0, sizeof(eb));
-      enc_list_struct(&params, i, &el);
+      if (list_elem_at_list_depth(&params, i, &el) != CAPNP_OK)
+        note_wire(CAPNP_ERR_DEPTH);
       if (encode_json_value_struct(&eb, &el, sub_indent, &cm, 1, pretty,
                                    depth + 1) ||
           add_json_item(&jl, eb.data, eb.n, cm)) {
