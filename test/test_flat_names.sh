@@ -548,3 +548,12 @@ reject "$work/arm.capnp" U '{"v":9,"tag":"b"}' \
 match "$work/arm.capnp" U '{"v":9}'
 match "$work/arm.capnp" U '{"tag":"a","v":4}'
 match "$work/arm.capnp" U '{"tag":"b","b":1}'
+
+# 2 type names that share 159 characters and differ at the next byte.
+# Cap'n Proto 1.6.1 keeps both names. The second type carries field x.
+na=$(python3 -c 'print("N"*159+"A")')
+nb=$(python3 -c 'print("N"*159+"B")')
+cat >"$work/longtype.capnp" <<EOF
+@0xe4a8c0ffee260076;
+struct ${na} { v @0 :Int32; }
+struct ${nb} { v @0 :Int32; x @1 :Int32; }

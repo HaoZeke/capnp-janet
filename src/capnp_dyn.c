@@ -107,8 +107,11 @@ typedef struct {
 } dyn_enum_val_t;
 
 typedef struct {
-  char name[160];
-  char short_name[160];
+  /* The unqualified name and the short name are the full text.
+   * A 160 byte array kept 159 bytes.
+   * 2 types that differ at the next byte selected the first type. */
+  char *name;
+  char *short_name;
   uint64_t id;
   uint64_t scope_id;
   uint32_t nvals;
@@ -146,8 +149,9 @@ typedef struct {
 } dyn_field_t;
 
 typedef struct {
-  char name[160];
-  char short_name[160];
+  /* Same full-text names as an enum. Lookup is the whole identifier. */
+  char *name;
+  char *short_name;
   uint64_t id;
   uint64_t scope_id;
   uint16_t dwords;
@@ -167,7 +171,8 @@ typedef struct {
 } dyn_struct_t;
 
 typedef struct {
-  char name[160];
+  /* The rejected type name is the full text. Lookup uses that name. */
+  char *name;
   uint64_t id;
   char msg[384];
 } dyn_reject_t;
@@ -381,16 +386,43 @@ static const char *node_text(const capnp_ptr_t *s, uint16_t idx) {
   return t;
 }
 
-static void extract_names(const capnp_ptr_t *node, char *full, size_t fn,
-                          char *shortn, size_t sn) {
+static char *name_dup(const char *s);
+
+/* Suffixes of the display name. Both are NUL terminated. */
+static void name_parts(const capnp_ptr_t *node, const char **full,
+                       const char **shortn) {
   const char *disp = node_text(node, 0);
   uint32_t plen = capnp_get_u32(node, 8, 0);
-  const char *colon = strrchr(disp, ':');
-  snprintf(full, fn, "%s", colon ? colon + 1 : disp);
+  const char *colon = disp ? strrchr(disp, ':') : NULL;
+  const char *fs = colon ? colon + 1 : (disp ? disp : "");
+  if (!disp)
+    disp = "";
+  *full = fs;
   if (plen <= strlen(disp))
-    snprintf(shortn, sn, "%s", disp + plen);
+    *shortn = disp + plen;
   else
-    snprintf(shortn, sn, "%s", full);
+    *shortn = fs;
+}
+
+static int store_type_names(const capnp_ptr_t *node, char **full,
+                            char **shortn) {
+  const char *fs, *ss;
+  name_parts(node, &fs, &ss);
+  *full = name_dup(fs);
+  *shortn = name_dup(ss);
+  if (!*full || !*shortn) {
+    free(*full);
+    free(*shortn);
+    *full = NULL;
+    *shortn = NULL;
+    return -1;
+  }
+  return 0;
+}
+
+static void free_charp(char **p) {
+  if (p)
+    free(*p);
 }
 
 static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
@@ -418,9 +450,12 @@ static dyn_enum_t *find_enum_id(capnp_dyn_t *d, uint64_t id) {
 static dyn_struct_t *find_struct_by_simple_name(const capnp_dyn_t *d,
                                                 const char *name) {
   uint32_t i;
+  if (!name)
+    return NULL;
   for (i = 0; i < d->nstructs; i++) {
-    if (strcmp(d->structs[i].name, name) == 0 ||
-        strcmp(d->structs[i].short_name, name) == 0)
+    if ((d->structs[i].name && strcmp(d->structs[i].name, name) == 0) ||
+        (d->structs[i].short_name &&
+         strcmp(d->structs[i].short_name, name) == 0))
       return &d->structs[i];
   }
   return NULL;
@@ -429,9 +464,12 @@ static dyn_struct_t *find_struct_by_simple_name(const capnp_dyn_t *d,
 static dyn_enum_t *find_enum_by_simple_name(const capnp_dyn_t *d,
                                             const char *name) {
   uint32_t i;
+  if (!name)
+    return NULL;
   for (i = 0; i < d->nenums; i++) {
-    if (strcmp(d->enums[i].name, name) == 0 ||
-        strcmp(d->enums[i].short_name, name) == 0)
+    if ((d->enums[i].name && strcmp(d->enums[i].name, name) == 0) ||
+        (d->enums[i].short_name &&
+         strcmp(d->enums[i].short_name, name) == 0))
       return &d->enums[i];
   }
   return NULL;
@@ -672,6 +710,8 @@ static void drop_last_struct(capnp_dyn_t *d) {
   free(st->disc_opts.name);
   free(st->disc_opts.value_name);
   free_param_names(st);
+  free(st->name);
+  free(st->short_name);
   memset(st, 0, sizeof(*st));
 }
 
@@ -690,7 +730,11 @@ static void note_reject(capnp_dyn_t *d, const char *name, uint64_t id,
   }
   r = &d->rejects[d->nrejects++];
   memset(r, 0, sizeof(*r));
-  snprintf(r->name, sizeof(r->name), "%s", name ? name : "");
+  r->name = name_dup(name ? name : "");
+  if (!r->name) {
+    d->nrejects--;
+    return;
+  }
   r->id = id;
   snprintf(r->msg, sizeof(r->msg), "%s", msg ? msg : "");
 }
@@ -712,7 +756,8 @@ static const char *reject_prelude(const capnp_dyn_t *d) {
   if (!d)
     return NULL;
   for (i = 0; i < d->nrejects; i++) {
-    if (d->rejects[i].id == ~(uint64_t)0 && d->rejects[i].name[0] == 0)
+    if (d->rejects[i].id == ~(uint64_t)0 && d->rejects[i].name &&
+        d->rejects[i].name[0] == 0)
       return d->rejects[i].msg;
   }
   return NULL;
@@ -1067,8 +1112,10 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->node_ptr = *node;
   st->id = capnp_get_u64(node, 0, 0);
   st->scope_id = capnp_get_u64(node, 16, 0);
-  extract_names(node, st->name, sizeof(st->name), st->short_name,
-                sizeof(st->short_name));
+  if (store_type_names(node, &st->name, &st->short_name)) {
+    drop_last_struct(d);
+    return CAPNP_ERR_ALLOC;
+  }
   /* Validator checks this before the struct body. getParameters is a
    * struct list, so a bit list or a struct pointer fails here. */
   if (capnp_get_struct_list(node, 5, &params)) {
@@ -1359,10 +1406,20 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   memset(en, 0, sizeof(*en));
   en->id = capnp_get_u64(node, 0, 0);
   en->scope_id = capnp_get_u64(node, 16, 0);
-  extract_names(node, en->name, sizeof(en->name), en->short_name,
-                sizeof(en->short_name));
+  if (store_type_names(node, &en->name, &en->short_name)) {
+    free(en->name);
+    free(en->short_name);
+    en->name = NULL;
+    en->short_name = NULL;
+    d->nenums--;
+    return CAPNP_ERR_ALLOC;
+  }
   if (capnp_get_struct_list(node, 5, &params)) {
     note_fault_reject(d, en->name, en->id);
+    free(en->name);
+    free(en->short_name);
+    en->name = NULL;
+    en->short_name = NULL;
     d->nenums--;
     return CAPNP_OK;
   }
@@ -1371,11 +1428,19 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     note_reject(d, en->name, en->id,
                 "no schema node loaded; expected node.getIsGeneric(); "
                 "if parameter list is non-empty, isGeneric must be true");
+    free(en->name);
+    free(en->short_name);
+    en->name = NULL;
+    en->short_name = NULL;
     d->nenums--;
     return CAPNP_OK;
   }
   if (capnp_get_struct_list(node, 3, &enumerants)) {
     note_fault_reject(d, en->name, en->id);
+    free(en->name);
+    free(en->short_name);
+    en->name = NULL;
+    en->short_name = NULL;
     d->nenums--;
     return CAPNP_OK;
   }
@@ -1400,6 +1465,10 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
         free(saw);
         free_enum_vals(en);
+        free(en->name);
+        free(en->short_name);
+        en->name = NULL;
+        en->short_name = NULL;
         d->nenums--;
         return CAPNP_OK;
       }
@@ -1414,6 +1483,10 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         note_reject(d, en->name, en->id, msg);
         free(saw);
         free_enum_vals(en);
+        free(en->name);
+        free(en->short_name);
+        en->name = NULL;
+        en->short_name = NULL;
         d->nenums--;
         return CAPNP_OK;
       }
@@ -1481,12 +1554,11 @@ static const char k_bounds_tail[] =
     "schema.";
 
 static int node_named(const capnp_ptr_t *node, const char *want) {
-  char a[160], b[160];
-  const char *disp;
+  const char *full, *sh, *disp;
   if (!want || !want[0] || !node)
     return 0;
-  extract_names(node, a, sizeof(a), b, sizeof(b));
-  if (strcmp(want, a) == 0 || strcmp(want, b) == 0)
+  name_parts(node, &full, &sh);
+  if (strcmp(want, full) == 0 || strcmp(want, sh) == 0)
     return 1;
   disp = node_text(node, 0);
   return disp && strcmp(want, disp) == 0;
@@ -1494,16 +1566,17 @@ static int node_named(const capnp_ptr_t *node, const char *want) {
 
 static int kept_node(const capnp_dyn_t *d, const capnp_ptr_t *node,
                      uint16_t which) {
-  char a[160], b[160];
+  const char *full, *sh;
   uint64_t id = capnp_get_u64(node, 0, 0);
-  extract_names(node, a, sizeof(a), b, sizeof(b));
+  name_parts(node, &full, &sh);
+  (void)sh;
   if (which == ND_STRUCT) {
     dyn_struct_t *st = find_struct_id(d, id);
-    return st && strcmp(st->name, a) == 0;
+    return st && st->name && strcmp(st->name, full) == 0;
   }
   if (which == ND_ENUM) {
     dyn_enum_t *en = find_enum_id((capnp_dyn_t *)d, id);
-    return en && strcmp(en->name, a) == 0;
+    return en && en->name && strcmp(en->name, full) == 0;
   }
   return 0;
 }
@@ -1527,6 +1600,8 @@ static void drop_last_enum(capnp_dyn_t *d) {
     return;
   en = &d->enums[--d->nenums];
   free_enum_vals(en);
+  free(en->name);
+  free(en->short_name);
   memset(en, 0, sizeof(*en));
 }
 
@@ -2542,9 +2617,16 @@ void capnp_dyn_free(capnp_dyn_t *d) {
     free(d->structs[i].disc_opts.name);
     free(d->structs[i].disc_opts.value_name);
     free_param_names(&d->structs[i]);
+    free(d->structs[i].name);
+    free(d->structs[i].short_name);
   }
-  for (i = 0; i < d->nenums; i++)
+  for (i = 0; i < d->nenums; i++) {
     free_enum_vals(&d->enums[i]);
+    free(d->enums[i].name);
+    free(d->enums[i].short_name);
+  }
+  for (i = 0; i < d->nrejects; i++)
+    free(d->rejects[i].name);
   free(d->structs);
   free(d->enums);
   free(d->rejects);
@@ -2797,22 +2879,26 @@ static void skip_spaces(const char **pp) {
 
 static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
                            int depth) {
-  char name[160];
-  size_t k = 0;
+  char *name __attribute__((cleanup(free_charp))) = NULL;
+  const char *start;
+  size_t nlen;
   memset(out, 0, sizeof(*out));
   if (depth > TYPE_MAX_DEPTH)
     return -1;
   skip_spaces(pp);
   if (**pp == '.')
     (*pp)++;
-  while (**pp && (isalnum((unsigned char)**pp) || **pp == '_' || **pp == '.')) {
-    if (k + 1 < sizeof(name))
-      name[k++] = **pp;
+  start = *pp;
+  while (**pp && (isalnum((unsigned char)**pp) || **pp == '_' || **pp == '.'))
     (*pp)++;
-  }
-  name[k] = 0;
-  if (!k)
+  nlen = (size_t)(*pp - start);
+  if (!nlen)
     return -1;
+  name = (char *)malloc(nlen + 1u);
+  if (!name)
+    return -1;
+  memcpy(name, start, nlen);
+  name[nlen] = 0;
   skip_spaces(pp);
   if (strcmp(name, "Void") == 0) {
     out->which = TY_VOID;
@@ -5789,7 +5875,9 @@ static dyn_struct_t *flat_field_struct(const capnp_dyn_t *d, const dyn_field_t *
 }
 
 static const char *struct_display_name(const dyn_struct_t *st) {
-  const char *shown = st && st->name[0] ? st->name : (st ? st->short_name : "");
+  const char *shown =
+      st && st->name && st->name[0] ? st->name
+                                    : (st && st->short_name ? st->short_name : "");
   if (st && st->node_ptr.kind == CAPNP_PK_STRUCT) {
     const char *disp = node_text(&st->node_ptr, 0);
     if (disp && disp[0])
@@ -6393,7 +6481,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   }
   if (hit && !rc) {
     char msg[640];
-    const char *shown = hit->name[0] ? hit->name : hit->short_name;
+    const char *shown =
+        hit->name && hit->name[0] ? hit->name : (hit->short_name ? hit->short_name : "");
     if (hit->node_ptr.kind == CAPNP_PK_STRUCT) {
       const char *disp = node_text(&hit->node_ptr, 0);
       if (disp && disp[0])
@@ -10368,12 +10457,12 @@ static int find_schema_node_by_name(capnp_dyn_t *d, const char *name,
                                     uint16_t which, capnp_ptr_t *node) {
   uint32_t i, n = capnp_list_len(&d->nodes_list);
   for (i = 0; i < n; i++) {
-    char full[160], shortn[160];
+    const char *full, *shortn;
     if (capnp_list_getp(&d->nodes_list, i, node) != CAPNP_OK)
       continue;
     if (schema_u16(node, 12) != which)
       continue;
-    extract_names(node, full, sizeof(full), shortn, sizeof(shortn));
+    name_parts(node, &full, &shortn);
     if (strcmp(full, name) == 0 || strcmp(shortn, name) == 0)
       return CAPNP_OK;
   }
