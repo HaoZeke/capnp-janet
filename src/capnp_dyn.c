@@ -5616,15 +5616,31 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
  * A handler that has finished is reused.
  * 1 struct id reached with 2 brands is 2 handlers.
  * A field that is not flattened is read after the handler is stored.
+ * The walk records 1 field before it reads the next field.
+ * An earlier repeated name is the error that field reports.
  * The frames live on the heap.
  * Returns 0 when the graph has no cycle, -1 on a cycle, -2 on allocation. */
+
+struct flat_nm {
+  char *name;
+  int kind;
+};
+typedef struct flat_nm flat_nm_t;
 
 typedef struct flat_cyc_node {
   dyn_struct_t *st;
   brand_env_t brand;
   uint32_t i;
   int state;
+  /* Names recorded for this handler before it is stored.
+   * Field i is recorded before field i + 1 is read. */
+  flat_nm_t *names;
+  uint32_t nnames;
+  uint32_t namecap;
+  int names_ready;
 } flat_cyc_node_t;
+
+static void flat_nm_free(flat_nm_t *items, uint32_t n);
 
 static int cyc_grow(flat_cyc_node_t **arr, uint32_t *cap, uint32_t need) {
   uint32_t ncap;
@@ -5662,8 +5678,12 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
   uint32_t i;
   if (!arr)
     return;
-  for (i = 0; i < n; i++)
+  for (i = 0; i < n; i++) {
     free_brand_env(&arr[i].brand);
+    flat_nm_free(arr[i].names, arr[i].nnames);
+    arr[i].names = NULL;
+    arr[i].nnames = 0;
+  }
 }
 
 /* 0 on no edge, -1 on allocation failure.
@@ -5766,11 +5786,6 @@ static const char *struct_display_name(const dyn_struct_t *st) {
  * Every other repeat is rejected.
  * The handler key is the struct id plus the brand.
  * A finished handler is reused, so a 2600 struct chain stays on the heap. */
-typedef struct flat_nm {
-  char *name;
-  int kind;
-} flat_nm_t;
-
 typedef struct flat_name_set {
   const dyn_struct_t *st;
   brand_env_t brand;
@@ -5943,6 +5958,158 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
                             const brand_env_t *brand, flat_name_cache_t *cache,
                             name_frame_t *stack);
 
+/* 0 when the discriminator names are recorded.
+ * -1 reports a repeated name.
+ * -2 reports allocation failure.
+ * JsonCodec inserts the tag and the value name before the fields.
+ * An empty name is a name. */
+static int flat_open_names(capnp_dyn_t *d, const dyn_struct_t *st,
+                           flat_nm_t **items, uint32_t *n, uint32_t *cap) {
+  int rc;
+  if (!st || !st->disc_opts.present)
+    return 0;
+  if (st->disc_opts.has_name) {
+    rc = flat_nm_insert(d, items, n, cap,
+                        st->disc_opts.name ? st->disc_opts.name : "");
+    if (rc)
+      return rc;
+  }
+  if (st->disc_opts.has_value_name) {
+    rc = flat_nm_insert(d, items, n, cap,
+                        st->disc_opts.value_name ? st->disc_opts.value_name
+                                                 : "");
+    if (rc)
+      return rc;
+  }
+  return 0;
+}
+
+/* 0 when this field is recorded.
+ * -1 reports only struct types can be flattened, or a repeated name.
+ * -2 reports allocation failure.
+ * A finished child handler is reused.
+ * A missing child is built by this same walk.
+ * Json.Value keeps the special handler. */
+static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
+                          const brand_env_t *brand, flat_name_cache_t *cache,
+                          name_frame_t *stack, const dyn_field_t *f,
+                          flat_nm_t **items, uint32_t *n, uint32_t *cap) {
+  int is_u;
+  if (!f)
+    return 0;
+  is_u = (f->disc != 0xffff && st && st->disc_count > 0);
+  if (f->json_flatten) {
+    const dyn_struct_t *sub = NULL;
+    brand_env_t child_brand;
+    flat_name_set_t *got;
+    int kind = is_u ? 2 : 1;
+    uint32_t k;
+    memset(&child_brand, 0, sizeof(child_brand));
+    if (f->is_group) {
+      sub = find_struct_id(d, f->group_id);
+      if (!sub) {
+        flat_type_err(d, f, st);
+        return -1;
+      }
+      if (clone_brand_env(brand, &child_brand))
+        return -2;
+    } else {
+      rtype_t ft;
+      if (!f->has_type_proto) {
+        flat_type_err(d, f, st);
+        return -1;
+      }
+      if (resolve_field_type(d, f, brand, &ft))
+        return -1;
+      if (ft.list_depth != 0 || ft.which != TY_STRUCT) {
+        free_rtype(&ft);
+        flat_type_err(d, f, st);
+        return -1;
+      }
+      sub = find_struct_id(d, ft.type_id);
+      if (!sub) {
+        free_rtype(&ft);
+        flat_type_err(d, f, st);
+        return -1;
+      }
+      child_brand = ft.brand;
+      memset(&ft.brand, 0, sizeof(ft.brand));
+      free_rtype(&ft);
+    }
+    /* Json.Value keeps the special handler.
+     * A flattened Json.Value asks for a second handler.
+     * Cap'n Proto 1.6.1 reports that the type already has a different handler.
+     * The byte count is 0. */
+    if (sub->id == JSON_VALUE_TYPE_ID) {
+      dyn_set_err(d, "expected existing == replacement; "
+                     "type already has a different registered handler");
+      free_brand_env(&child_brand);
+      return -1;
+    }
+    if (!flat_name_find(cache, sub, &child_brand)) {
+      int cr = flat_names_build(d, sub, &child_brand, cache, stack);
+      if (cr) {
+        free_brand_env(&child_brand);
+        return cr;
+      }
+    }
+    got = flat_name_find(cache, sub, &child_brand);
+    if (!got) {
+      free_brand_env(&child_brand);
+      return -2;
+    }
+    for (k = 0; k < got->n; k++) {
+      char *full = flat_prefixed(f->flatten_prefix, got->items[k].name);
+      int ur;
+      if (!full) {
+        free_brand_env(&child_brand);
+        return -2;
+      }
+      ur = flat_nm_upsert(d, items, n, cap, full, kind);
+      free(full);
+      if (ur) {
+        free_brand_env(&child_brand);
+        return ur;
+      }
+    }
+    free_brand_env(&child_brand);
+    return 0;
+  }
+  if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name))
+    return flat_nm_insert(d, items, n, cap, json_out_name(f));
+  return 0;
+}
+
+/* The finished name list moves into the cache.
+ * On failure the caller still owns the list. */
+static int flat_name_store(flat_name_cache_t *cache, const dyn_struct_t *st,
+                           const brand_env_t *brand, flat_nm_t **items,
+                           uint32_t *n) {
+  flat_name_set_t *slot;
+  if (cache->n == cache->cap) {
+    uint32_t ncap = cache->cap ? cache->cap * 2u : 8u;
+    flat_name_set_t *ni;
+    if (cache->cap > UINT32_MAX / 2u)
+      return -2;
+    ni = (flat_name_set_t *)realloc(cache->items, (size_t)ncap * sizeof(*ni));
+    if (!ni)
+      return -2;
+    cache->items = ni;
+    cache->cap = ncap;
+  }
+  slot = &cache->items[cache->n];
+  memset(slot, 0, sizeof(*slot));
+  slot->st = st;
+  if (clone_brand_env(brand, &slot->brand))
+    return -2;
+  slot->items = *items;
+  slot->n = *n;
+  cache->n++;
+  *items = NULL;
+  *n = 0;
+  return 0;
+}
+
 /* 0 when this struct's JSON names match JsonCodec.
  * -1 reports only struct types can be flattened, or a repeated name.
  * -2 reports allocation failure.
@@ -5979,154 +6146,30 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
   frame.brand = brand;
   frame.prev = stack;
 
-  if (st->disc_opts.present) {
-    if (st->disc_opts.has_name) {
-      rc = flat_nm_insert(d, &items, &n, &cap,
-                          st->disc_opts.name ? st->disc_opts.name : "");
-      if (rc)
-        goto out;
-    }
-    if (st->disc_opts.has_value_name) {
-      rc = flat_nm_insert(d, &items, &n, &cap,
-                          st->disc_opts.value_name ? st->disc_opts.value_name
-                                                   : "");
-      if (rc)
-        goto out;
-    }
-  }
-
-  for (i = 0; i < st->nfields; i++) {
-    const dyn_field_t *f = &st->fields[i];
-    int is_u = (f->disc != 0xffff && st->disc_count > 0);
-    if (f->json_flatten) {
-      const dyn_struct_t *sub = NULL;
-      brand_env_t child_brand;
-      flat_name_set_t *got;
-      int kind = is_u ? 2 : 1;
-      uint32_t k;
-      memset(&child_brand, 0, sizeof(child_brand));
-      if (f->is_group) {
-        sub = find_struct_id(d, f->group_id);
-        if (!sub) {
-          flat_type_err(d, f, st);
-          rc = -1;
-          break;
-        }
-        if (clone_brand_env(brand, &child_brand)) {
-          rc = -2;
-          break;
-        }
-      } else {
-        rtype_t ft;
-        if (!f->has_type_proto) {
-          flat_type_err(d, f, st);
-          rc = -1;
-          break;
-        }
-        if (resolve_field_type(d, f, brand, &ft)) {
-          rc = -1;
-          break;
-        }
-        if (ft.list_depth != 0 || ft.which != TY_STRUCT) {
-          free_rtype(&ft);
-          flat_type_err(d, f, st);
-          rc = -1;
-          break;
-        }
-        sub = find_struct_id(d, ft.type_id);
-        if (!sub) {
-          free_rtype(&ft);
-          flat_type_err(d, f, st);
-          rc = -1;
-          break;
-        }
-        child_brand = ft.brand;
-        memset(&ft.brand, 0, sizeof(ft.brand));
-        free_rtype(&ft);
-      }
-      /* Json.Value keeps the special handler.
-       * A flattened Json.Value asks for a second handler.
-       * Cap'n Proto 1.6.1 reports that the type already has a different handler.
-       * The byte count is 0. */
-      if (sub->id == JSON_VALUE_TYPE_ID) {
-        dyn_set_err(d, "expected existing == replacement; "
-                       "type already has a different registered handler");
-        free_brand_env(&child_brand);
-        rc = -1;
-        break;
-      }
-      if (!flat_name_find(cache, sub, &child_brand)) {
-        int cr = flat_names_build(d, sub, &child_brand, cache, &frame);
-        if (cr) {
-          free_brand_env(&child_brand);
-          rc = cr;
-          break;
-        }
-      }
-      got = flat_name_find(cache, sub, &child_brand);
-      if (!got) {
-        free_brand_env(&child_brand);
-        rc = -2;
-        break;
-      }
-      for (k = 0; k < got->n; k++) {
-        char *full = flat_prefixed(f->flatten_prefix, got->items[k].name);
-        int ur;
-        if (!full) {
-          rc = -2;
-          break;
-        }
-        ur = flat_nm_upsert(d, &items, &n, &cap, full, kind);
-        free(full);
-        if (ur) {
-          rc = ur;
-          break;
-        }
-      }
-      free_brand_env(&child_brand);
-      if (rc)
-        break;
-    } else if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name)) {
-      rc = flat_nm_insert(d, &items, &n, &cap, json_out_name(f));
-      if (rc)
-        break;
-    }
-  }
-
-  if (!rc) {
-    flat_name_set_t *slot;
-    if (cache->n == cache->cap) {
-      uint32_t ncap = cache->cap ? cache->cap * 2u : 8u;
-      flat_name_set_t *ni;
-      if (cache->cap > UINT32_MAX / 2u) {
-        rc = -2;
-        goto out;
-      }
-      ni = (flat_name_set_t *)realloc(cache->items, (size_t)ncap * sizeof(*ni));
-      if (!ni) {
-        rc = -2;
-        goto out;
-      }
-      cache->items = ni;
-      cache->cap = ncap;
-    }
-    slot = &cache->items[cache->n];
-    memset(slot, 0, sizeof(*slot));
-    slot->st = st;
-    if (clone_brand_env(brand, &slot->brand)) {
-      rc = -2;
-      goto out;
-    }
-    slot->items = items;
-    slot->n = n;
-    cache->n++;
-    items = NULL;
-    n = 0;
-  }
-out:
+  rc = flat_open_names(d, st, &items, &n, &cap);
+  for (i = 0; !rc && i < st->nfields; i++)
+    rc = flat_add_field(d, st, brand, cache, &frame, &st->fields[i], &items,
+                        &n, &cap);
+  if (!rc)
+    rc = flat_name_store(cache, st, brand, &items, &n);
   if (items)
     flat_nm_free(items, n);
   return rc;
+}
+
+/* Record the field the frame is on.
+ * The caller records this field before it reads the next field. */
+static int flat_note_field(capnp_dyn_t *d, flat_cyc_node_t *fr,
+                           flat_name_cache_t *cache) {
+  name_frame_t frame;
+  if (!fr->st || fr->i >= fr->st->nfields)
+    return -1;
+  frame.st = fr->st;
+  frame.brand = &fr->brand;
+  frame.prev = NULL;
+  return flat_add_field(d, fr->st, &fr->brand, cache, &frame,
+                        &fr->st->fields[fr->i], &fr->names, &fr->nnames,
+                        &fr->namecap);
 }
 
 static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
@@ -6188,8 +6231,23 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
       }
       fr->i = 0;
       fr->state = 1;
+      if (!fr->names_ready) {
+        int ar = flat_open_names(d, fr->st, &fr->names, &fr->nnames,
+                                 &fr->namecap);
+        fr->names_ready = 1;
+        if (ar) {
+          rc = ar;
+          break;
+        }
+      }
     }
     if (fr->state == 2) {
+      /* The child handler has finished. Record this field, then read the next. */
+      int ar = flat_note_field(d, fr, &ncache);
+      if (ar) {
+        rc = ar;
+        break;
+      }
       fr->i++;
       fr->state = 1;
     }
@@ -6265,12 +6323,29 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           }
         }
         free_brand_env(&edge);
+        {
+          /* This field did not push a child. Record it before the next field. */
+          int ar = flat_note_field(d, fr, &ncache);
+          if (ar) {
+            rc = ar;
+            break;
+          }
+        }
         fr->i++;
       }
       if (rc || hit)
         break;
       if (pushed)
         continue;
+      if (!flat_name_find(&ncache, fr->st, &fr->brand)) {
+        int sr = flat_name_store(&ncache, fr->st, &fr->brand, &fr->names,
+                                 &fr->nnames);
+        if (sr) {
+          rc = sr;
+          break;
+        }
+        fr->namecap = 0;
+      }
       {
         int nr = flat_struct_require(d, fr->st, &fr->brand, &ncache);
         if (nr) {

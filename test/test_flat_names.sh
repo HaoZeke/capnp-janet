@@ -194,6 +194,84 @@ if ! grep -F "flattened members have the same name and are not mutually exclusiv
   exit 1
 fi
 
+# Node records field v before it reads the cycle.
+# Box(Text) records the parameter before it reads the cycle.
+# DiscCycle records the repeated discriminator name before it reads the cycle.
+# ClashThenList records the repeated flattened name before it reads the list.
+cat >"$work/order.capnp" <<'EOF'
+@0xe4a8c0ffee260070;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Node {
+  a @0 :Leaf $Json.flatten();
+  v @1 :Int32;
+  n @2 :Node $Json.flatten();
+}
+struct Box(T) {
+  v @0 :T $Json.flatten();
+  n @1 :Box(T) $Json.flatten();
+}
+struct DiscCycle $Json.discriminator(name = "tag", valueName = "tag") {
+  n @0 :DiscCycle $Json.flatten();
+}
+struct ClashThenList {
+  a @0 :Leaf $Json.flatten();
+  b @1 :Leaf $Json.flatten();
+  xs @2 :List(Int32) $Json.flatten();
+}
+EOF
+ora_same() {
+  local src=$1 typ=$2 json=$3 needle=$4
+  printf '%s' "$json" | capnp convert -I"$CAPNP_INC" --no-standard-import \
+    json:binary "$src" "$typ" >"$work/ora.bin" 2>"$work/ora.err" || true
+  if [[ -s $work/ora.bin ]]; then
+    echo "flat-names $typ oracle wrote bytes" >&2
+    exit 1
+  fi
+  if ! grep -F "$needle" "$work/ora.err" >/dev/null; then
+    echo "flat-names $typ oracle" >&2
+    cat "$work/ora.err" >&2
+    exit 1
+  fi
+}
+reject "$work/order.capnp" Node '{"v":1}' "inserted row already exists in table"
+if grep -F "cyclic JSON flattening detected" "$work/got.txt" >/dev/null; then
+  echo "flat-names Node reported a cycle" >&2
+  exit 1
+fi
+ora_same "$work/order.capnp" Node '{"v":1}' "inserted row already exists in table"
+reject "$work/order.capnp" 'Box(Text)' '{}' "only struct types can be flattened"
+if ! grep -F "fieldName = v" "$work/got.txt" >/dev/null; then
+  echo "flat-names Box(Text) missing field" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
+if grep -F "cyclic JSON flattening detected" "$work/got.txt" >/dev/null; then
+  echo "flat-names Box(Text) reported a cycle" >&2
+  exit 1
+fi
+ora_same "$work/order.capnp" 'Box(Text)' '{}' "only struct types can be flattened"
+reject "$work/order.capnp" 'Box(List(Int32))' '{}' "only struct types can be flattened"
+if grep -F "cyclic JSON flattening detected" "$work/got.txt" >/dev/null; then
+  echo "flat-names Box(List(Int32)) reported a cycle" >&2
+  exit 1
+fi
+ora_same "$work/order.capnp" 'Box(List(Int32))' '{}' "only struct types can be flattened"
+reject "$work/order.capnp" DiscCycle '{}' "inserted row already exists in table"
+if grep -F "cyclic JSON flattening detected" "$work/got.txt" >/dev/null; then
+  echo "flat-names DiscCycle reported a cycle" >&2
+  exit 1
+fi
+ora_same "$work/order.capnp" DiscCycle '{}' "inserted row already exists in table"
+reject "$work/order.capnp" ClashThenList '{"v":1}' \
+  "flattened members have the same name and are not mutually exclusive"
+if grep -F "only struct types can be flattened" "$work/got.txt" >/dev/null; then
+  echo "flat-names ClashThenList reported a list" >&2
+  exit 1
+fi
+ora_same "$work/order.capnp" ClashThenList '{"v":1}' \
+  "flattened members have the same name and are not mutually exclusive"
+
 WORK="$work" python3 - <<'PY'
 import os
 work = os.environ["WORK"]
