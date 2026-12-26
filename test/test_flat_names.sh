@@ -970,3 +970,33 @@ if ! grep -F "nestingLimit > 0" "$work/cxxmix.err" >/dev/null; then
   cat "$work/cxxmix.err" >&2
   exit 1
 fi
+
+# 15 applications of A(Text) load at nesting 64.
+# The interface text is unknown type.
+# 16 applications report nestingLimit > 0.
+brand_apps() {
+  local n=$1
+  local t=Text
+  local i=0
+  while [[ $i -lt $n ]]; do
+    t="A(${t})"
+    i=$((i + 1))
+  done
+  printf '%s' "$t"
+}
+cat >"$work/brand15.capnp" <<EOF
+@0xe4a8c0ffee26007e;
+interface A(T) {}
+interface BadIface extends ($(brand_apps 15)) {}
+EOF
+reject "$work/brand15.capnp" BadIface '{}' "unknown type"
+if grep -F "nestingLimit > 0" "$work/got.txt" >/dev/null; then
+  echo "flat-names brand 15 reported nesting" >&2
+  exit 1
+fi
+cat >"$work/brand16.capnp" <<EOF
+@0xe4a8c0ffee26007f;
+interface A(T) {}
+interface BadIface extends ($(brand_apps 16)) {}
+EOF
+reject "$work/brand16.capnp" BadIface '{}' "nestingLimit > 0"

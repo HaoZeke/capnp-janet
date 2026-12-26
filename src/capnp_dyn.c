@@ -1827,6 +1827,17 @@ static int brand_flush(schema_walk_t *w, uint16_t *checks, int *nc, int mark) {
   return 0;
 }
 
+/* totalSize reads a composite element's pointers at the list nesting.
+ * getStructElement stores one less. Those 2 levels per application stop
+ * a brand while SchemaLoader still loads the node. */
+static int walk_list_struct(const capnp_ptr_t *list, uint32_t index,
+                            capnp_ptr_t *out) {
+  int rc = capnp_list_get_struct(list, index, out);
+  if (rc == CAPNP_OK && list && list->esize == CAPNP_SZ_COMPOSITE)
+    out->depth_left = list->depth_left;
+  return rc;
+}
+
 /* One loop for a type and the brand it names. A single nested child
  * replaces the current object; a later sibling is saved and resumed. */
 static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
@@ -1943,7 +1954,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         phase = 9;
         continue;
       }
-      if (capnp_list_get_struct(&scopes, si, &scope) != CAPNP_OK ||
+      if (walk_list_struct(&scopes, si, &scope) != CAPNP_OK ||
           scope.kind != CAPNP_PK_STRUCT) {
         fault_text(w);
         return 1;
@@ -1983,7 +1994,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         phase = 2;
         continue;
       }
-      if (capnp_list_get_struct(&binds, bi, &binding) != CAPNP_OK ||
+      if (walk_list_struct(&binds, bi, &binding) != CAPNP_OK ||
           binding.kind != CAPNP_PK_STRUCT) {
         fault_text(w);
         return 1;
@@ -2010,7 +2021,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
       more = 0;
       for (k = bi + 1; k < nb; k++) {
         capnp_ptr_t later;
-        if (capnp_list_get_struct(&binds, k, &later) != CAPNP_OK ||
+        if (walk_list_struct(&binds, k, &later) != CAPNP_OK ||
             later.kind != CAPNP_PK_STRUCT || schema_u16(&later, 0) == 1) {
           more = 1;
           break;
@@ -2228,6 +2239,11 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
       }
       if (brand.kind == CAPNP_PK_NULL)
         continue;
+      /* totalSize starts at the node's nesting. The brand pointer is
+       * already 3 follows below that. SchemaLoader accepts the node
+       * when that size walk does. */
+      if (w->node && brand.depth_left < w->node->depth_left)
+        brand.depth_left = w->node->depth_left;
       rc = validate_brand(w, &brand, 0);
       if (rc)
         return rc;

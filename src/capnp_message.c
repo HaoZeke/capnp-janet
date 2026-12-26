@@ -1069,7 +1069,10 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
     return 0;
   m = node->msg;
   capnp_amp_clear(m);
-  depth = node->depth_left > 0 ? node->depth_left - 1 : 0;
+  /* StructReader::totalSize passes this nestingLimit through.
+   * The pointer walk subtracts 1.
+   * A second subtract stops a brand that 1.6.1 still loads. */
+  depth = node->depth_left;
   give = (uint64_t)node->dwords + (uint64_t)node->pwords;
   root_role = boost && boost->n ? (uint8_t)PAD_ROLE_NODE : 0;
   if (sz_push(m, fr, &sp, node->seg, (uint32_t)(node->word + node->dwords),
