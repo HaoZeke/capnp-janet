@@ -116,6 +116,13 @@ CAPNP_JANET_EXPORT int capnp_builder_set_list_u32(const capnp_bptr_t *body, uint
 CAPNP_JANET_EXPORT int capnp_builder_set_list_u64(const capnp_bptr_t *body, uint16_t dwords,
                                uint16_t ptr_index, const uint64_t *items,
                                uint32_t nitems);
+/* `bytes` is already little-endian wire order. `esize` is CAPNP_SZ_BIT
+ * or CAPNP_SZ_BYTE through CAPNP_SZ_EIGHT. `nbytes` is the payload,
+ * (nitems + 7) / 8 for bits and nitems times the element width otherwise.
+ * Host order stays with the typed setters. */
+CAPNP_JANET_EXPORT int capnp_builder_set_list_bytes(
+    const capnp_bptr_t *body, uint16_t dwords, uint16_t ptr_index, int esize,
+    const uint8_t *bytes, size_t nbytes, uint32_t nitems);
 CAPNP_JANET_EXPORT int capnp_builder_set_list_f32(const capnp_bptr_t *body,
                                uint16_t dwords, uint16_t ptr_index,
                                const float *items, uint32_t nitems);
