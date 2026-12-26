@@ -112,8 +112,13 @@ $ pkg-config --modversion capnp-janet
 $ pkg-config --variable=libdir capnp-janet
 #+end_src
 
-=capnpc-janet= links =libcapnp_janet.so= and carries no rpath.
-Put =libdir= on =LD_LIBRARY_PATH= when the dynamic linker misses it.
+=capnpc-janet= links =libcapnp_janet.so=.
+Ubuntu's Meson 1.3.2 installs that program with no rpath.
+Meson 1.12.1 keeps =$ORIGIN= on the installed program.
+The pixi compiler stores =RPATH= as =$ORIGIN= plus the pixi =lib= directory.
+System gcc stores =RUNPATH= as =$ORIGIN= alone.
+=$ORIGIN= is the =bin= directory, and the library is in =libdir=.
+Put =libdir= on =LD_LIBRARY_PATH= when the dynamic linker misses the library.
 Do that before the plugin, and before a pkg-config linked program.
 
 #+begin_src console

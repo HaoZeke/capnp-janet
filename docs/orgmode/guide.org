@@ -260,13 +260,22 @@ bootstrap. The handler is
 and you may keep it. =results= is an empty builder slot. You allocate
 the result with =capnp/alloc-struct=. The
 slot closes when the handler returns.
-Return nil, 0, or a value of another type to answer the call.
-A number other than 0 is the exception path.
-Return a number other than 0 after =capnp/rpc-fail= to send that exception.
+A later use panics with =capnp/builder: value is no longer valid=.
+Return nil or 0 to answer the call.
+Every Janet type other than number answers the call.
+=(int/s64 1)= and =(int/u64 1)= answer the call.
+A Janet number other than 0 makes the dispatch return -1.
+With no earlier =capnp/rpc-fail=, the exception reason is =method failed=.
+The number 1 fails with =method failed= in that case.
+Return a Janet number other than 0 after =capnp/rpc-fail= to send that exception.
+0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.
+nil after =capnp/rpc-fail= from this handler answers the call.
 
 The fill function you pass to =capnp/rpc-call= receives the parameter
-struct and must not keep it. The struct closes when the fill function
-returns. A short data-word or pointer-word count
+struct and must not keep it.
+The struct closes when the fill function returns.
+A later use panics with =capnp/builder: value is no longer valid=.
+A short data-word or pointer-word count
 drops fields past the end. =capnp/rpc-answer-cap= is the import id when
 the result content is a capability.
 A Bootstrap answer is that case. =capnp/rpc-answer= is the results struct. =capnp/rpc-finish=
@@ -299,7 +308,8 @@ connections on the heap. =capnp_rpc_init= takes the send callback.
 =capnp_rpc_set_bootstrap= takes the dispatch function. The server
 pointer must be non-null. A null pointer is no bootstrap.
 The answer is then the refusal a vat with no public interface returns.
-The caller keeps that pointer alive. =capnp_rpc_send_bootstrap=
+The caller owns the server pointer and keeps it alive.
+=capnp_rpc_free= leaves that pointer stored. =capnp_rpc_send_bootstrap=
 returns the question id, or =(uint32_t)-1= when the question table is
 full. You move the queued frames with =capnp_rpc_handle=.
 =capnp_rpc_answer_cap_id= is the import id. =capnp_rpc_send_call= takes
@@ -388,8 +398,11 @@ On the C vat, =capnp_rpc_set_restorer= takes the same callback.
 
 From inside the handler, =capnp/rpc-fail= takes an exception type and a
 reason. The types are 0 failed, 1 overloaded, 2 disconnected, and 3
-unimplemented. You then return a non-zero number. Outside a handler the
-call returns false and changes nothing. The C calls are =capnp_rpc_fail=,
+unimplemented. You then return a Janet number other than 0.
+A return of 1 sends the recorded exception.
+0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.
+nil after =capnp/rpc-fail= from this handler answers the call.
+Outside a handler the call returns false and changes nothing. The C calls are =capnp_rpc_fail=,
 =capnp_rpc_fail_owned=, and =capnp_rpc_unimplemented=. The reason
 =capnp_rpc_unimplemented= sends names the interface, the type id, and
 the method.

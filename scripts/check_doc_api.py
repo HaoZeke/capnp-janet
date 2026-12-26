@@ -72,6 +72,8 @@ def method_names():
 
 CLAIM_FILES = (
     "docs/orgmode/guide.org",
+    "docs/orgmode/architecture.org",
+    "docs/orgmode/install.org",
     "docs/orgmode/reference.org",
     "docs/orgmode/parity.org",
     "docs/orgmode/wire.org",
@@ -110,6 +112,12 @@ FORBIDDEN = (
     "one-word struct",
     "outer struct fill it",
     "a value in the next four",
+    "or a value of another type to answer the call",
+    "A number other than 0 is the exception path",
+    "return a non-zero number",
+    "grows by each later segment's size",
+    "while an export remains",
+    "carries no rpath",
 )
 
 # Corrected claims. Each must stay in the named page.
@@ -189,6 +197,78 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "2752 elements"),
     ("docs/orgmode/parity.org", "near zero-size composite of 45 elements"),
     ("docs/orgmode/guide.org", "00000000000001000100000007000000f0ffff0100000000"),
+    ("docs/orgmode/guide.org", "Return nil or 0 to answer the call."),
+    ("docs/orgmode/guide.org", "Every Janet type other than number answers the call."),
+    (
+        "docs/orgmode/guide.org",
+        "A Janet number other than 0 makes the dispatch return -1.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "With no earlier =capnp/rpc-fail=, the exception reason is =method failed=.",
+    ),
+    ("docs/orgmode/guide.org", "=(int/s64 1)= and =(int/u64 1)= answer the call."),
+    (
+        "docs/orgmode/guide.org",
+        "0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.",
+    ),
+    (
+        "docs/orgmode/guide.org",
+        "nil after =capnp/rpc-fail= from this handler answers the call.",
+    ),
+    ("docs/orgmode/guide.org", "The struct closes when the fill function returns."),
+    ("docs/orgmode/guide.org", "capnp/builder: value is no longer valid"),
+    (
+        "docs/orgmode/guide.org",
+        "The caller owns the server pointer and keeps it alive.",
+    ),
+    ("docs/orgmode/guide.org", "=capnp_rpc_free= leaves that pointer stored."),
+    ("docs/orgmode/guide.org", "=capnp/rpc-fail=, then nil, sends that exception."),
+    (
+        "docs/orgmode/reference.org",
+        "The caller keeps =server= alive.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=capnp_rpc_free= leaves that pointer stored.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=capnp_rpc_free= leaves the bootstrap pointer stored.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "The stored pointer remains when 0 exports are in use.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "A later use panics with =capnp/builder: value is no longer valid=.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "return a Janet number other than 0 to send that exception.",
+    ),
+    (
+        "docs/orgmode/reference.org",
+        "=capnp/rpc-fail= and then nil sends that",
+    ),
+    (
+        "docs/orgmode/architecture.org",
+        "A segment opened for the object and its 1-word pad adds its capacity to that sum.",
+    ),
+    (
+        "docs/orgmode/architecture.org",
+        "The double-far pad segment leaves that sum unchanged.",
+    ),
+    ("docs/orgmode/architecture.org", "which is =2^29 - 1=."),
+    (
+        "docs/orgmode/install.org",
+        "Ubuntu's Meson 1.3.2 installs that program with no rpath.",
+    ),
+    (
+        "docs/orgmode/install.org",
+        "Meson 1.12.1 keeps =$ORIGIN= on the installed program.",
+    ),
     ("docs/orgmode/wire.org", "whole number of words"),
     ("README.md", "capnp_message_t message = {0}"),
     ("README.md", "`List(Void)` upgrades to empty structs"),

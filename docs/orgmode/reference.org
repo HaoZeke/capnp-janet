@@ -136,9 +136,14 @@ An orphan is 1 live handle. =capnp_builder_adopt= and
 It shares 1 record only with a later orphan of the same words and shape.
 
 The caller owns the server pointer passed to =capnp_rpc_set_bootstrap=
-or =capnp_rpc_export=. The caller keeps it alive while an export remains.
-=capnp_rpc_free= releases stored answer frames. Call it before the
-connection goes away or is passed to =capnp_rpc_init= again.
+or =capnp_rpc_export=. =capnp_rpc_free= leaves the bootstrap pointer stored.
+The caller keeps that pointer alive.
+The stored pointer remains when 0 exports are in use.
+The caller keeps an exported server alive while that export remains.
+=capnp_rpc_free= releases stored answer frames.
+=capnp_rpc_init= clears the stored bootstrap pointer.
+Call =capnp_rpc_free= before the connection goes away or before
+=capnp_rpc_init= runs again.
 
 * Messages
 
@@ -490,6 +495,7 @@ connection must end with an Abort of its own. Send functions return
 - =capnp_rpc_free= :: =void capnp_rpc_free(capnp_rpc_conn_t *c)=.
 - =capnp_rpc_set_bootstrap= :: =void capnp_rpc_set_bootstrap(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
   A null =server= is no bootstrap. The caller keeps =server= alive.
+  =capnp_rpc_free= leaves that pointer stored.
   With no bootstrap and no restorer, Bootstrap returns that refusal.
   A vat with no public interface returns the same refusal.
 - =capnp_rpc_set_restorer= :: =void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx, capnp_rpc_restorer_fn restore)=.
@@ -744,8 +750,10 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-handle= :: =(capnp/rpc-handle conn frame)=.
 - =capnp/rpc-bootstrap= :: =(capnp/rpc-bootstrap conn)=. Returns the question id.
 - =capnp/rpc-call= :: =(capnp/rpc-call conn cap-id interface-id method-id data-words pointer-words &opt fill)=.
-  =fill= receives the parameter struct and must not keep it. This is
-  =capnp_rpc_send_call=. Promise pipelining and capability arguments are
+  =fill= receives the parameter struct and must not keep it.
+  The struct closes when the fill function returns.
+  A later use panics with =capnp/builder: value is no longer valid=.
+  This is =capnp_rpc_send_call=. Promise pipelining and capability arguments are
   =capnp_rpc_send_call_ex=. That call stays on the C vat.
 - =capnp/rpc-answered?= :: =(capnp/rpc-answered? conn question-id)=.
 - =capnp/rpc-failed?= :: =(capnp/rpc-failed? conn question-id)=.
@@ -759,8 +767,17 @@ nil. An in-range index of a primitive list panics.
   for the call. Nil declines. =capnp/rpc-fail= and then nil sends that
   exception. A throw fails the call with the reason.
 - =capnp/rpc-fail= :: =(capnp/rpc-fail type reason)=. From inside
-  =capnp/rpc-serve=, then return a non-zero number. Returns false outside
-  a handler.
+  =capnp/rpc-serve=, return a Janet number other than 0 to send that
+  exception. Return nil or 0 to answer the call.
+  Every Janet type other than number answers the call.
+  =(int/s64 1)= and =(int/u64 1)= answer the call.
+  A Janet number other than 0 makes the dispatch return -1.
+  With no earlier =capnp/rpc-fail=, the exception reason is =method failed=.
+  The number 1 fails with =method failed= in that case.
+  0 after =capnp/rpc-fail= answers the call and leaves that exception unsent.
+  nil after =capnp/rpc-fail= from that handler answers the call.
+  =capnp/rpc-fail= and then 1 sends the recorded exception.
+  Returns false outside a handler.
 - =capnp/rpc-listen-tcp= :: =(capnp/rpc-listen-tcp host port)= returns
   =[listener bound-port]=.
 - =capnp/rpc-listen-unix= :: =(capnp/rpc-listen-unix path)=.

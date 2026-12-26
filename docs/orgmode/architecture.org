@@ -88,9 +88,11 @@ room, or in a new segment.
 The new segment's capacity is the greater of the requested word count
 and the running next size. =append_segment_fit= clamps that capacity to
 the segment word limit. That limit is =max_seg_words=, or
-=CAPNP_BUILDER_MAX_SEGMENT_WORDS= when that max is 0. The next size
-starts at the first segment's capacity and grows by each later segment's
-size. The sum stops at =CAPNP_BUILDER_MAX_SEGMENT_WORDS=, which is 2^29 - 1.
+=CAPNP_BUILDER_MAX_SEGMENT_WORDS= when that max is 0.
+The next size starts at the first segment's capacity.
+A segment opened for the object and its 1-word pad adds its capacity to that sum.
+The double-far pad segment leaves that sum unchanged.
+The sum stops at =CAPNP_BUILDER_MAX_SEGMENT_WORDS=, which is =2^29 - 1=.
 A 2-word double far is the landing pad in another segment. The builder
 writes that pad when the object plus 1 word exceeds =max_seg_words=.
 With =force_single= set, the last segment grows in place.
