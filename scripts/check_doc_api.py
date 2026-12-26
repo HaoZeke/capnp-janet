@@ -161,6 +161,8 @@ FORBIDDEN = (
     "=capnp_janet_register= leaves those cfunctions out of that file.",
     "=rpc_fill_cb= returns 0 when the Janet call succeeds.",
     "An interface adds that interface id and its methods.",
+    "The methods table is added when that interface or a superclass declares a method.",
+    "The walk starts at that interface and then enters superclasses depth first, in direct superclass list order, and it stops after 64 interfaces have been entered.",
     "A struct in that file gets typed readers and builders.",
     "A list adds a helper.",
     "=capnp_janet_lookup_into= on the =:value= table of =load-image-dict= binds the call.",
@@ -708,7 +710,27 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/tutorial.org",
-        "The methods table is added when that interface or a superclass declares a method.",
+        "1 walk enters at most 64 interfaces.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "Entering an interface reads that interface's methods.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The walk starts at that interface.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The walk then enters superclasses depth first, in direct superclass list order.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The walk stops after 64 interfaces have been entered.",
+    ),
+    (
+        "docs/orgmode/tutorial.org",
+        "The methods table is added when that walk reads a method.",
     ),
     (
         "docs/orgmode/tutorial.org",
