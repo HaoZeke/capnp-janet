@@ -1252,7 +1252,7 @@ if ! grep -F "too many generic type bindings for JSON" "$work/got.txt" >/dev/nul
 fi
 
 # 1 binary eval of that const follows the JSON eval on the same dyn object.
-# The dyn error from that JSON eval must be empty.
+# The binary eval of that const returns an empty dyn error.
 "$helper" evalkeep "$work/req.bin" ex "$work/lib.bin" >"$work/got.txt"
 rc=$(awk '/^rc /{print $2}' "$work/got.txt")
 src=$(awk '/^struct_rc /{print $2}' "$work/got.txt")
