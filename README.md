@@ -1,5 +1,9 @@
 # capnp-janet
 
+[![Cap'n Proto: capnp-janet](https://capnp-janet.rgoswami.me/capnp-janet-shield.svg)](https://capnp-janet.rgoswami.me/)
+[![Mapped on SciMap](https://scimap.rgoswami.me/scimap-shield.svg)](https://scimap.rgoswami.me/#repo=capnp-janet)
+[![Cite with OokCite](https://ookcite.turtletech.us/ookcite-shield.svg)](https://capnp-janet.rgoswami.me/citing.html)
+
 A native Cap'n Proto serialization runtime for [Janet](https://janet-lang.org),
 plus a C library embedders can link without the Janet VM. Docs:
 <https://capnp-janet.rgoswami.me/> (org-mode source in `docs/orgmode/`).
@@ -272,6 +276,23 @@ them.
 - [c-capnproto](https://github.com/HaoZeke/c-capnproto) — C reference encoder
 - [capnp-ts](https://github.com/HaoZeke/capnp-ts) — TypeScript port
 - [Cap'n Proto](https://capnproto.org) — encoding and RPC specs
+
+## Citation and badges
+
+Cite as: Rohit Goswami, *capnp-janet: native Cap'n Proto runtime and schema
+compiler plugin for Janet and C*, 2026. Machine-readable metadata is in
+[`CITATION.cff`](CITATION.cff), and the manual provides self-hosted badge
+snippets and machine-readable guides:
+
+- Citing and badges: <https://capnp-janet.rgoswami.me/citing.html>
+- Downstream README shield: `https://capnp-janet.rgoswami.me/uses-capnp-janet.svg`
+- Manual `llms.txt` integration guide: <https://capnp-janet.rgoswami.me/llms.txt>
+- SciMap bearings and badge builder: <https://scimap.rgoswami.me/#repo=capnp-janet> ([badge builder](https://scimap.rgoswami.me/badges#stack=capnp-janet))
+- Shared OokCite bibliography record: <https://ookcite.turtletech.us/shared/-ncrROvWhZuA>
+
+```markdown
+[![Uses capnp-janet](https://capnp-janet.rgoswami.me/uses-capnp-janet.svg)](https://capnp-janet.rgoswami.me/)
+```
 
 ## License
 

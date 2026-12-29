@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "capnp-janet: native Cap'n Proto runtime and schema compiler plugin for Janet and C"
+abstract: >-
+  Native Cap'n Proto serialization runtime for Janet plus a standalone C library
+  embedders can link without the Janet VM, with packed and canonical codecs,
+  dynamic reflection, capnpc-janet schema compiler plugin, and RPC support.
+authors:
+  - family-names: Goswami
+    given-names: Rohit
+    email: rgoswami@ieee.org
+    orcid: "https://orcid.org/0000-0002-2393-8056"
+license: MIT
+version: 0.3.3
+date-released: "2026-12-16"
+repository-code: "https://github.com/HaoZeke/capnp-janet"
+url: "https://capnp-janet.rgoswami.me"
+keywords:
+  - Cap'n Proto
+  - Janet
+  - C
+  - serialization
+  - RPC
+  - schema
