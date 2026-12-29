@@ -110,6 +110,12 @@ install page includes it. You zero a =capnp_message_t=, or you call
 
       Layout, tests, codegen, releases.
 
+   .. grid-item-card:: Citing and badges
+      :link: citing
+      :link-type: doc
+
+      Citation metadata, self-hosted shields and pills, machine-readable guides.
+
 .. toctree::
    :maxdepth: 1
    :hidden:
@@ -122,4 +128,5 @@ install page includes it. You zero a =capnp_message_t=, or you call
    contributing
    architecture
    wire
+   citing
 #+end_export
