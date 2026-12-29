@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="20" viewBox="0 0 164 20" role="img" aria-labelledby="shield-title">
+  <title id="shield-title">Cap'n Proto: capnp-janet</title>
+  <linearGradient id="s" x2="0" y2="100%">
+    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
+    <stop offset="1" stop-opacity=".1"/>
+  </linearGradient>
+  <clipPath id="r">
+    <rect width="164" height="20" rx="3" fill="#fff"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="82" height="20" fill="#2e1508"/>
+    <rect x="82" width="82" height="20" fill="#c2410c"/>
+    <rect width="164" height="20" fill="url(#s)"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text aria-hidden="true" x="41.0" y="15" fill="#010101" fill-opacity=".3">Cap&apos;n Proto</text>
+    <text x="41.0" y="14" fill="#fff">Cap&apos;n Proto</text>
+    <text aria-hidden="true" x="123.0" y="15" fill="#010101" fill-opacity=".3">capnp-janet</text>
+    <text x="123.0" y="14" fill="#fff">capnp-janet</text>
+  </g>
+</svg>

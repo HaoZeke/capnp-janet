@@ -7,8 +7,11 @@
       <a href="https://scimap.rgoswami.me/reports/capnp-janet#adoption">
         <img src="{{ pathto('_static/badges/meerkat-badge.svg', 1) }}" alt="Tracked with Meerkat" width="188" height="36" loading="lazy" referrerpolicy="no-referrer">
       </a>
-      <a href="https://scimap.rgoswami.me/reports/capnp-janet#citation">
+      <a href="{{ 'https://scimap.rgoswami.me/reports/capnp-janet#citation' if pagename == 'citing' else pathto('citing') }}">
         <img src="{{ pathto('_static/badges/ookcite-badge.svg', 1) }}" alt="Cite with OokCite" width="172" height="36" loading="lazy" referrerpolicy="no-referrer">
+      </a>
+      <a href="https://scimap.rgoswami.me/#repo=capnp-janet">
+        <img src="{{ pathto('_static/badges/scimap-badge.svg', 1) }}" alt="Mapped on SciMap" width="184" height="36" loading="lazy" referrerpolicy="no-referrer">
       </a>
       <a href="https://snapper.turtletech.us/community/">
         <img src="{{ pathto('_static/badges/snapper-badge.svg', 1) }}" alt="Read with Snapper" width="172" height="36" loading="lazy" referrerpolicy="no-referrer">

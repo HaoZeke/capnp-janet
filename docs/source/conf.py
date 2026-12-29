@@ -15,7 +15,16 @@ exclude_patterns = ["_build"]
 html_theme = "shibuya"
 html_static_path = ["_static"]
 html_css_files = ["navigation.css"]
-html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt", "404.html"]
+html_extra_path = [
+    "llms.txt",
+    "llms-full.txt",
+    "robots.txt",
+    "404.html",
+    "_headers",
+    "capnp-janet-badge.svg",
+    "capnp-janet-shield.svg",
+    "uses-capnp-janet.svg",
+]
 html_title = "capnp-janet documentation"
 html_baseurl = "https://capnp-janet.rgoswami.me/"
 
@@ -76,8 +85,15 @@ html_theme_options = {
                     "summary": "The reference C++ implementation and the wire spec",
                     "external": True,
                 },
+                {
+                    "title": "SciMap bearings",
+                    "url": "https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts",
+                    "summary": "Dependency map, integration guides, and badge builder",
+                    "external": True,
+                },
             ],
         },
+        {"title": "Citing", "url": "citing", "summary": "Citation metadata and self-hosted badges"},
         {"title": "GitHub", "url": "https://github.com/HaoZeke/capnp-janet", "external": True},
     ],
 }
