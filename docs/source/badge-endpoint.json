@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "label": "Cap'n Proto",
-  "message": "capnp-janet v0.3.3",
+  "message": "capnp-janet v0.3.4",
   "color": "c2410c",
   "labelColor": "2e1508"
 }

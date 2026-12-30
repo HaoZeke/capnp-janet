@@ -156,14 +156,14 @@ target_link_libraries(your_target PRIVATE capnp_janet::capnp_janet)
 #+end_src
 
 Configure the consumer with =CMAKE_PREFIX_PATH= set to the install prefix.
-For =FetchContent=, use tag =v0.3.3= (the version in =VERSION.txt=).
+For =FetchContent=, use tag =v0.3.4= (the version in =VERSION.txt=).
 
 #+begin_src cmake
 include(FetchContent)
 FetchContent_Declare(
   capnp_janet
   GIT_REPOSITORY https://github.com/HaoZeke/capnp-janet.git
-  GIT_TAG        v0.3.3
+  GIT_TAG        v0.3.4
 )
 FetchContent_MakeAvailable(capnp_janet)
 target_link_libraries(your_target PRIVATE capnp_janet::capnp_janet)

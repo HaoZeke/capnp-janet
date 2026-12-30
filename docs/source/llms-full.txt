@@ -64,7 +64,7 @@ HTML:
   author = {Goswami, Rohit},
   title = {{capnp-janet: native Cap'n Proto runtime and schema compiler plugin for Janet and C}},
   year = {2026},
-  version = {0.3.3},
+  version = {0.3.4},
   url = {https://capnp-janet.rgoswami.me},
   license = {MIT},
 }

@@ -10,7 +10,7 @@ and a C library you link without the Janet VM. The manual is at
 [capnp-fortran](https://capnp-fortran.rgoswami.me) and
 [c-capnproto](https://c-capnproto.rgoswami.me) implement the same wire rules.
 
-**Status:** `0.3.3`. The library reads messages and builds multi-segment messages.
+**Status:** `0.3.4`. The library reads messages and builds multi-segment messages.
 It packs them and canonicalizes them.
 `capnpc-janet` generates typed Janet readers and builders. The C RPC vat covers level 1 and level 2.
 Non-canonical bytes follow allocation order. An AddressBook matches
