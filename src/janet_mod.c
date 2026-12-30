@@ -542,7 +542,7 @@ static Janet cfun_get_f32(int32_t argc, Janet *argv) {
   memcpy(&dflt_bits, &dflt, sizeof(dflt_bits));
   bits = capnp_get_u32(&p->ptr, (uint32_t)off, 0) ^ dflt_bits;
   memcpy(&value, &bits, sizeof(value));
-  return janet_wrap_number((double)value);
+  return janet_wrap_number_safe((double)value);
 }
 
 static Janet cfun_get_f64(int32_t argc, Janet *argv) {
@@ -556,7 +556,7 @@ static Janet cfun_get_f64(int32_t argc, Janet *argv) {
   memcpy(&dflt_bits, &dflt, sizeof(dflt_bits));
   bits = capnp_get_u64(&p->ptr, (uint32_t)off, 0) ^ dflt_bits;
   memcpy(&value, &bits, sizeof(value));
-  return janet_wrap_number(value);
+  return janet_wrap_number_safe(value);
 }
 
 static Janet cfun_get_bool(int32_t argc, Janet *argv) {
@@ -1546,12 +1546,13 @@ static Janet cfun_list_get_value(int32_t argc, Janet *argv,
   }
   case JANET_LIST_F32: {
     float dflt = argc > 2 ? (float)janet_getnumber(argv, 2) : 0.0f;
-    return janet_wrap_number(
+    return janet_wrap_number_safe(
         (double)capnp_list_get_f32(&list->ptr, index, dflt));
   }
   case JANET_LIST_F64: {
     double dflt = argc > 2 ? janet_getnumber(argv, 2) : 0.0;
-    return janet_wrap_number(capnp_list_get_f64(&list->ptr, index, dflt));
+    return janet_wrap_number_safe(
+        capnp_list_get_f64(&list->ptr, index, dflt));
   }
   }
   return janet_wrap_nil();

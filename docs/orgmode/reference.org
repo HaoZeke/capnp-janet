@@ -730,6 +730,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/get-i64= :: =(capnp/get-i64 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-f32= :: =(capnp/get-f32 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-f64= :: =(capnp/get-f64 struct-ptr byte-offset &opt schema-default)=.
+  A NaN in the message, with any payload, returns Janet's NaN, as does
+  =capnp/get-f32=. Other values, including -0.0, infinities and
+  subnormals, keep their bits.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
   On an aliased buffer, a later call still reads the message after the buffer grows.
@@ -765,6 +768,7 @@ nil. An in-range index of a primitive list panics.
 - =capnp/list-get-u64= :: =(capnp/list-get-u64 list index &opt default)=.
 - =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
 - =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
+  A NaN element returns Janet's NaN, as =capnp/get-f64= does.
 - =capnp/list-bytes= :: =(capnp/list-bytes list &opt dest)= returns 1
   buffer of raw little-endian bytes, including a bit list. The length is
   =(count + 7) / 8= for a bit list and =count= times the element width

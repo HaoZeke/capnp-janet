@@ -61,6 +61,11 @@ jobs:
           set -o pipefail
           pixi run -e janet -- meson test -C build-janet native_load --print-errorlogs | tee /tmp/native-load.txt
           grep -E 'native_load[[:space:]]+OK' /tmp/native-load.txt
+      - name: NaN payloads read from messages give Janet's NaN
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet float_nan --print-errorlogs | tee /tmp/float-nan.txt
+          grep -E 'float_nan[[:space:]]+OK' /tmp/float-nan.txt
       - name: generated builders execute through the native module
         run: |
           CAPNP_JANET_BUILD="$PWD/build-janet" \
