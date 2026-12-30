@@ -264,6 +264,14 @@ test_lists = executable(
 )
 test('lists', test_lists)
 
+test_frame_checksum = executable(
+  'test_frame_checksum',
+  'test/test_frame_checksum.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+)
+test('frame_checksum', test_frame_checksum)
+
 test_list_evolution = executable(
   'test_list_evolution',
   'test/test_list_evolution.c',
@@ -364,6 +372,51 @@ test_dyn = executable(
   include_directories: test_inc,
   dependencies: dyn_deps,
 )
+test_verify_161 = executable(
+  'test_verify_161',
+  'test/test_verify_161.c',
+  include_directories: test_inc,
+  dependencies: dyn_deps,
+)
+test(
+  'verify_161',
+  test_verify_161,
+  args: [meson.project_source_root() / 'test/fixtures/verify161'],
+)
+
+test_flat_encode_chain = executable(
+  'test_flat_encode_chain',
+  'test/test_flat_encode_chain.c',
+  include_directories: test_inc,
+  dependencies: dyn_deps,
+)
+test(
+  'flat_encode_chain',
+  bash,
+  args: [
+    meson.project_source_root() / 'test/test_flat_encode_chain.sh',
+    test_flat_encode_chain.full_path(),
+  ],
+  depends: [test_flat_encode_chain],
+  timeout: 180,
+)
+
+test_flat_names = executable(
+  'test_flat_names',
+  'test/test_flat_names.c',
+  include_directories: test_inc,
+  dependencies: dyn_deps,
+)
+test(
+  'flat_names',
+  bash,
+  args: [
+    meson.project_source_root() / 'test/test_flat_names.sh',
+    test_flat_names.full_path(),
+  ],
+  depends: [test_flat_names],
+  timeout: 180,
+)
 
 # Linked from the objects so the test can count capnp_list_get_struct.
 test_schema_parity = executable(
@@ -378,6 +431,7 @@ test(
   'schema_parity',
   test_schema_parity,
   args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
+  timeout: 120,
 )
 test_schema_race = executable(
   'test_schema_race',
@@ -440,6 +494,28 @@ if bash.found()
     },
   )
   test(
+    'list_bytes',
+    bash,
+    args: [meson.project_source_root() / 'test/test_list_bytes.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
+    'bytes_view',
+    bash,
+    args: [meson.project_source_root() / 'test/test_bytes_view.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'differential',
     bash,
     args: [meson.project_source_root() / 'test/test_differential.sh'],
@@ -475,9 +551,9 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_convert_parity.sh'],
     depends: [capnp_eval],
     workdir: meson.project_source_root(),
-    # About 25 s, alone or in a parallel sanitizer run, against the
-    # 30 s default.
-    timeout: 90,
+    # 24 s and 56 s alone on debug pixi builds on 2 machines.
+    # 180 s covers a parallel CI run.
+    timeout: 180,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
@@ -488,8 +564,8 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_random_parity.sh'],
     depends: [capnp_eval],
     workdir: meson.project_source_root(),
-    # About 5 s, and 11 s under sanitizers.
-    timeout: 60,
+    # 5 s and 23 s alone on debug pixi builds on 2 machines.
+    timeout: 120,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },

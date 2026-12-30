@@ -37,10 +37,16 @@ run_janet "$ROOT/test/rpc_borrow.janet"
 run_janet "$ROOT/test/rpc_fail.janet"
 run_janet "$ROOT/test/rpc_handler_gc.janet"
 run_janet "$ROOT/test/rpc_restorer.janet"
+# Valgrind cannot load a module linked with AddressSanitizer. The
+# sanitizer runtime has to be the first library, and this preload is
+# valgrind. LeakSanitizer covers that Janet process instead.
 if command -v valgrind >/dev/null 2>&1; then
-  echo "valgrind rpc-restore panic"
-  valgrind --error-exitcode=42 --quiet --leak-check=full \
-    janet "$ROOT/test/rpc_restorer.janet" unprintable
+  deps=$(ldd "$MODULE" 2>/dev/null || true)
+  if [[ $deps != *libasan* ]]; then
+    echo "valgrind rpc-restore panic"
+    valgrind --error-exitcode=42 --quiet --leak-check=full \
+      janet "$ROOT/test/rpc_restorer.janet" unprintable
+  fi
 fi
 run_janet "$ROOT/test/builder_scope.janet"
 # These scripts block or error when jpm runs them with no arguments.

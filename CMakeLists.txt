@@ -71,9 +71,11 @@ add_library(capnp_janet::capnp_janet ALIAS capnp_janet)
 # The headers say dllexport while the library is being built and
 # dllimport to a consumer; a static archive wants neither. Without this
 # MSVC sees inconsistent dll linkage against WINDOWS_EXPORT_ALL_SYMBOLS.
-if(BUILD_SHARED_LIBS)
-  target_compile_definitions(capnp_janet PRIVATE CAPNP_JANET_BUILDING)
-else()
+# CAPNP_JANET_BUILDING also keeps the inline list-reader macros off in
+# these objects. A static build needs that too, or the macros rename
+# the definitions in capnp_message.c.
+target_compile_definitions(capnp_janet PRIVATE CAPNP_JANET_BUILDING)
+if(NOT BUILD_SHARED_LIBS)
   target_compile_definitions(capnp_janet PUBLIC CAPNP_JANET_STATIC)
 endif()
 

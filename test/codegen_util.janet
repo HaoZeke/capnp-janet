@@ -57,6 +57,7 @@
 (defn- compile-plugin [dir]
   (def out (string dir "/capnpc-janet"))
   (def rc (run [(or (os/getenv "CC") "cc") "-std=c11" "-pthread"
+                "-DCAPNP_JANET_BUILDING"
                 (string "-I" root "/include") "-o" out
                 (string root "/app/capnpc_janet.c")
                 ;(map |(string root "/" $) lib-sources)]))

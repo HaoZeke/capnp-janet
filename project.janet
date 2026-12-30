@@ -8,7 +8,7 @@
 
 (declare-native
   :name "capnp"
-  :cflags @["-std=c11" "-Iinclude" "-pthread"]
+  :cflags @["-std=c11" "-Iinclude" "-pthread" "-DCAPNP_JANET_BUILDING"]
   :lflags @["-pthread"]
   :source @["src/janet_mod.c"
             "src/capnp_message.c"

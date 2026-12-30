@@ -8,6 +8,84 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.3.4] - 2026-12-30
+
+[0.3.4]: https://github.com/HaoZeke/capnp-janet/tree/v0.3.4
+
+### Security
+
+- 1 JSON handler walk reads 32768 type bindings and then stops.
+  JSON encode and decode of `Grow(T)` with a field of type `Grow(Box(T))` return `CAPNP_ERR_KIND`, and the error text starts with "too many generic type bindings for JSON".
+- 34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1.
+  Kind 2 is 176 bytes and kind 3 is 80 bytes, where Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes.
+- 64 empty JSON objects decode, and 65 fail.
+  A value inside a JSON object adds 0 levels.
+- A `Json.Value` field decodes 63 nested arrays, and 64 are a parse error.
+  A `Json.Value` list element decodes 62 nested arrays, and 63 are a parse error.
+- A flattened group, struct, or union arm adds 0 steps to the JSON depth.
+- A group must be scoped to the struct that references it.
+- A struct inside a JSON union group counts as 1 step.
+- A struct that stores a list of itself counts the list as 1 step and the element as 0.
+  31 levels decode in text and JSON, and 32 are a parse error, as in Cap'n Proto 1.6.1.
+- Schema load rejects a field or discriminant offset that wraps a 32-bit size check.
+- Text parentheses and brackets stop at 64 levels even when the reader nesting limit is higher.
+  64 empty parentheses decode, and depth 65 is a parse error.
+  A value token inside those delimiters counts as 1 more level.
+  A leaf inside 63 groups decodes, and a leaf inside 64 groups is a parse error.
+- The type of a flattened field is read at a schema nesting limit of 512.
+  127 flattened `Wrap(T)` structs load, and 128 report `nestingLimit > 0` and write 0 bytes, where Cap'n Proto 1.6.1 loads them.
+- When a nested group grows, its size is copied onto each smaller enclosing scope.
+  The copy stops at the first scope whose word counts already meet the request, or at the struct that stores the words.
+
+### Added
+
+- Primitive list readers such as `capnp_list_get_u64` are inline in the public header.
+  Reading 1,000,000 u64 values with `capnp_list_get_u64` took 0.71 ms of thread CPU, and 2.58 ms on v0.3.3.
+  A Janet `capnp/list-get-u64` loop over those values took 90.17 ms, and 88.69 ms on v0.3.3, so it is not faster.
+  A static CMake archive and the Janet bundle define `capnp_list_get_u64` and the other list readers as functions.
+- `capnp/list-bytes` reads or writes a primitive list as 1 buffer of raw little-endian values.
+  A `:bool` write takes an element count, because 1 byte stores 8 elements.
+  Reading 1,000,000 u64 values with it took 0.84 ms of thread CPU, and a `capnp/list-get-u64` loop on v0.3.3 took 88.69 ms.
+  `capnp_builder_set_list_bytes` is the C write.
+  Writing 1,000,000 u64 values with it took 1.12 ms, and `capnp_builder_set_list_u64` took 1.86 ms on v0.3.3 and on this release.
+- `capnp/text-view`, `capnp/data-view`, and `capnp/list-text-view` borrow segment bytes while the message is reachable.
+  The pointer methods `:text-view`, `:data-view`, and `:text-view-at` call them.
+  `capnp/text-view` of a 1,000,000-byte text took 225 ns of thread CPU, and `capnp/get-text` of that text took 1.07 ms on v0.3.3.
+  `capnp/data-view` of 1,000,000 bytes took 213 ns, and `capnp/get-data` took 1.07 ms on v0.3.3.
+  A view stays readable if the aliased buffer grows.
+  `capnp/get-text` and `capnp/get-data` still return an owned string.
+  They still read a message from `capnp/message-view-buffer` after that buffer grows.
+
+### Developer
+
+- CI installs Cap'n Proto 1.4.0 and checks that version before the interop jobs.
+  The byte oracles and the C++ peers use that release.
+- Pushes to `develop` run the CI, prek, and big-endian workflows.
+  Pull requests into `develop` run the big-endian workflow, and CI and prek run on every pull request.
+  Documentation deployment stays on `main`.
+- The big-endian job runs `clear_zero` and `schema_parity` under an s390x kernel.
+- The guide runs the RPC how-to from Janet and C.
+  The reference states the frame codes and the `capnp_rpc_fail` and `capnp/rpc-fail` returns.
+  The reference and the guide state that `capnp_rpc_free` leaves the bootstrap server pointer stored, so the caller keeps that server alive.
+  The tutorial covers `capnpc-janet` output and `.jimage` packs.
+  The install page states that `janet --install` needs Janet 1.38 or newer, and that an installed `capnpc-janet` may need `libdir` on `LD_LIBRARY_PATH`.
+  The website has a new landing page, a 404 page, discovery metadata, a citing page, light and dark badges, and tablet navigation.
+  Links between chapters open the rendered pages.
+- The large-files workflow audits repository history for files at or above its `1M` threshold.
+- The release workflow attaches `capnp-janet-<version>.tar.gz` and its sha256 file.
+  The archive is the tagged source tree.
+- `CITATION.cff` records the software citation, and `llms.txt` and `llms-full.txt` repeat it.
+- `cog bump` rewrites the FetchContent tag, `CITATION.cff`, the citing page, `llms.txt`, `llms-full.txt`, `codemeta.json`, and the badge endpoint message.
+  `CITATION.cff` also receives the release date.
+
+### Fixed
+
+- Flattened JSON names are keyed by the struct id and the brand.
+  A repeated ordinary name is rejected, 2 union arms may share 1 name, and a flattened list or a flattened `Json.Value` is rejected.
+  A cycle reports "cyclic JSON flattening detected" and writes 0 bytes.
+  Field names, prefixes, discriminator tags, enumerants, and type-parameter names are stored in full.
+
+
 ## [0.3.3] - 2026-12-16
 
 [0.3.3]: https://github.com/HaoZeke/capnp-janet/tree/v0.3.3

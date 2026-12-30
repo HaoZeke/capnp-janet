@@ -870,12 +870,10 @@ static void test_json(const char *path) {
   free(req);
   if (!d)
     return;
-  expect_json(d, 33, 0, CAPNP_OK, "");
-  expect_json(d, 34, 0, CAPNP_ERR_KIND, "parse error");
-  expect_json(d, 64, 0, CAPNP_ERR_KIND, "parse error");
-  expect_json(d, 32, 1, CAPNP_OK, "");
-  expect_json(d, 33, 1, CAPNP_ERR_KIND, "parse error");
-  expect_json(d, 64, 1, CAPNP_ERR_KIND, "parse error");
+  /* JsonCodec accepts 64 objects and rejects the 65th. A value in the
+   * innermost object does not add another nesting level. */
+  expect_json(d, 64, 0, CAPNP_OK, "");
+  expect_json(d, 64, 1, CAPNP_OK, "");
   expect_json(d, 65, 0, CAPNP_ERR_KIND, "json: }");
   expect_json(d, 65, 1, CAPNP_ERR_KIND, "json: ?v?:1");
   encode_depth(d, 64, CAPNP_OK);

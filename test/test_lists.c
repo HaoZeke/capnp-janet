@@ -310,6 +310,70 @@ static void test_list_u64(void) {
   capnp_message_free(&m);
 }
 
+/* First word xor length xor the last byte. The bench harness uses this
+ * as the frame checksum. */
+static uint64_t frame_sig(const uint8_t *p, size_t n) {
+  uint64_t s = n;
+  /* Little-endian first word, so the number matches the x86 harness
+   * on a big-endian host too. */
+  if (n >= 8)
+    s ^= capnp_load_le64(p);
+  if (n)
+    s ^= p[n - 1];
+  return s;
+}
+
+static void test_frame_checksums(void) {
+  capnp_builder_t b;
+  capnp_bptr_t root, body;
+  uint64_t items[8];
+  uint8_t le[64];
+  uint8_t *flat = NULL;
+  uint8_t *flat_wire = NULL;
+  size_t flen = 0;
+  size_t flen_wire = 0;
+  uint32_t i;
+
+  capnp_builder_init(&b);
+  capnp_builder_root(&b, &root);
+  capnp_builder_struct(&root, 3, 0, &body);
+  CHECK(capnp_builder_set_u32(&body, 0, 42) == CAPNP_OK, "u32");
+  CHECK(capnp_builder_set_u64(&body, 8, 99) == CAPNP_OK, "u64");
+  CHECK(capnp_builder_set_f64(&body, 16, 1.5) == CAPNP_OK, "f64");
+  CHECK(capnp_builder_set_bool(&body, 32, 1) == CAPNP_OK, "bool");
+  CHECK(capnp_builder_serialize(&b, &flat, &flen) == CAPNP_OK, "ser scalar");
+  capnp_builder_free(&b);
+  CHECK_EQ_U64(frame_sig(flat, flen), 17179869207ull, "scalar frame");
+  free(flat);
+
+  for (i = 0; i < 8; i++) {
+    items[i] = (uint64_t)i * 3u + 1u;
+    capnp_store_le64(le + (size_t)i * 8u, items[i]);
+  }
+  capnp_builder_init(&b);
+  capnp_builder_root(&b, &root);
+  capnp_builder_struct(&root, 0, 1, &body);
+  CHECK(capnp_builder_set_list_u64(&body, 0, 0, items, 8) == CAPNP_OK,
+        "set host list");
+  CHECK(capnp_builder_serialize(&b, &flat, &flen) == CAPNP_OK, "ser list");
+  capnp_builder_free(&b);
+  CHECK_EQ_U64(frame_sig(flat, flen), 42949673048ull, "8-element list frame");
+
+  capnp_builder_init(&b);
+  capnp_builder_root(&b, &root);
+  capnp_builder_struct(&root, 0, 1, &body);
+  CHECK(capnp_builder_set_list_bytes(&body, 0, 0, CAPNP_SZ_EIGHT, le,
+                                    sizeof le, 8) == CAPNP_OK,
+        "set wire list");
+  CHECK(capnp_builder_serialize(&b, &flat_wire, &flen_wire) == CAPNP_OK,
+        "ser wire list");
+  capnp_builder_free(&b);
+  CHECK(flen == flen_wire && memcmp(flat, flat_wire, flen) == 0,
+        "wire list matches host list");
+  free(flat);
+  free(flat_wire);
+}
+
 int main(void) {
   test_list_u32();
   test_list_u32_wire_bytes();
@@ -321,5 +385,6 @@ int main(void) {
   test_list_f64();
   test_copy_flat();
   test_ptr_list_edges();
+  test_frame_checksums();
   return harness_finish();
 }

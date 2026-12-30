@@ -759,9 +759,10 @@ static int cmd_disc(const char *req, const char *mode) {
   free(msg);
   capnp_dyn_free(d);
   /* Offset 4 ends past one data word, so the struct is absent and
-   * decode fails. 0x80000000 wraps in the uint32 end-bit product and
-   * the struct still loads. */
-  if (oob)
+   * decode fails. A discriminant at 0x80000000 used to wrap the
+   * uint32 end-bit product and still load. The product is 64-bit,
+   * so that struct is dropped too. */
+  if (oob || huge)
     return rc == CAPNP_OK;
   return rc != CAPNP_OK;
 }

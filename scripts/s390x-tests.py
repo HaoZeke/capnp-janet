@@ -12,6 +12,7 @@ def user_cases(build: Path) -> list[str]:
         "clear_zero": [str(build / "test_clear_zero")],
         "schema_parity": [str(build / "test_schema_parity"), str(fixtures)],
     }
+    guest_timeout = {"clear_zero": 30, "schema_parity": 120}
     inventory = build / "meson-info/intro-tests.json"
     cases = json.loads(inventory.read_text(encoding="utf-8"))
     names = [case["name"] for case in cases]
@@ -21,7 +22,7 @@ def user_cases(build: Path) -> list[str]:
         name = case["name"]
         if name in guest and (
             case["cmd"] != guest[name]
-            or case["timeout"] != 30
+            or case["timeout"] != guest_timeout[name]
             or case["protocol"] != "exitcode"
             or case["env"]
             or case["workdir"]

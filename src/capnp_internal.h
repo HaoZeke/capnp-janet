@@ -286,6 +286,12 @@ CAPNP_JANET_HIDDEN int capnp_list_follow_elem(const capnp_ptr_t *list,
  * zero-size composite counts its tag and one word per element. The
  * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
+/* Same walk. idx lists Field indexes whose type is walked at depth.
+ * Node.struct.fields is pointer 3. Field.type is pointer 2.
+ * Every other pointer keeps the node's reader depth. idx is sorted. */
+CAPNP_JANET_HIDDEN int capnp_struct_pads_boost(const capnp_ptr_t *node,
+                                               const uint32_t *idx, uint32_t n,
+                                               int depth);
 
 /* StructReader::totalSize, then unread, for capnp_canonicalize of a
  * struct root. The struct body is counted and given back, including a

@@ -107,7 +107,7 @@ static void join_path(char *dst, size_t n, const char *dir, const char *file) {
   snprintf(dst, n, "%s/%s", dir, file);
 }
 
-/* G1: wrapped discriminant offset loads, and SlotS still decodes. */
+/* G1: a wrapped discriminant offset is rejected. SlotS still decodes. */
 static void check_g1(const char *dir) {
   char path[512];
   capnp_dyn_t *d = NULL;
@@ -123,8 +123,8 @@ static void check_g1(const char *dir) {
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g1 slots", rc, err);
   decode(d, "UnionU", "(a = 1)", &rc, &err);
-  if (unknown_type(rc, err))
-    fail("g1", "UnionU absent");
+  if (!unknown_type(rc, err))
+    fail("g1", err && err[0] ? err : "wrapped discriminant loaded");
   capnp_dyn_free(d);
 }
 
@@ -229,7 +229,7 @@ static void check_g6(const char *dir) {
   capnp_dyn_free(d);
 }
 
-/* G10: wrapped field offset loads, and decode reports bad value. */
+/* G10: a wrapped field offset is rejected. UnionU still decodes. */
 static void check_g10(const char *dir) {
   char path[512];
   capnp_dyn_t *d = NULL;
@@ -245,8 +245,8 @@ static void check_g10(const char *dir) {
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g10 union", rc, err);
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  if (rc != CAPNP_ERR_KIND || !err || strcmp(err, "bad value: x") != 0)
-    fail("g10", err && err[0] ? err : "missing bad value");
+  if (!unknown_type(rc, err))
+    fail("g10", err && err[0] ? err : "wrapped field offset loaded");
   capnp_dyn_free(d);
 }
 
@@ -300,9 +300,15 @@ static void check_validate(const char *dir) {
 static const uint8_t k_word7[] = {
     0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-/* NestOuter stays 0 words. The value 7 aliases the root pointer. */
+/* NestOuter grows to one data word so the value 7 stays in that word. */
 static const uint8_t k_nest7[] = {
-    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+/* Deep grows to one data word and one pointer. The text is "hi". */
+static const uint8_t k_deep_hi[] = {
+    0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x01, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x68, 0x69, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00};
 /* DataPtr: UInt64 4, then text "hi" in the parent's pointer section. */
 static const uint8_t k_data_hi[] = {
@@ -411,8 +417,7 @@ static void check_schema_loader(const char *dir) {
 
   decode_buf(d, "Deep", "(mid = (inner = (x = 7, t = \"hi\")))", &rc, &err,
              &msg, &mn);
-  if (rc == 0 || !err || !strstr(err, "Unknown pointer type."))
-    fail("Deep", err && err[0] ? err : "unknown pointer accepted");
+  expect_wire("Deep", rc, err, msg, mn, k_deep_hi, sizeof(k_deep_hi));
   free(msg);
 
   decode_buf(d, "Hold", "(items = [(g1 = (x = 7), g2 = (t = \"hi\"))])", &rc,

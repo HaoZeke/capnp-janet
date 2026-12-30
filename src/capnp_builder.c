@@ -1492,7 +1492,7 @@ int capnp_builder_adopt_data(const capnp_bptr_t *body, uint16_t dwords,
 static int set_list_prim(const capnp_bptr_t *body, uint16_t dwords,
                          uint16_t ptr_index, int esize, uint32_t nitems,
                          size_t elem_bytes, const void *items,
-                         capnp_bptr_t *start) {
+                         capnp_bptr_t *start, int wire_le) {
   size_t ptr_word, nbytes, nwords;
   uint32_t start_seg;
   size_t start_word;
@@ -1512,16 +1512,17 @@ static int set_list_prim(const capnp_bptr_t *body, uint16_t dwords,
     memset(wbytes(body->b, start_seg, start_word), 0,
            nwords * CAPNP_WORD_BYTES);
     if (items && nbytes) {
-      /* Element by element, little-endian: the wire format is
-       * little-endian and the caller's array is in host order, so a bulk
-       * memcpy is only right by accident on a little-endian host. */
+      /* Host-order elements are stored little-endian, 1 element at a time.
+       * wire_le bytes are that encoding already, so those bytes are copied.
+       * A 1-byte element is the same either way. A memcpy of host order is
+       * only right on a little-endian host, so the other widths use the
+       * little-endian stores. */
       uint8_t *dst = wbytes(body->b, start_seg, start_word);
       const uint8_t *src = (const uint8_t *)items;
       uint32_t i;
-      switch (elem_bytes) {
-      case 1:
+      if (wire_le || elem_bytes == 1) {
         memcpy(dst, items, nbytes);
-        break;
+      } else switch (elem_bytes) {
       case 2: {
         for (i = 0; i < nitems; i++) {
           uint16_t value;
@@ -1567,37 +1568,84 @@ int capnp_builder_set_list_u8(const capnp_bptr_t *body, uint16_t dwords,
                               uint16_t ptr_index, const uint8_t *items,
                               uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_BYTE, nitems, 1, items,
-                       NULL);
+                       NULL, 0);
 }
 int capnp_builder_set_list_u16(const capnp_bptr_t *body, uint16_t dwords,
                                uint16_t ptr_index, const uint16_t *items,
                                uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_TWO, nitems, 2, items,
-                       NULL);
+                       NULL, 0);
 }
 int capnp_builder_set_list_u32(const capnp_bptr_t *body, uint16_t dwords,
                                uint16_t ptr_index, const uint32_t *items,
                                uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_FOUR, nitems, 4, items,
-                       NULL);
+                       NULL, 0);
 }
 int capnp_builder_set_list_u64(const capnp_bptr_t *body, uint16_t dwords,
                                uint16_t ptr_index, const uint64_t *items,
                                uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_EIGHT, nitems, 8, items,
-                       NULL);
+                       NULL, 0);
+}
+int capnp_builder_set_list_bytes(const capnp_bptr_t *body, uint16_t dwords,
+                                 uint16_t ptr_index, int esize,
+                                 const uint8_t *bytes, size_t nbytes,
+                                 uint32_t nitems) {
+  static const size_t width[] = {0, 0, 1, 2, 4, 8};
+  size_t expect;
+  if (!body || !body->b)
+    return CAPNP_ERR_ARG;
+  if (nbytes && !bytes)
+    return CAPNP_ERR_ARG;
+  if (esize == CAPNP_SZ_BIT) {
+    size_t ptr_word, nwords;
+    uint32_t start_seg;
+    size_t start_word;
+    uint8_t *dst;
+    expect = ((size_t)nitems + 7u) / 8u;
+    if (nbytes != expect || nitems > CAPNP_BUILDER_MAX_SEGMENT_WORDS)
+      return nitems > CAPNP_BUILDER_MAX_SEGMENT_WORDS ? CAPNP_ERR_BOUNDS
+                                                      : CAPNP_ERR_ARG;
+    if (slot_word_checked(body, dwords, ptr_index, &ptr_word))
+      return CAPNP_ERR_BOUNDS;
+    if (drop_slot(body->b, body->seg, ptr_word))
+      return CAPNP_ERR_KIND;
+    nwords = ((size_t)nitems + 63u) / 64u;
+    if (alloc_for(body->b, body->seg, nwords, &start_seg, &start_word))
+      return CAPNP_ERR_ALLOC;
+    if (nwords) {
+      dst = wbytes(body->b, start_seg, start_word);
+      memset(dst, 0, nwords * CAPNP_WORD_BYTES);
+      if (nbytes)
+        memcpy(dst, bytes, nbytes);
+      if ((nitems % 8u) && nbytes)
+        dst[nbytes - 1] &= (uint8_t)((1u << (nitems % 8u)) - 1u);
+    }
+    return write_list_ptr(body->b, body->seg, ptr_word, start_seg, start_word,
+                          CAPNP_SZ_BIT, nitems);
+  }
+  if (esize < CAPNP_SZ_BYTE || esize > CAPNP_SZ_EIGHT)
+    return CAPNP_ERR_ARG;
+  if (width[esize] == 0 || nitems > SIZE_MAX / width[esize])
+    return CAPNP_ERR_BOUNDS;
+  expect = (size_t)nitems * width[esize];
+  if (nbytes != expect)
+    return CAPNP_ERR_ARG;
+  return set_list_prim(body, dwords, ptr_index, esize, nitems, width[esize],
+                       bytes, NULL, 1);
 }
 int capnp_builder_set_list_f32(const capnp_bptr_t *body, uint16_t dwords,
                                uint16_t ptr_index, const float *items,
                                uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_FOUR, nitems, 4, items,
-                       NULL);
+                       NULL, 0);
 }
 int capnp_builder_set_list_f64(const capnp_bptr_t *body, uint16_t dwords,
                                uint16_t ptr_index, const double *items,
                                uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_EIGHT, nitems, 8, items,
-                       NULL);
+                       NULL, 0);
 }
 
 int capnp_builder_set_list_bool(const capnp_bptr_t *body, uint16_t dwords,
@@ -1635,7 +1683,7 @@ int capnp_builder_set_list_bool(const capnp_bptr_t *body, uint16_t dwords,
 int capnp_builder_set_list_void(const capnp_bptr_t *body, uint16_t dwords,
                                 uint16_t ptr_index, uint32_t nitems) {
   return set_list_prim(body, dwords, ptr_index, CAPNP_SZ_VOID, nitems, 0, NULL,
-                       NULL);
+                       NULL, 0);
 }
 
 int capnp_builder_init_list(const capnp_bptr_t *body, uint16_t dwords,
@@ -1649,7 +1697,7 @@ int capnp_builder_init_list(const capnp_bptr_t *body, uint16_t dwords,
     return CAPNP_ERR_ARG;
   if (esize != CAPNP_SZ_BIT)
     return set_list_prim(body, dwords, ptr_index, esize, nitems,
-                         bytes[esize], NULL, start);
+                         bytes[esize], NULL, start, 0);
   if (nitems > CAPNP_BUILDER_MAX_SEGMENT_WORDS)
     return CAPNP_ERR_BOUNDS;
   if (slot_word_checked(body, dwords, ptr_index, &ptr_word))

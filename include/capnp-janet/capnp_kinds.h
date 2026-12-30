@@ -90,4 +90,12 @@ static inline int capnp_u32_grow(uint32_t cap, size_t elem, uint32_t *out_cap,
   return CAPNP_OK;
 }
 
+/* Linkage of the primitive list readers. GCC and Clang inline them into
+ * the caller; other compilers still get a static inline body. */
+#if defined(__GNUC__) || defined(__clang__)
+#define CAPNP_LIST_READER static inline __attribute__((always_inline, unused))
+#else
+#define CAPNP_LIST_READER static inline
+#endif
+
 #endif /* CAPNP_JANET_KINDS_H */

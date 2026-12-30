@@ -1,21 +1,34 @@
 #+title: Tutorial
 #+options: toc:2 num:nil
 
+You build 1 message and read it back. The first program uses the Janet
+API. The C program is =examples/hello.c=, included on the
+[[file:install.org][install]] page.
+
 * Build
 
+The Janet module is the pixi =janet= environment.
+The default environment has no =janet= program and no =capnp.so=.
+=pixi run configure= skips the module.
+
 #+begin_src console
-$ pixi install
-$ pixi run configure
-$ pixi run build
-$ pixi run test
+$ pixi install -e janet
+$ pixi run -e janet -- meson setup build-janet -Djanet=enabled
+$ pixi run -e janet -- meson compile -C build-janet
+$ pixi run -e janet -- meson test -C build-janet
 #+end_src
 
-Bare Meson: =meson setup build && meson compile -C build && meson test -C build=.
+With Meson 1.2 or newer, and with =janet.pc= visible, you run
+=meson setup build-janet -Djanet=enabled=, then
+=meson compile -C build-janet=, then =meson test -C build-janet=.
+=JANET_PATH= names the directory that contains =capnp.so=.
+For the pixi tree that directory is =build-janet=.
 
-* Janet: arena builder
+* Janet: 1 message
 
-The arena builder writes nested values without rebuilding the message. After
-=(import capnp)= (or after the host calls =capnp_janet_register=):
+=(import capnp)= loads the module. A host that amalgamates Janet calls
+=capnp_janet_register= first. You write the root and its nested values in
+1 arena. This root has 1 data word and 2 pointer words.
 
 #+begin_src janet
 (import capnp)
@@ -34,28 +47,55 @@ The arena builder writes nested values without rebuilding the message. After
 (print (capnp/list-get-text items 1)) # bb
 #+end_src
 
-=message-from-buffer= copies so the Janet buffer may be reused.
+=message-from-buffer= copies the bytes, so you may reuse the Janet buffer.
 =message-view-buffer= aliases the caller's buffer and keeps it GC-marked
 for the view lifetime.
 
-The typed setters take the schema default as an optional final argument and
-store =value XOR default=, matching Cap'n Proto's data-field encoding. Use
-=init-struct=, =init-struct-list=, and =struct-list-at= for nested structs.
+A typed setter takes the schema default as an optional final argument and
+stores =value XOR default=. You use =init-struct=, =init-struct-list=, and
+=struct-list-at= for nested structs. The [[file:reference.org][reference]]
+lists those calls. The [[file:guide.org][guide]] describes =struct-list-at=.
 
-* Generated helpers
-
-=capnpc-janet= consumes the standard =CodeGeneratorRequest= from =capnp
-compile=. The plugin emits an importable Janet module with typed readers,
-builders, union selectors, group initializers, scalar defaults, interfaces,
-and list helpers:
+=examples/arena.janet= runs this program. From the repository root:
 
 #+begin_src console
-$ cp schema/codegen-features.capnp build/
-$ cd build
-$ capnp compile -o./capnpc-janet codegen-features.capnp
+$ pixi run -e janet -- env JANET_PATH=build-janet janet examples/arena.janet
+42
+hello
+bb
 #+end_src
 
-With =build= on =JANET_PATH=:
+* Codegen
+
+=capnpc-janet= reads the =CodeGeneratorRequest= that =capnp compile=
+writes. The plugin emits 1 importable Janet module per requested file.
+A scalar, enum, text, data, or struct field gets a reader and a builder.
+An interface field gets 0 readers and 0 builders.
+A union adds a selector.
+A group adds an initializer.
+A scalar default is an argument on its reader.
+A list of a scalar, an enum, text, a struct, or a list adds a helper.
+A list of an interface adds 1 reader and 0 builders.
+An interface declared in the requested file adds that interface id.
+The direct superclass ids are added when that interface declares a superclass.
+1 walk enters at most 64 interfaces.
+Entering an interface reads that interface's methods.
+The walk starts at the interface declared in the requested file.
+The walk then enters superclasses depth first, in direct superclass list order.
+The walk enters each interface at most 1 time.
+The walk stops after 64 interfaces have been entered.
+The methods table is added when that walk reads a method.
+
+You copy 1 schema next to the plugin and compile it there.
+The plugin writes =codegen-features.janet= in that directory.
+That file has 0 interface forms.
+
+#+begin_src console
+$ cp schema/codegen-features.capnp build-janet/
+$ pixi run -e janet -- bash -c 'cd build-janet && capnp compile -o./capnpc-janet codegen-features.capnp'
+#+end_src
+
+With =build-janet= on =JANET_PATH=:
 
 #+begin_src janet
 (import capnp)
@@ -70,27 +110,67 @@ With =build= on =JANET_PATH=:
            (codegen-features/CodegenFeatures-get-count decoded)))
 #+end_src
 
-=test/test_codegen.sh= generates modules from the shipped schemas and executes
+The =assert= form exits 0.
+The console command prints -70001.
+
+#+begin_src console
+$ pixi run -e janet -- env JANET_PATH=build-janet janet -e '(import capnp) (import codegen-features) (def builder (capnp/new-builder)) (def root (codegen-features/CodegenFeatures-init-root builder)) (codegen-features/CodegenFeatures-set-count root -70001) (def decoded (:root (capnp/message-from-buffer (capnp/finish-builder builder)))) (print (codegen-features/CodegenFeatures-get-count decoded))'
+-70001
+#+end_src
+
+=test/test_codegen.sh= generates modules from the shipped schemas and runs
 =test/generated_builder_smoke.janet= when Janet and =capnp.so= are present.
 
 * AddressBook
 
-=test/test_addressbook.c= sets fields in schema order and =memcmp=s
-=test/fixtures/addressbook_alice_bob.bin= from official =capnp encode=.
-That comparison is about allocation order. Canonical bytes are checked
-by =test/test_differential.sh= and do not depend on it.
-Regenerate goldens with =./scripts/gen-sample-fixtures.sh= (needs
-=capnp= on =PATH=).
-
-Schema: =schema/addressbook.capnp= (Alice / Bob, phones, employment
-union). Packed and canonical goldens sit next to the unpacked =.bin=.
+=schema/addressbook.capnp= is the Alice and Bob book, with phones and an
+employment union. =test/test_addressbook.c= sets fields in schema order
+and compares =test/fixtures/addressbook_alice_bob.bin= with official
+=capnp encode=. That comparison checks allocation order.
+=test/test_differential.sh= checks canonical bytes.
+A reverse field order matches the schema-order canonical bytes.
+You regenerate the fixtures with
+=./scripts/gen-sample-fixtures.sh= when =capnp= is on =PATH=.
+=examples/read_addressbook.janet= reads the golden. The guide includes it.
 
 * C embed
 
-=examples/hello.c= is a complete write and read. Embedders that
-amalgamate Janet call =capnp_janet_register(env)= after =janet_init=.
-Compiled =.jimage= packs cannot store the native =capnp/*= cfunctions.
-The host re-registers them, then unmarshals. See
-[[file:architecture.org][architecture]] and [[file:guide.org][the guide]].
-
-#+INCLUDE: "../../examples/hello.c" src c
+You call =capnp_janet_register(env)= after =janet_init= when you
+amalgamate Janet.
+=(import capnp)= and then =janet -c= panics with
+=no registry value and cannot marshal=.
+The name =make-image-dict= is the =:value= table of the =make-image-dict= binding.
+The name reads the current =:value= entry.
+=make-image= keeps the table captured when =make-image= was defined.
+That captured table starts as that =:value= entry.
+Replacing the =:value= entry leaves =make-image= on that captured table.
+=capnp_janet_register= leaves the native cfunctions out of that captured table.
+=make-image= panics with that string when 2 conditions hold.
+The marshaled value contains 1 of those cfunctions.
+That captured table does not map that cfunction to a symbol.
+The =make-image-dict= binding and the =load-image-dict= binding each
+hold their table in the =:value= entry.
+A put on the =make-image-dict= binding leaves the =:value= table unchanged.
+Put each cfunction into that captured table with its symbol as the value before =make-image=.
+=make-image= stores the Janet function.
+It records a native =capnp/*= cfunction as a symbol only when
+2 conditions hold.
+That captured table maps the cfunction to a symbol.
+The marshaled value contains that cfunction.
+The image contains that mapped symbol.
+The name =load-image-dict= is the =:value= table of the =load-image-dict= binding.
+The name reads the current =:value= entry.
+=load-image= keeps the table captured when =load-image= was defined.
+That captured table starts as that =:value= entry.
+Replacing the =:value= entry leaves =load-image= on that captured table.
+=(unmarshal image load-image-dict)= reads the current =:value= entry.
+=capnp_janet_register= leaves the native cfunctions out of that captured table.
+A missing registry entry unmarshals as nil.
+=capnp_janet_lookup_into= on that captured table binds the call.
+=capnp_janet_lookup_into= on the =load-image-dict= binding stores each
+cfunction on the binding and leaves the =:value= table unchanged.
+=(unmarshal image (env-lookup env))= binds the call after
+=capnp_janet_register=.
+The [[file:reference.org][reference]] lists =capnp_janet_register=,
+=capnp_janet_env=, and =capnp_janet_lookup_into=.
+Those 3 calls are under Janet registration.
