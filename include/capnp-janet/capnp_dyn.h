@@ -75,8 +75,8 @@ CAPNP_JANET_EXPORT int capnp_dyn_decode_json(capnp_dyn_t *d, const char *type_na
 
 /* Print the text form of a const, or of a field default, the way
  * `capnp eval schema.capnp name` does. `expr` is `name`, `Type.field`,
- * `Type.field.nested`, or `Type.field[index]`. The result has no trailing
- * newline. */
+ * `Type.field.nested`, `Type.field[index]`, or a path into a constant such
+ * as `name.field[index].nested`. The result has no trailing newline. */
 CAPNP_JANET_EXPORT int capnp_dyn_eval(capnp_dyn_t *d, const char *expr,
                                       char **out, size_t *len);
 CAPNP_JANET_EXPORT int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr,

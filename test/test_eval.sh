@@ -52,6 +52,31 @@ check "$PARITY" Parity.vEnum
 check "$PARITY" Parity.vStruct
 check "$PARITY" Parity.vData
 check "$PARITY" 'Parity.lI32[1]'
+# Each path starts at its own constant whatever the file declares after it.
+CONSTS="$ROOT/schema/eval-consts.capnp"
+for expr in first first.a first.inner first.inner.v first.inner.tags \
+  'first.inner.tags[1]' 'first.list[1].v' 'first.list[1].tags[0]' \
+  second.a second.inner.v 'second.list[0].v' big name \
+  Holder.third Holder.third.a Holder.third.inner.v 'Holder.third.list[0].v' \
+  Holder.count Holder.Deep.fourth.a Holder.Deep.fourth.inner.tags \
+  Holder.Deep.level last.a 'last.list[1].v' tail; do
+  check "$CONSTS" "$expr"
+done
+check "$CONSTS" first.inner -ojson --short
+check "$CONSTS" Holder.Deep.fourth -obinary
+# A top-level name wins over a nested constant with the same short name,
+# and two constants of one type each keep their own value.
+cat >"$TMP/shadow.capnp" <<'EOF'
+@0xd1c3a2b4e5f6071a;
+struct S { a @0 :Int32; }
+struct H { const c :S = (a = 9); const k :Int32 = 8; }
+const c :S = (a = 1);
+const d :S = (a = 2);
+const k :Int32 = 7;
+EOF
+for expr in c c.a d.a k H.c H.c.a H.k; do
+  check "$TMP/shadow.capnp" "$expr"
+done
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary
