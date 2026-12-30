@@ -249,6 +249,16 @@ function, with the same address in every file.
   low bit of that byte. Nesting and the bounds codes are under Limits and
   errors.
 
+The struct field readers (=capnp_get_u8= to =capnp_get_bool=),
+=capnp_list_get_struct= and =capnp_list_getp= are also inline in
+=capnp_message.h=, with the same =CAPNP_JANET_BUILDING= rule. A field read
+whose bytes sit inside the data section and the segment loads them in the
+caller. A composite element of a list whose span was checked when the list
+was read is filled in the caller. Every other case calls the exported
+symbol, so results, error codes and the poisoned-message flag stay the same.
+Helpers named =capnp_*_ok= and =capnp_*_at= in these headers serve the
+inline bodies and are not API.
+
 * Builder
 
 =capnp_builder_init= starts at 1024 words. =capnp_builder_init_sized=

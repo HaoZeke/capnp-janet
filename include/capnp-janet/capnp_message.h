@@ -223,47 +223,6 @@ CAPNP_LIST_READER int capnp_list_get_bool_inline(const capnp_ptr_t *list,
   return (base[index / 8u] & bit) != 0;
 }
 
-#undef CAPNP_LIST_READER
-
-CAPNP_JANET_EXPORT uint8_t capnp_list_get_u8(const capnp_ptr_t *list,
-                                             uint32_t index, uint8_t dflt);
-CAPNP_JANET_EXPORT uint16_t capnp_list_get_u16(const capnp_ptr_t *list,
-                                               uint32_t index, uint16_t dflt);
-CAPNP_JANET_EXPORT uint32_t capnp_list_get_u32(const capnp_ptr_t *list,
-                                               uint32_t index, uint32_t dflt);
-CAPNP_JANET_EXPORT uint64_t capnp_list_get_u64(const capnp_ptr_t *list,
-                                               uint32_t index, uint64_t dflt);
-CAPNP_JANET_EXPORT float capnp_list_get_f32(const capnp_ptr_t *list,
-                                            uint32_t index, float dflt);
-CAPNP_JANET_EXPORT double capnp_list_get_f64(const capnp_ptr_t *list,
-                                             uint32_t index, double dflt);
-CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list,
-                                           uint32_t index, int dflt);
-
-/* Calls from users of the installed headers compile the inline bodies. The
- * macros are function-like, so the bare name, as a pointer or called in
- * parentheses, is the exported symbol. The library objects are built with
- * CAPNP_JANET_BUILDING and call the exported symbols.
- * A library source that calls these readers and does not define them may
- * define CAPNP_JANET_INLINE_READERS to compile the inline bodies. That keeps
- * the CAPNP_JANET_EXPORT setting of CAPNP_JANET_BUILDING. */
-#if !defined(CAPNP_JANET_BUILDING) || defined(CAPNP_JANET_INLINE_READERS)
-#define capnp_list_get_u8(list, index, dflt) \
-  capnp_list_get_u8_inline((list), (index), (dflt))
-#define capnp_list_get_u16(list, index, dflt) \
-  capnp_list_get_u16_inline((list), (index), (dflt))
-#define capnp_list_get_u32(list, index, dflt) \
-  capnp_list_get_u32_inline((list), (index), (dflt))
-#define capnp_list_get_u64(list, index, dflt) \
-  capnp_list_get_u64_inline((list), (index), (dflt))
-#define capnp_list_get_f32(list, index, dflt) \
-  capnp_list_get_f32_inline((list), (index), (dflt))
-#define capnp_list_get_f64(list, index, dflt) \
-  capnp_list_get_f64_inline((list), (index), (dflt))
-#define capnp_list_get_bool(list, index, dflt) \
-  capnp_list_get_bool_inline((list), (index), (dflt))
-#endif
-
 /*
  * Element i as a struct. Composite lists return the real element. Primitive
  * (byte/two/four/eight) and pointer lists return the schema-evolution
@@ -315,6 +274,200 @@ CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list,
  */
 CAPNP_JANET_EXPORT int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                           capnp_ptr_t *out);
+
+/* Struct field readers and composite element access. Each inline body
+ * handles the common case and otherwise calls the exported function,
+ * which returns the same value or error and keeps every side effect.
+ * capnp_struct_data_ok accepts a struct whose data section and segment
+ * hold all `width` bytes. Every other case goes to the exported reader. */
+CAPNP_LIST_READER int capnp_struct_data_ok(const capnp_ptr_t *s,
+                                           uint32_t byte_offset,
+                                           uint32_t width) {
+  size_t data, room, words;
+  if (!s || s->kind != CAPNP_PK_STRUCT || s->data_bits != 0 || !s->msg ||
+      s->seg >= s->msg->nsegs)
+    return 0;
+  /* Subtract form, so a 32-bit size_t cannot wrap. */
+  data = (size_t)s->dwords * CAPNP_WORD_BYTES;
+  if (byte_offset > data || width > data - byte_offset)
+    return 0;
+  words = s->msg->segs[s->seg].words;
+  if (words > SIZE_MAX / CAPNP_WORD_BYTES || s->word > words)
+    return 0;
+  room = (words - s->word) * CAPNP_WORD_BYTES;
+  return s->body_byte <= room &&
+         (size_t)byte_offset + width <= room - s->body_byte;
+}
+
+/* Valid only after capnp_struct_data_ok returned 1. */
+CAPNP_LIST_READER const uint8_t *capnp_struct_data_at(const capnp_ptr_t *s,
+                                                      uint32_t byte_offset) {
+  return s->msg->segs[s->seg].data + s->word * CAPNP_WORD_BYTES +
+         s->body_byte + byte_offset;
+}
+
+CAPNP_LIST_READER uint8_t capnp_get_u8_inline(const capnp_ptr_t *s,
+                                              uint32_t byte_offset,
+                                              uint8_t dflt) {
+  if (!capnp_struct_data_ok(s, byte_offset, 1))
+    return capnp_get_u8(s, byte_offset, dflt);
+  return *capnp_struct_data_at(s, byte_offset);
+}
+
+CAPNP_LIST_READER uint16_t capnp_get_u16_inline(const capnp_ptr_t *s,
+                                                uint32_t byte_offset,
+                                                uint16_t dflt) {
+  if (!capnp_struct_data_ok(s, byte_offset, 2))
+    return capnp_get_u16(s, byte_offset, dflt);
+  return capnp_load_le16(capnp_struct_data_at(s, byte_offset));
+}
+
+CAPNP_LIST_READER uint32_t capnp_get_u32_inline(const capnp_ptr_t *s,
+                                                uint32_t byte_offset,
+                                                uint32_t dflt) {
+  if (!capnp_struct_data_ok(s, byte_offset, 4))
+    return capnp_get_u32(s, byte_offset, dflt);
+  return capnp_load_le32(capnp_struct_data_at(s, byte_offset));
+}
+
+CAPNP_LIST_READER uint64_t capnp_get_u64_inline(const capnp_ptr_t *s,
+                                                uint32_t byte_offset,
+                                                uint64_t dflt) {
+  if (!capnp_struct_data_ok(s, byte_offset, 8))
+    return capnp_get_u64(s, byte_offset, dflt);
+  return capnp_load_le64(capnp_struct_data_at(s, byte_offset));
+}
+
+CAPNP_LIST_READER float capnp_get_f32_inline(const capnp_ptr_t *s,
+                                             uint32_t byte_offset,
+                                             float dflt) {
+  uint32_t bits;
+  float value;
+  if (!capnp_struct_data_ok(s, byte_offset, 4))
+    return capnp_get_f32(s, byte_offset, dflt);
+  bits = capnp_load_le32(capnp_struct_data_at(s, byte_offset));
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+CAPNP_LIST_READER double capnp_get_f64_inline(const capnp_ptr_t *s,
+                                              uint32_t byte_offset,
+                                              double dflt) {
+  uint64_t bits;
+  double value;
+  if (!capnp_struct_data_ok(s, byte_offset, 8))
+    return capnp_get_f64(s, byte_offset, dflt);
+  bits = capnp_load_le64(capnp_struct_data_at(s, byte_offset));
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+CAPNP_LIST_READER int capnp_get_bool_inline(const capnp_ptr_t *s,
+                                            uint32_t bit_offset, int dflt) {
+  if (!capnp_struct_data_ok(s, bit_offset / 8u, 1))
+    return capnp_get_bool(s, bit_offset, dflt);
+  return (*capnp_struct_data_at(s, bit_offset / 8u) &
+          (uint8_t)(1u << (bit_offset % 8u))) != 0;
+}
+
+/* A composite list whose span check passed (body_byte 1) needs only the
+ * index and nesting checks. Other lists take the exported path. */
+CAPNP_LIST_READER int capnp_list_composite_at(const capnp_ptr_t *list,
+                                              uint32_t index,
+                                              capnp_ptr_t *out) {
+  if (!list || !out || list->kind != CAPNP_PK_LIST ||
+      list->esize != CAPNP_SZ_COMPOSITE || list->body_byte == 0 ||
+      index >= list->count || list->depth_left <= 0)
+    return 0;
+  out->msg = list->msg;
+  out->seg = list->seg;
+  out->word = list->word + (size_t)index * list->step_words;
+  out->kind = CAPNP_PK_STRUCT;
+  out->dwords = list->dwords;
+  out->pwords = list->pwords;
+  out->esize = 0;
+  out->count = 0;
+  out->step_words = 0;
+  out->body_byte = 0;
+  out->data_bits = 0;
+  out->depth_left = list->depth_left - 1;
+  return 1;
+}
+
+CAPNP_LIST_READER int capnp_list_get_struct_inline(const capnp_ptr_t *list,
+                                                   uint32_t index,
+                                                   capnp_ptr_t *out) {
+  if (capnp_list_composite_at(list, index, out))
+    return CAPNP_OK;
+  return capnp_list_get_struct(list, index, out);
+}
+
+CAPNP_LIST_READER int capnp_list_getp_inline(const capnp_ptr_t *list,
+                                             uint32_t index,
+                                             capnp_ptr_t *out) {
+  if (capnp_list_composite_at(list, index, out))
+    return CAPNP_OK;
+  return capnp_list_getp(list, index, out);
+}
+
+#undef CAPNP_LIST_READER
+
+CAPNP_JANET_EXPORT uint8_t capnp_list_get_u8(const capnp_ptr_t *list,
+                                             uint32_t index, uint8_t dflt);
+CAPNP_JANET_EXPORT uint16_t capnp_list_get_u16(const capnp_ptr_t *list,
+                                               uint32_t index, uint16_t dflt);
+CAPNP_JANET_EXPORT uint32_t capnp_list_get_u32(const capnp_ptr_t *list,
+                                               uint32_t index, uint32_t dflt);
+CAPNP_JANET_EXPORT uint64_t capnp_list_get_u64(const capnp_ptr_t *list,
+                                               uint32_t index, uint64_t dflt);
+CAPNP_JANET_EXPORT float capnp_list_get_f32(const capnp_ptr_t *list,
+                                            uint32_t index, float dflt);
+CAPNP_JANET_EXPORT double capnp_list_get_f64(const capnp_ptr_t *list,
+                                             uint32_t index, double dflt);
+CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list,
+                                           uint32_t index, int dflt);
+
+/* Calls from users of the installed headers compile the inline bodies. The
+ * macros are function-like, so the bare name, as a pointer or called in
+ * parentheses, is the exported symbol. The library objects are built with
+ * CAPNP_JANET_BUILDING and call the exported symbols.
+ * A library source that calls these readers and does not define them may
+ * define CAPNP_JANET_INLINE_READERS to compile the inline bodies. That keeps
+ * the CAPNP_JANET_EXPORT setting of CAPNP_JANET_BUILDING. */
+#if !defined(CAPNP_JANET_BUILDING) || defined(CAPNP_JANET_INLINE_READERS)
+#define capnp_list_get_u8(list, index, dflt) \
+  capnp_list_get_u8_inline((list), (index), (dflt))
+#define capnp_list_get_u16(list, index, dflt) \
+  capnp_list_get_u16_inline((list), (index), (dflt))
+#define capnp_list_get_u32(list, index, dflt) \
+  capnp_list_get_u32_inline((list), (index), (dflt))
+#define capnp_list_get_u64(list, index, dflt) \
+  capnp_list_get_u64_inline((list), (index), (dflt))
+#define capnp_list_get_f32(list, index, dflt) \
+  capnp_list_get_f32_inline((list), (index), (dflt))
+#define capnp_list_get_f64(list, index, dflt) \
+  capnp_list_get_f64_inline((list), (index), (dflt))
+#define capnp_list_get_bool(list, index, dflt) \
+  capnp_list_get_bool_inline((list), (index), (dflt))
+#define capnp_get_u8(s, byte_offset, dflt) \
+  capnp_get_u8_inline((s), (byte_offset), (dflt))
+#define capnp_get_u16(s, byte_offset, dflt) \
+  capnp_get_u16_inline((s), (byte_offset), (dflt))
+#define capnp_get_u32(s, byte_offset, dflt) \
+  capnp_get_u32_inline((s), (byte_offset), (dflt))
+#define capnp_get_u64(s, byte_offset, dflt) \
+  capnp_get_u64_inline((s), (byte_offset), (dflt))
+#define capnp_get_f32(s, byte_offset, dflt) \
+  capnp_get_f32_inline((s), (byte_offset), (dflt))
+#define capnp_get_f64(s, byte_offset, dflt) \
+  capnp_get_f64_inline((s), (byte_offset), (dflt))
+#define capnp_get_bool(s, bit_offset, dflt) \
+  capnp_get_bool_inline((s), (bit_offset), (dflt))
+#define capnp_list_get_struct(list, index, out) \
+  capnp_list_get_struct_inline((list), (index), (out))
+#define capnp_list_getp(list, index, out) \
+  capnp_list_getp_inline((list), (index), (out))
+#endif
 
 /*
  * Serialize stream-framed message currently viewed/owned by m into malloc

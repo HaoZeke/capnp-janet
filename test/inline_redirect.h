@@ -16,7 +16,16 @@ typedef void (*any_fn)(void);
   X(capnp_list_get_u64)                                                     \
   X(capnp_list_get_f32)                                                     \
   X(capnp_list_get_f64)                                                     \
-  X(capnp_list_get_bool)
+  X(capnp_list_get_bool)                                                    \
+  X(capnp_get_u8)                                                           \
+  X(capnp_get_u16)                                                          \
+  X(capnp_get_u32)                                                          \
+  X(capnp_get_u64)                                                          \
+  X(capnp_get_f32)                                                          \
+  X(capnp_get_f64)                                                          \
+  X(capnp_get_bool)                                                         \
+  X(capnp_list_get_struct)                                                  \
+  X(capnp_list_getp)
 
 #define INLINE_REDIRECT_ADDRESS(name) (any_fn)name,
 
