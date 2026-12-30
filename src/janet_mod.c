@@ -2753,8 +2753,7 @@ static capnp_rpc_capability_t rpc_restore_cb(void *ctx, const capnp_ptr_t *objec
     janet_buffer_init(&buf, 0);
     why = error_text(res, &buf, &heap);
     if (heap) {
-      /* Drop the slack past the text, then the Janet value, before the
-       * reply copies the reason. */
+      /* Drop the slack past the text before the reply copies the reason. */
       if (buf.count > 0 && buf.capacity > buf.count) {
         uint8_t *shrunk = janet_realloc(buf.data, buf.count);
         if (shrunk != NULL) {
@@ -2773,7 +2772,6 @@ static capnp_rpc_capability_t rpc_restore_cb(void *ctx, const capnp_ptr_t *objec
       capnp_rpc_fail(CAPNP_RPC_EXCEPTION_FAILED, why);
     }
     restore_unroot(&roots);
-    janet_collect();
     return out;
   }
   if (janet_checktype(res, JANET_NIL))

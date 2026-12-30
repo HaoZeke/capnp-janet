@@ -136,6 +136,16 @@ if janet_dep.found()
   # Separate file: Janet imports capnp.so by name, and the installed
   # module must not contain the test cfuns.
   subdir('test/hooks')
+  test_rpc_restore_gc = executable(
+    'test_rpc_restore_gc',
+    ['test/test_rpc_restore_gc.c', capnp_janet_mod_src],
+    dependencies: [capnp_janet_dep, janet_dep],
+  )
+  test(
+    'rpc_restore_gc',
+    test_rpc_restore_gc,
+    args: [meson.project_source_root() / 'test/fixtures/rpc-bootstrap-named.bin'],
+  )
 endif
 
 test_inc = include_directories('test')
