@@ -223,6 +223,8 @@ The integer readers return =dflt= when the bytes are absent.
 
 The primitive readers are inline in =capnp_message.h=, so a release build
 loads each element in the caller. The library still exports each symbol.
+A source compiled with =CAPNP_JANET_BUILDING= calls those exported symbols.
+It compiles the inline bodies when it also defines =CAPNP_JANET_INLINE_READERS=.
 
 - =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
 - =capnp_list_get_u16= :: =uint16_t capnp_list_get_u16(const capnp_ptr_t *list, uint32_t index, uint16_t dflt)=.

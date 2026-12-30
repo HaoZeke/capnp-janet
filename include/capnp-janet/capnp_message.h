@@ -241,8 +241,11 @@ CAPNP_JANET_EXPORT int capnp_list_get_bool(const capnp_ptr_t *list,
                                            uint32_t index, int dflt);
 
 /* Callers of the installed headers compile the inline bodies. The library
- * objects are built with CAPNP_JANET_BUILDING and call the exported symbols. */
-#if !defined(CAPNP_JANET_BUILDING)
+ * objects are built with CAPNP_JANET_BUILDING and call the exported symbols.
+ * A library source that calls these readers and does not define them may
+ * define CAPNP_JANET_INLINE_READERS to compile the inline bodies. That keeps
+ * the CAPNP_JANET_EXPORT setting of CAPNP_JANET_BUILDING. */
+#if !defined(CAPNP_JANET_BUILDING) || defined(CAPNP_JANET_INLINE_READERS)
 #define capnp_list_get_u8 capnp_list_get_u8_inline
 #define capnp_list_get_u16 capnp_list_get_u16_inline
 #define capnp_list_get_u32 capnp_list_get_u32_inline

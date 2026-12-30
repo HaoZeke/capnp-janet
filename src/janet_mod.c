@@ -1,6 +1,11 @@
 /*
  * Janet native module "capnp": Cap'n message view + builder for embeds/packs.
  */
+/* The jpm bundle defines CAPNP_JANET_BUILDING for every source. This file
+ * calls the list readers and does not define them. */
+#ifndef CAPNP_JANET_INLINE_READERS
+#define CAPNP_JANET_INLINE_READERS
+#endif
 #include <capnp-janet/capnp_builder.h>
 #include <capnp-janet/capnp_message.h>
 #include <capnp-janet/capnp_rpc.h>
