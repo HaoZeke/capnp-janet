@@ -1,3 +1,10 @@
+import hashlib
+import json
+import re
+import shutil
+from pathlib import Path
+from xml.sax.saxutils import escape
+
 project = "capnp-janet"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
@@ -14,16 +21,21 @@ exclude_patterns = ["_build"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_css_files = ["navigation.css"]
+html_css_files = ["navigation.css", "custom.css", "services.css"]
+html_favicon = "_static/favicon.svg"
 html_extra_path = [
     "llms.txt",
-    "llms-full.txt",
     "robots.txt",
     "404.html",
     "_headers",
     "capnp-janet-badge.svg",
+    "capnp-janet-badge-light.svg",
     "capnp-janet-shield.svg",
+    "capnp-janet-shield-light.svg",
     "uses-capnp-janet.svg",
+    "uses-capnp-janet-light.svg",
+    "badge-endpoint.json",
+    "uses-badge-endpoint.json",
 ]
 html_title = "capnp-janet documentation"
 html_baseurl = "https://capnp-janet.rgoswami.me/"
@@ -45,6 +57,7 @@ html_sidebars = {
 }
 
 html_theme_options = {
+    "show_ai_links": False,
     "github_url": "https://github.com/HaoZeke/capnp-janet",
     "accent_color": "orange",
     "dark_code": True,
@@ -101,13 +114,13 @@ html_theme_options = {
 copybutton_prompt_text = r">>> |\.\.\. |\$ |In \[\d*\]: | {2,5}\.\.\.: | {5,8}: "
 copybutton_prompt_is_regexp = True
 copybutton_exclude = ".linenos, .gp, .go"
+copybutton_line_continuation_character = "\\"
+copybutton_here_doc_delimiter = "EOF"
 
 
 def _ensure_sitemap(app, exception):
     if exception is not None:
         return
-    from pathlib import Path
-    from xml.sax.saxutils import escape
     out = Path(app.outdir)
     sm = out / "sitemap.xml"
     if sm.exists():
@@ -134,13 +147,171 @@ def _ensure_sitemap(app, exception):
 
 def _link_org_chapter(app, pagename, templatename, context, doctree):
     """Point the edit link at the chapter, omitting generated reference pages."""
-    from pathlib import Path
-
     chapter = Path(app.srcdir).parent / "orgmode" / f"{pagename}.org"
     if context.get("page_source_suffix"):
         context["page_source_suffix"] = ".org" if chapter.is_file() else None
 
 
+def _inline_org_to_markdown(line: str) -> str:
+    line = re.sub(r"\[\[file:([^\]]+?)\.org\]\[([^\]]+)\]\]", r"[\2](\1.html)", line)
+    line = re.sub(r"\[\[([^\]]+)\]\[([^\]]+)\]\]", r"[\2](\1)", line)
+    line = re.sub(r"\[\[([^\]]+)\]\]", r"<\1>", line)
+    line = re.sub(r"(?<!\w)=([^=\n]+)=(?!\w)", r"`\1`", line)
+    line = re.sub(r"(?<!\w)~([^~\n]+)~(?!\w)", r"`\1`", line)
+    return line
+
+
+def _org_to_markdown(text: str, base_url: str) -> str:
+    out: list[str] = []
+    in_src = False
+    in_export = False
+    in_quote = False
+    skip_rst_block = False
+    for raw in text.splitlines():
+        low = raw.strip().lower()
+        if not in_src and not in_export:
+            if low.startswith("#+title:"):
+                out.append("# " + raw.split(":", 1)[1].strip())
+                out.append("")
+                continue
+            if re.match(r"^#\+(options|author|date|startup|property):", low):
+                continue
+            if low.startswith("#+begin_src"):
+                parts = raw.strip().split(None, 2)
+                lang = parts[1] if len(parts) > 1 else ""
+                out.append(f"```{lang}")
+                in_src = True
+                continue
+            if low.startswith("#+begin_export"):
+                in_export = True
+                skip_rst_block = False
+                continue
+            if low.startswith("#+begin_quote"):
+                in_quote = True
+                continue
+            if low.startswith("#+end_quote"):
+                in_quote = False
+                continue
+            if re.match(r"^#\+caption:", low):
+                out.append("*" + raw.split(":", 1)[1].strip() + "*")
+                continue
+            if re.match(r"^#\+(name|attr_)", low):
+                continue
+            heading = re.match(r"^(\*+)\s+(.*)$", raw)
+            if heading:
+                level = min(len(heading.group(1)) + 1, 6)
+                out.append("#" * level + " " + _inline_org_to_markdown(heading.group(2).strip()))
+                continue
+            if re.match(r"^\|[-+]+\|$", raw.strip()):
+                out.append(raw.replace("+", "|"))
+                continue
+            converted = _inline_org_to_markdown(raw)
+            out.append(f"> {converted}" if in_quote and converted.strip() else converted)
+        elif in_src:
+            if low.startswith("#+end_src"):
+                out.append("```")
+                in_src = False
+            else:
+                out.append(raw)
+        elif in_export:
+            if low.startswith("#+end_export"):
+                in_export = False
+                skip_rst_block = False
+                continue
+            stripped = raw.strip()
+            if stripped.startswith(".. "):
+                skip_rst_block = True
+                continue
+            if skip_rst_block:
+                if not stripped or raw.startswith((" ", "\t")):
+                    continue
+                skip_rst_block = False
+            prose = re.sub(
+                r":doc:`([^`<]+?)(?:\s*<([^>]+)>)?`",
+                lambda m: f"[{m.group(1).strip()}]({base_url}/{(m.group(2) or m.group(1)).strip()}.html)",
+                raw,
+            )
+            prose = re.sub(r"``([^`]+)``", r"`\1`", prose)
+            out.append(prose)
+    rendered = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return rendered + "\n"
+
+
+def _write_discovery_artifacts(app, exception):
+    if exception is not None or app.builder.name != "html":
+        return
+    repo_root = Path(__file__).resolve().parents[2]
+    org_root = repo_root / "docs" / "orgmode"
+    out_dir = Path(app.outdir)
+    base_url = (getattr(app.config, "html_baseurl", "") or "").rstrip("/")
+
+    for filename in ("CITATION.cff", "codemeta.json"):
+        src = repo_root / filename
+        if src.is_file():
+            shutil.copy2(src, out_dir / filename)
+
+    index_file = Path(__file__).resolve().parent / "llms.txt"
+    index_text = index_file.read_text(encoding="utf-8").strip() if index_file.is_file() else ""
+    if index_text:
+        (out_dir / "index.md").write_text(index_text + "\n", encoding="utf-8")
+
+    sections = []
+    if index_text:
+        sections.append(f"<!-- source: docs/source/llms.txt -->\n\n{index_text}")
+    for page in sorted(org_root.rglob("*.org")):
+        rel_org = page.relative_to(org_root)
+        md_text = _org_to_markdown(page.read_text(encoding="utf-8"), base_url)
+        if rel_org.as_posix() != "index.org":
+            md_dest = out_dir / rel_org.with_suffix(".md")
+            md_dest.parent.mkdir(parents=True, exist_ok=True)
+            md_dest.write_text(md_text, encoding="utf-8")
+        rel_repo = page.relative_to(repo_root).as_posix()
+        sections.append(f"<!-- source: {rel_repo} -->\n\n{md_text.strip()}")
+
+    (out_dir / "llms-full.txt").write_text(
+        "\n\n---\n\n".join(sections) + "\n", encoding="utf-8"
+    )
+
+    candidates = [
+        (
+            "capnp-janet-guide",
+            "llms.txt",
+            "Install, Janet and C embed usage, wire format, RPC, badges, and verified BibTeX for capnp-janet.",
+        ),
+        (
+            "capnp-janet-full-reference",
+            "llms-full.txt",
+            "Complete concatenated capnp-janet manual in Markdown with C and Janet API reference, wire format, and parity tables.",
+        ),
+    ]
+    skills = []
+    for name, rel_path, description in candidates:
+        file_path = out_dir / rel_path
+        if not file_path.is_file():
+            continue
+        digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
+        skills.append(
+            {
+                "name": name,
+                "type": "guide",
+                "description": description,
+                "url": f"{base_url}/{rel_path}",
+                "digest": f"sha256:{digest}",
+            }
+        )
+    well_known = out_dir / ".well-known" / "agent-skills"
+    well_known.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+        "skills": skills,
+    }
+    (well_known / "index.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
 def setup(app):
     app.connect("html-page-context", _link_org_chapter)
     app.connect("build-finished", _ensure_sitemap)
+    app.connect("build-finished", _write_discovery_artifacts)

@@ -1,0 +1,33 @@
+{
+  "@context": "https://w3id.org/codemeta/3.0",
+  "@type": "SoftwareSourceCode",
+  "name": "capnp-janet",
+  "description": "Native Cap'n Proto serialization runtime for Janet plus a standalone C library embedders can link without the Janet VM, with packed and canonical codecs, dynamic reflection, capnpc-janet schema compiler plugin, and RPC support.",
+  "version": "0.3.3",
+  "license": "https://spdx.org/licenses/MIT",
+  "url": "https://capnp-janet.rgoswami.me/",
+  "codeRepository": "https://github.com/HaoZeke/capnp-janet",
+  "issueTracker": "https://github.com/HaoZeke/capnp-janet/issues",
+  "programmingLanguage": ["Janet", "C"],
+  "operatingSystem": ["Linux", "macOS", "Windows"],
+  "applicationCategory": "Serialization and RPC library",
+  "keywords": [
+    "Cap'n Proto",
+    "Janet",
+    "C",
+    "serialization",
+    "RPC",
+    "schema",
+    "zero-copy"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "@id": "https://orcid.org/0000-0002-2393-8056",
+      "givenName": "Rohit",
+      "familyName": "Goswami",
+      "email": "rgoswami@ieee.org",
+      "url": "https://rgoswami.me/"
+    }
+  ]
+}

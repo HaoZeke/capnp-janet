@@ -1,8 +1,11 @@
 {%- if "sphinxext.opengraph" not in _sphinx_extensions -%}
-  {%- set default_desc = "Cap'n Proto schema code generator and zero-copy binary serialization bindings for Janet." -%}
+  {%- set default_desc = "Native Cap'n Proto runtime for Janet, plus a standalone C library embedders can link without the Janet VM." -%}
   {%- set page_desc = (meta.description|replace('\n', ' ') if (meta and meta.description) else default_desc) -%}
   {%- set og_img = "https://capnp-janet.rgoswami.me/_static/og-card.png" -%}
   <meta name="description" content="{{ page_desc|e }}"/>
+  <link rel="alternate" type="text/markdown" href="https://capnp-janet.rgoswami.me/llms.txt" title="Markdown documentation index"/>
+  <link rel="describedby" type="application/ld+json" href="https://capnp-janet.rgoswami.me/codemeta.json"/>
+  <link rel="describedby" type="text/yaml" href="https://capnp-janet.rgoswami.me/CITATION.cff"/>
   <meta property="og:type" content="website"/>
   <meta property="og:site_name" content="capnp-janet"/>
   {%- if pageurl %}
@@ -20,15 +23,19 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
+    "@type": "SoftwareSourceCode",
     "name": "capnp-janet",
+    "version": "{{ release|e }}",
+    "license": "https://spdx.org/licenses/MIT",
+    "programmingLanguage": ["Janet", "C"],
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Cross-platform",
     "url": "https://capnp-janet.rgoswami.me/",
     "codeRepository": "https://github.com/HaoZeke/capnp-janet",
-    "description": "Cap'n Proto schema code generator and zero-copy binary serialization bindings for Janet.",
+    "description": "Native Cap'n Proto runtime for Janet, plus a standalone C library embedders can link without the Janet VM.",
     "author": {
       "@type": "Person",
+      "@id": "https://orcid.org/0000-0002-2393-8056",
       "name": "Rohit Goswami",
       "url": "https://rgoswami.me/"
     }
