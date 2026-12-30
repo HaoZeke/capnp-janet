@@ -18,7 +18,8 @@
             "src/capnp_rpc.c"
             "src/capnp_transport.c"
             "src/capnp_dyn.c"
-            "src/capnp_elem.c"]
+            "src/capnp_elem.c"
+            "src/capnp_view.c"]
   :headers @["include/capnp-janet/capnp_builder.h"
              "include/capnp-janet/capnp_canonical.h"
              "include/capnp-janet/capnp_copy.h"
@@ -29,4 +30,5 @@
              "include/capnp-janet/capnp_packed.h"
              "include/capnp-janet/capnp_pointer.h"
              "include/capnp-janet/capnp_rpc.h"
-             "include/capnp-janet/capnp_transport.h"])
+             "include/capnp-janet/capnp_transport.h"
+             "include/capnp-janet/capnp_view.h"])

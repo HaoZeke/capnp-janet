@@ -33,7 +33,11 @@ typedef struct capnp_message {
    * and from_segments release the previous buffer when they see it, so
    * a message can be parsed again without leaking. The struct must be
    * zero-initialized, or passed through capnp_message_init, before any
-   * of those calls: a zero ready means the message is not live. */
+   * of those calls: a zero ready means the message is not live.
+   * Each of those calls then writes a stamp into the high 32 bits that
+   * repeats only after 2^20 blocks of 4096 stamps, and a thread that
+   * exits drops the rest of its block; the low 32 bits still mark the
+   * message live. */
   uint64_t ready;
 } capnp_message_t;
 

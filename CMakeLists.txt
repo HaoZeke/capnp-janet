@@ -65,6 +65,7 @@ add_library(capnp_janet
   src/capnp_transport.c
   src/capnp_dyn.c
   src/capnp_elem.c
+  src/capnp_view.c
 )
 add_library(capnp_janet::capnp_janet ALIAS capnp_janet)
 
@@ -128,6 +129,7 @@ if(CAPNP_JANET_INSTALL)
     include/capnp-janet/capnp_rpc.h
     include/capnp-janet/capnp_transport.h
     include/capnp-janet/capnp_dyn.h
+    include/capnp-janet/capnp_view.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/capnp-janet
   )
   install(FILES janet/policy.janet

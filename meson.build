@@ -45,6 +45,7 @@ lib_sources = files(
   'src/capnp_transport.c',
   'src/capnp_dyn.c',
   'src/capnp_elem.c',
+  'src/capnp_view.c',
 )
 
 # MSVC writes an import library only when something is dllexport, so a
@@ -90,6 +91,7 @@ install_headers(
   'include/capnp-janet/capnp_rpc.h',
   'include/capnp-janet/capnp_transport.h',
   'include/capnp-janet/capnp_dyn.h',
+  'include/capnp-janet/capnp_view.h',
   subdir: 'capnp-janet',
 )
 
@@ -336,6 +338,16 @@ test(
   test_list_access_diff,
   args: [meson.project_source_root() / 'test/fixtures/list-access-diff/expected.txt'],
 )
+
+# Linked from the objects so the test can reach the poisoned message.
+test_struct_list_view = executable(
+  'test_struct_list_view',
+  'test/test_struct_list_view.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads, libdl],
+)
+test('struct_list_view', test_struct_list_view)
 
 # Documented programs. They exercise the public headers and exit non-zero
 # when a read-back disagrees with the value just written, or when the
@@ -890,6 +902,7 @@ if bash.found()
     test_rpc_restorer,
     test_transport,
     test_abi_layout,
+    test_struct_list_view,
   ]
   test(
     'valgrind_c',

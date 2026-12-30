@@ -8,6 +8,14 @@
 
 #define CAPNP_WIRE_MAX_SEGMENT_WORDS ((size_t)((1u << 29) - 1u))
 #define CAPNP_MSG_READY 0xC4A7019E11D0ULL
+/* A parse replaces the high 32 bits with a stamp, so liveness reads the
+ * low 32 bits only. */
+#define CAPNP_MSG_LIVE_MASK 0xFFFFFFFFULL
+
+static int msg_live(const capnp_message_t *m) {
+  return (m->ready & CAPNP_MSG_LIVE_MASK) ==
+         (CAPNP_MSG_READY & CAPNP_MSG_LIVE_MASK);
+}
 
 /* The segment table is nsegs segment records, the same allocation the
  * loader used before the per-message load record. The record itself
@@ -140,7 +148,7 @@ static void fault_set(const capnp_message_t *m, int what, uint64_t a,
  * then: the magic value owns segs and owned, and any other value does
  * not. */
 static void release_if_live(capnp_message_t *m) {
-  if (!m || m->ready != CAPNP_MSG_READY)
+  if (!m || !msg_live(m))
     return;
   load_unbind(m);
   free(m->owned);
@@ -157,8 +165,60 @@ void capnp_message_init(capnp_message_t *m) {
   m->ready = CAPNP_MSG_READY;
 }
 
+/* Stamps come from 1 shared 32-bit counter, which each thread takes in
+ * blocks of STAMP_BLOCK, so most parses write no shared memory. The
+ * counter wraps after 2^20 blocks. A thread that exits drops the rest of
+ * its block, so 2^20 threads that each parse once also wrap it. */
+#define STAMP_BLOCK 4096u
+#if defined(__STDC_NO_ATOMICS__)
+#if defined(_MSC_VER)
+#include <intrin.h>
+static volatile long stamp_blocks;
+static uint32_t stamp_block_take(void) {
+  return (uint32_t)_InterlockedExchangeAdd(&stamp_blocks, (long)STAMP_BLOCK);
+}
+#elif defined(__GNUC__) || defined(__clang__)
+static uint32_t stamp_blocks;
+static uint32_t stamp_block_take(void) {
+  return __atomic_fetch_add(&stamp_blocks, STAMP_BLOCK, __ATOMIC_RELAXED);
+}
+#else
+/* 2 threads can take the same block here, so a view can miss a re-parse
+ * at the same address and size. */
+static uint32_t stamp_blocks;
+static uint32_t stamp_block_take(void) {
+  uint32_t first = stamp_blocks;
+  stamp_blocks += STAMP_BLOCK;
+  return first;
+}
+#endif
+#else
+#include <stdatomic.h>
+static atomic_uint_least32_t stamp_blocks;
+static uint32_t stamp_block_take(void) {
+  return (uint32_t)atomic_fetch_add_explicit(&stamp_blocks, STAMP_BLOCK,
+                                             memory_order_relaxed);
+}
+#endif
+static _Thread_local uint32_t stamp_next, stamp_end;
+
+/* A parse writes a fresh stamp into the high 32 bits of ready, so a view
+ * of an earlier parse is stale even when the new buffer has the same
+ * address and size. A stamp repeats only after the counter wraps. */
+static void parse_stamp(capnp_message_t *m) {
+  uint32_t n;
+  do {
+    if (stamp_next == stamp_end) {
+      stamp_next = stamp_block_take();
+      stamp_end = stamp_next + STAMP_BLOCK;
+    }
+    n = stamp_next++;
+  } while (n == 0 || n == (uint32_t)(CAPNP_MSG_READY >> 32));
+  m->ready = ((uint64_t)n << 32) | (CAPNP_MSG_READY & CAPNP_MSG_LIVE_MASK);
+}
+
 void capnp_message_free(capnp_message_t *m) {
-  if (!m || m->ready != CAPNP_MSG_READY)
+  if (!m || !msg_live(m))
     return;
   load_unbind(m);
   free(m->owned);
@@ -190,6 +250,7 @@ int capnp_message_from_segments(capnp_message_t *m, const capnp_segment_t *segs,
                                uint32_t nsegs) {
   release_if_live(m);
   capnp_message_init(m);
+  parse_stamp(m);
   return attach_segments(m, segs, nsegs);
 }
 
@@ -294,6 +355,7 @@ static int open_flat(capnp_message_t *m, const uint8_t *data, size_t len,
     return CAPNP_ERR_FRAMING;
   release_if_live(m);
   capnp_message_init(m);
+  parse_stamp(m);
   if (len == 0)
     return CAPNP_OK;
   return parse_flat(m, data, len, copy);

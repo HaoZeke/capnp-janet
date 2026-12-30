@@ -78,3 +78,47 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_dyn_init_copy
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_open
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_len
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_live
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_u8
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_u16
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_u32
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_u64
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_f32
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_f64
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_struct_list_view_get_bool

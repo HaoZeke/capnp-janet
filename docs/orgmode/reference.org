@@ -102,8 +102,8 @@ kind, bounds, depth, traversal, and builder failures.
 
 You zero a =capnp_message_t=, or you pass it through =capnp_message_init=,
 before the first parse or free. A zero =ready= field means the struct owns
-nothing. A later parse releases the previous buffer when =ready= holds
-the value =capnp_message_init= stores in =ready=.
+nothing. A later parse releases the previous buffer when the low 32 bits
+of =ready= hold the value =capnp_message_init= stores there.
 
 =capnp_message_from_flat= copies the framed bytes. The input may be freed
 after it returns. =capnp_message_view_flat= aliases the caller's buffer
@@ -359,6 +359,62 @@ pattern. Float setters store the IEEE bits through the same path.
 readers. A store that fits in the segment capacity is written in the
 caller. Every other case calls the exported symbol and returns its error
 code.
+
+* Struct-list views
+
+=capnp_view.h= declares views that check a struct list once, so a loop over
+its elements checks only the index, the field offset, and that the view
+is not stale. The per-element calls keep their own checks. The field
+accessors are inline in the header and the library exports each symbol,
+under the same rule as the primitive list readers.
+
+=capnp_struct_list_view_t= records the =ready= value of the message and
+the data pointer and word count of the list's segment. Each accessor
+compares those with the message before it reads a segment byte, and it
+reads only the =capnp_message_t= and its current segment table to do so.
+=capnp_message_free= leaves no segments. Every parse writes a stamp into
+the high 32 bits of =ready=, and =capnp_message_free= zeroes =ready=, so
+a view of an earlier parse is stale also when the new buffer has the
+same address and size. Stamps come from 1 shared 32-bit counter, which
+each thread takes in blocks of 4096, so most parses write no shared
+memory. The counter wraps after 2^20 blocks. A thread that exits drops
+the rest of its block, so 2^20 threads that each parse once also wrap
+it. A view never reads outside the current segment of the message,
+stale or not. Opening a view does not write to the
+message, so threads may open views on one parsed message and read
+through them without a lock. A message with =ready= 0 whose segment
+table the caller filled is checked by the segment pointer and word count
+alone.
+The =capnp_message_t= must outlive the view, and caller-owned segment
+bytes must stay valid while the message uses them.
+
+- =capnp_struct_list_view_open= :: =int capnp_struct_list_view_open(const capnp_ptr_t *list, capnp_struct_list_view_t *v)=.
+  Takes any handle =capnp_list_get_struct= takes. A handle that is not a
+  list returns =CAPNP_ERR_KIND=. A segment with no bytes, or a list with
+  an element outside its segment, returns =CAPNP_ERR_BOUNDS=. Lists read
+  through =capnp_root=, =capnp_getp= and =capnp_list_getp= always fit. A
+  list of 1 or more elements with =depth_left= 0 returns
+  =CAPNP_ERR_DEPTH=, the code =capnp_list_get_struct= returns for each of
+  them. A poisoned RPC params handle sets the poison flag. On failure the
+  view has 0 elements.
+- =capnp_struct_list_view_len= :: =uint32_t capnp_struct_list_view_len(const capnp_struct_list_view_t *v)=.
+  Element count, 0 after a failed open.
+- =capnp_struct_list_view_live= :: =int capnp_struct_list_view_live(const capnp_struct_list_view_t *v)=.
+  1 when the open succeeded and the view is not stale.
+- =capnp_struct_list_view_get= :: =int capnp_struct_list_view_get(const capnp_struct_list_view_t *v, uint32_t index, capnp_ptr_t *out)=.
+  The element =capnp_list_get_struct= returns, for pointer fields. A stale
+  or failed view returns =CAPNP_ERR_ARG=. An index past the end returns
+  =CAPNP_ERR_BOUNDS=.
+- =capnp_struct_list_view_get_u8= :: =uint8_t capnp_struct_list_view_get_u8(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint8_t dflt)=.
+- =capnp_struct_list_view_get_u16= :: =uint16_t capnp_struct_list_view_get_u16(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint16_t dflt)=.
+- =capnp_struct_list_view_get_u32= :: =uint32_t capnp_struct_list_view_get_u32(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint32_t dflt)=.
+- =capnp_struct_list_view_get_u64= :: =uint64_t capnp_struct_list_view_get_u64(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint64_t dflt)=.
+- =capnp_struct_list_view_get_f32= :: =float capnp_struct_list_view_get_f32(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, float dflt)=.
+- =capnp_struct_list_view_get_f64= :: =double capnp_struct_list_view_get_f64(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, double dflt)=.
+- =capnp_struct_list_view_get_bool= :: =int capnp_struct_list_view_get_bool(const capnp_struct_list_view_t *v, uint32_t index, uint32_t bit_offset, int dflt)=.
+  Each returns what the =capnp_get_*= reader returns for the element
+  =capnp_list_get_struct= gives at =index=. Past the end, outside the
+  element's data section, or on a stale view, each returns =dflt=.
 
 * Orphans
 
