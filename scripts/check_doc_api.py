@@ -565,7 +565,7 @@ REQUIRED = (
     ),
     (
         "docs/orgmode/install.org",
-        "The conda-forge package =meson-1.12.1-pyh5ded981_0= skips that rewrite when =install_rpath= is empty.",
+        "The conda-forge meson 1.12.1 package skips that rewrite when =install_rpath= is empty.",
     ),
     (
         "docs/orgmode/install.org",
