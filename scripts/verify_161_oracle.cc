@@ -273,10 +273,10 @@ int main(int argc, char **argv) {
     inner.setId(22);
     set_name(inner, "Inner");
     inner.setScopeId(21);
-    auto ist = inner.initStruct();
-    init_struct(ist, 3, 0);
-    ist.setIsGroup(true);
-    add_slot(ist.initFields(1)[0], "x", 0, 2, 0);
+    auto inner_st = inner.initStruct();
+    init_struct(inner_st, 3, 0);
+    inner_st.setIsGroup(true);
+    add_slot(inner_st.initFields(1)[0], "x", 0, 2, 0);
     snprintf(path, sizeof(path), "%s/group-nest.bin", argv[1]);
     write_req(path, msg);
     capnp::SchemaLoader loader;
