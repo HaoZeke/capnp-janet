@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <capnp-janet/capnp_kinds.h>
 #include <stdint.h>
+#include <string.h>
 
 /*
  * Multi-segment growable arena builder.
@@ -204,5 +205,116 @@ CAPNP_JANET_EXPORT int capnp_builder_serialize(const capnp_builder_t *b, uint8_t
                             size_t *out_len);
 
 CAPNP_JANET_EXPORT size_t capnp_builder_struct_body(const capnp_bptr_t *struct_ptr);
+
+/* Data-section setters with the store inline. A store whose `width`
+ * bytes sit inside the segment capacity is written here. Every other
+ * case calls the exported setter, which returns the same error code. */
+
+CAPNP_BUILDER_SETTER int capnp_builder_span_ok(const capnp_bptr_t *body,
+                                               uint32_t byte_offset,
+                                               uint32_t width) {
+  size_t cap, room;
+  if (!body || !body->b || body->seg >= body->b->nsegs)
+    return 0;
+  cap = body->b->segs[body->seg].cap;
+  if (cap > SIZE_MAX / CAPNP_WORD_BYTES || body->word > cap)
+    return 0;
+  /* Subtract form, so a 32-bit size_t cannot wrap. */
+  room = (cap - body->word) * CAPNP_WORD_BYTES;
+  return byte_offset <= room && width <= room - byte_offset;
+}
+
+/* Valid only after capnp_builder_span_ok returned 1. */
+CAPNP_BUILDER_SETTER uint8_t *capnp_builder_span_at(const capnp_bptr_t *body,
+                                                    uint32_t byte_offset) {
+  return body->b->segs[body->seg].data + body->word * CAPNP_WORD_BYTES +
+         byte_offset;
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_u8_inline(const capnp_bptr_t *body,
+                                                     uint32_t byte_offset,
+                                                     uint8_t value) {
+  if (!capnp_builder_span_ok(body, byte_offset, 1))
+    return capnp_builder_set_u8(body, byte_offset, value);
+  *capnp_builder_span_at(body, byte_offset) = value;
+  return CAPNP_OK;
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_u16_inline(const capnp_bptr_t *body,
+                                                      uint32_t byte_offset,
+                                                      uint16_t value) {
+  if (!capnp_builder_span_ok(body, byte_offset, 2))
+    return capnp_builder_set_u16(body, byte_offset, value);
+  capnp_store_le16(capnp_builder_span_at(body, byte_offset), value);
+  return CAPNP_OK;
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_u32_inline(const capnp_bptr_t *body,
+                                                      uint32_t byte_offset,
+                                                      uint32_t value) {
+  if (!capnp_builder_span_ok(body, byte_offset, 4))
+    return capnp_builder_set_u32(body, byte_offset, value);
+  capnp_store_le32(capnp_builder_span_at(body, byte_offset), value);
+  return CAPNP_OK;
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_u64_inline(const capnp_bptr_t *body,
+                                                      uint32_t byte_offset,
+                                                      uint64_t value) {
+  if (!capnp_builder_span_ok(body, byte_offset, 8))
+    return capnp_builder_set_u64(body, byte_offset, value);
+  capnp_store_le64(capnp_builder_span_at(body, byte_offset), value);
+  return CAPNP_OK;
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_f32_inline(const capnp_bptr_t *body,
+                                                      uint32_t byte_offset,
+                                                      float value) {
+  uint32_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return capnp_builder_set_u32_inline(body, byte_offset, bits);
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_f64_inline(const capnp_bptr_t *body,
+                                                      uint32_t byte_offset,
+                                                      double value) {
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return capnp_builder_set_u64_inline(body, byte_offset, bits);
+}
+
+CAPNP_BUILDER_SETTER int capnp_builder_set_bool_inline(const capnp_bptr_t *body,
+                                                       uint32_t bit_offset,
+                                                       int value) {
+  uint8_t *p, bit;
+  if (!capnp_builder_span_ok(body, bit_offset / 8u, 1))
+    return capnp_builder_set_bool(body, bit_offset, value);
+  p = capnp_builder_span_at(body, bit_offset / 8u);
+  bit = (uint8_t)(1u << (bit_offset % 8u));
+  if (value)
+    *p |= bit;
+  else
+    *p &= (uint8_t)~bit;
+  return CAPNP_OK;
+}
+
+#undef CAPNP_BUILDER_SETTER
+
+#if !defined(CAPNP_JANET_BUILDING) || defined(CAPNP_JANET_INLINE_READERS)
+#define capnp_builder_set_u8(body, byte_offset, value) \
+  capnp_builder_set_u8_inline((body), (byte_offset), (value))
+#define capnp_builder_set_u16(body, byte_offset, value) \
+  capnp_builder_set_u16_inline((body), (byte_offset), (value))
+#define capnp_builder_set_u32(body, byte_offset, value) \
+  capnp_builder_set_u32_inline((body), (byte_offset), (value))
+#define capnp_builder_set_u64(body, byte_offset, value) \
+  capnp_builder_set_u64_inline((body), (byte_offset), (value))
+#define capnp_builder_set_f32(body, byte_offset, value) \
+  capnp_builder_set_f32_inline((body), (byte_offset), (value))
+#define capnp_builder_set_f64(body, byte_offset, value) \
+  capnp_builder_set_f64_inline((body), (byte_offset), (value))
+#define capnp_builder_set_bool(body, bit_offset, value) \
+  capnp_builder_set_bool_inline((body), (bit_offset), (value))
+#endif
 
 #endif /* CAPNP_JANET_BUILDER_H */

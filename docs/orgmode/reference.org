@@ -354,6 +354,12 @@ the call. A Janet setter does that when you pass the optional default.
 Signed C setters are the unsigned setters with the two's-complement bit
 pattern. Float setters store the IEEE bits through the same path.
 
+=capnp_builder_set_u8= to =capnp_builder_set_bool= are inline in
+=capnp_builder.h=, with the =CAPNP_JANET_BUILDING= rule of the inline
+readers. A store that fits in the segment capacity is written in the
+caller. Every other case calls the exported symbol and returns its error
+code.
+
 * Orphans
 
 - =capnp_builder_new_orphan_struct= :: =int capnp_builder_new_orphan_struct(capnp_builder_t *b, uint16_t dwords, uint16_t pwords, capnp_orphan_t *o, capnp_bptr_t *body)=.
