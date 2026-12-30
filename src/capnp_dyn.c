@@ -476,9 +476,12 @@ static dyn_struct_t *find_struct_by_simple_name(const capnp_dyn_t *d,
   if (!name)
     return NULL;
   for (i = 0; i < d->nstructs; i++) {
-    if ((d->structs[i].name && strcmp(d->structs[i].name, name) == 0) ||
-        (d->structs[i].short_name &&
-         strcmp(d->structs[i].short_name, name) == 0))
+    if (d->structs[i].name && strcmp(d->structs[i].name, name) == 0)
+      return &d->structs[i];
+  }
+  for (i = 0; i < d->nstructs; i++) {
+    if (d->structs[i].short_name &&
+        strcmp(d->structs[i].short_name, name) == 0)
       return &d->structs[i];
   }
   return NULL;
@@ -490,9 +493,11 @@ static dyn_enum_t *find_enum_by_simple_name(const capnp_dyn_t *d,
   if (!name)
     return NULL;
   for (i = 0; i < d->nenums; i++) {
-    if ((d->enums[i].name && strcmp(d->enums[i].name, name) == 0) ||
-        (d->enums[i].short_name &&
-         strcmp(d->enums[i].short_name, name) == 0))
+    if (d->enums[i].name && strcmp(d->enums[i].name, name) == 0)
+      return &d->enums[i];
+  }
+  for (i = 0; i < d->nenums; i++) {
+    if (d->enums[i].short_name && strcmp(d->enums[i].short_name, name) == 0)
       return &d->enums[i];
   }
   return NULL;

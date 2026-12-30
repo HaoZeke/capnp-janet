@@ -434,6 +434,9 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 schema default applied. =capnp_dyn_error= is an empty string after a
 successful decode. A JSON value of the wrong type or out of range names
 the field. Unknown JSON fields are ignored.
+A =type_name= is matched first against full scoped names, such as
+=Outer.Inner= or a top-level =S=. A bare name matches a nested type only
+when no type has that full name.
 =\\u= escapes decode 1 UTF-16 unit at a time. A surrogate pair
 is stored as 2 3-byte CESU-8 sequences. A lone surrogate is stored
 the same way. JSON text is parsed, then built.
