@@ -81,11 +81,9 @@ CLAIM_FILES = (
     "docs/orgmode/contributing.org",
     "README.md",
     "CONTRIBUTING.md",
-    "docs/newsfragments/+schema-nest-1.6.security.md",
     "docs/source/llms.txt",
     "docs/source/llms-full.txt",
     "interop/README.md",
-    "docs/newsfragments/+make-image-symbol.dev.md",
 )
 
 # Old sentences the pages used to state. A regression of any one fails the check.
@@ -219,13 +217,6 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "A chain of 65 empty objects returns =CAPNP_ERR_KIND="),
     ("docs/orgmode/parity.org", "the struct that references it"),
     ("docs/orgmode/parity.org", "176 bytes"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "64 empty parentheses decode"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "depth 65 is a parse error"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "counts as 1 more level"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "64 empty JSON objects decode, and 65 fail"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "A leaf inside 63 groups decodes"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "the struct that references it"),
-    ("docs/newsfragments/+schema-nest-1.6.security.md", "34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes"),
     ("docs/orgmode/reference.org", "json: ?v?:1"),
     ("docs/orgmode/reference.org", "A length of 0 returns =CAPNP_OK="),
     ("docs/orgmode/reference.org", "Lengths 1 through 7 return =CAPNP_ERR_FRAMING="),
@@ -648,18 +639,6 @@ REQUIRED = (
         "That captured table does not map that cfunction to a symbol.",
     ),
     (
-        "docs/newsfragments/+make-image-symbol.dev.md",
-        "janet -c panics and writes no image when 2 conditions hold.",
-    ),
-    (
-        "docs/newsfragments/+make-image-symbol.dev.md",
-        "The marshaled value contains that cfunction.",
-    ),
-    (
-        "docs/newsfragments/+make-image-symbol.dev.md",
-        "That captured table does not map that cfunction to a symbol.",
-    ),
-    (
         "docs/orgmode/tutorial.org",
         "Replacing the =:value= entry leaves =make-image= on that captured table.",
     ),
@@ -1075,16 +1054,6 @@ def layout_problems(texts):
     return problems
 
 
-# The news fragment uses this sentence for the record and for the panic.
-REQUIRED_COPIES = (
-    (
-        "docs/newsfragments/+make-image-symbol.dev.md",
-        "The marshaled value contains that cfunction.",
-        2,
-    ),
-)
-
-
 def claim_problems(texts):
     problems = []
     for path, text in texts.items():
@@ -1096,13 +1065,6 @@ def claim_problems(texts):
         text = flat(texts.get(path, ""))
         if flat(phrase) not in text:
             problems.append("%s is missing %r" % (path, phrase))
-    for path, phrase, count in REQUIRED_COPIES:
-        text = flat(texts.get(path, ""))
-        found = text.count(flat(phrase))
-        if found < count:
-            problems.append(
-                "%s has %d of %d copies of %r" % (path, found, count, phrase)
-            )
     problems.extend(peer_claim_problems(texts))
     return problems
 
