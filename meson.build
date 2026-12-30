@@ -701,6 +701,13 @@ test_abi_layout = executable(
 )
 test('abi_layout', test_abi_layout)
 
+test_inline_redirect = executable(
+  'test_inline_redirect',
+  ['test/test_inline_redirect.c', 'test/inline_redirect_peer.c'],
+  dependencies: capnp_janet_dep,
+)
+test('inline_redirect', test_inline_redirect)
+
 # --- live-peer RPC interop: this vat against capnp-C++ ---------------
 #
 # Byte equality against our own encoders says nothing about whether the

@@ -1,0 +1,25 @@
+#ifndef CAPNP_JANET_TEST_INLINE_REDIRECT_H
+#define CAPNP_JANET_TEST_INLINE_REDIRECT_H
+
+#include <capnp-janet/capnp_message.h>
+
+#include <stddef.h>
+
+typedef void (*any_fn)(void);
+
+/* Every exported reader or setter that the headers redirect to an inline
+ * body for callers. */
+#define INLINE_REDIRECTED(X)                                                \
+  X(capnp_list_get_u8)                                                      \
+  X(capnp_list_get_u16)                                                     \
+  X(capnp_list_get_u32)                                                     \
+  X(capnp_list_get_u64)                                                     \
+  X(capnp_list_get_f32)                                                     \
+  X(capnp_list_get_f64)                                                     \
+  X(capnp_list_get_bool)
+
+#define INLINE_REDIRECT_ADDRESS(name) (any_fn)name,
+
+const any_fn *inline_redirect_peer(size_t *count);
+
+#endif
