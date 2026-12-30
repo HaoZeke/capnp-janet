@@ -9,6 +9,10 @@
 
 [suppress_function]
   change_kind = added-function
+  name = capnp_builder_set_list_bytes
+
+[suppress_function]
+  change_kind = added-function
   name = capnp_read_frame_alloc
 
 [suppress_function]
