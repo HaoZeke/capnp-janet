@@ -321,6 +321,22 @@ test_list_depth = executable(
 )
 test('list_depth', test_list_depth)
 
+# Linked from the objects so the poisoned-message case can reach the
+# hidden capnp_poison_msg and capnp_poison_read.
+test_list_access_diff = executable(
+  'test_list_access_diff',
+  'test/test_list_access_diff.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, include_directories('src')],
+  c_args: capnp_janet_consumer_args,
+  dependencies: [threads],
+)
+test(
+  'list_access_diff',
+  test_list_access_diff,
+  args: [meson.project_source_root() / 'test/fixtures/list-access-diff/expected.txt'],
+)
+
 # Documented programs. They exercise the public headers and exit non-zero
 # when a read-back disagrees with the value just written, or when the
 # segment sizes disagree with the usage guide.
