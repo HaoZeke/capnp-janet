@@ -31,7 +31,9 @@ boot)
     cd "${RUNNER_TEMP:-$guest}"
     (cd "$guest/ram" && find . -print0 | cpio --null -o --format=newc --owner=0:0) |
         gzip -1 > initramfs.cpio.gz
-    timeout 540 qemu-system-s390x -M s390-ccw-virtio -m 768M -smp 1 \
+    # The guest allows 240 s and 960 s for its 2 checks. 120 s more covers
+    # the kernel boot and the poweroff.
+    timeout 1320 qemu-system-s390x -M s390-ccw-virtio -m 768M -smp 1 \
         -nographic -no-reboot -nic none -kernel "$guest/kernel" -initrd initramfs.cpio.gz \
         -append 'console=ttysclp0 panic=-1 quiet' 2>&1 | tee guest.log
     tr -d '\r' < guest.log > result.log
