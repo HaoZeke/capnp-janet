@@ -554,6 +554,18 @@ if bash.found()
     },
   )
   test(
+    'list_field',
+    bash,
+    args: [meson.project_source_root() / 'test/test_list_field.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+    timeout: 300,
+  )
+  test(
     'native_load',
     bash,
     args: [meson.project_source_root() / 'test/test_native_load.sh'],

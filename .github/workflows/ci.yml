@@ -66,6 +66,11 @@ jobs:
           set -o pipefail
           pixi run -e janet -- meson test -C build-janet float_nan --print-errorlogs | tee /tmp/float-nan.txt
           grep -E 'float_nan[[:space:]]+OK' /tmp/float-nan.txt
+      - name: struct-list field calls match the two-call form
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet list_field --print-errorlogs | tee /tmp/list-field.txt
+          grep -E 'list_field[[:space:]]+OK' /tmp/list-field.txt
       - name: generated builders execute through the native module
         run: |
           CAPNP_JANET_BUILD="$PWD/build-janet" \

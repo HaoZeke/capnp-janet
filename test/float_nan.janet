@@ -188,6 +188,15 @@
     (check-nan (string label "/sl-f32/" i) (capnp/get-f32 el 8))
     (check-nan (string label "/sl-f64-xor/" i) (capnp/get-f64 el 16 -2.25))
     (check-nan (string label "/sl-f32-xor/" i) (capnp/get-f32 el 24 -2.25)))
+  (for i 0 n64
+    (check-nan (string label "/list-get-field-f64/" i)
+               (capnp/list-get-field-f64 sl i 0))
+    (check-nan (string label "/list-get-field-f32/" i)
+               (capnp/list-get-field-f32 sl i 8))
+    (check-nan (string label "/list-get-field-f64-xor/" i)
+               (capnp/list-get-field-f64 sl i 16 -2.25))
+    (check-nan (string label "/list-get-field-f32-xor/" i)
+               (capnp/list-get-field-f32 sl i 24 -2.25)))
 
   # 7. Finite primitive list stays bit-exact.
   (def lfin (capnp/getp r 3))
@@ -212,6 +221,8 @@
   (check-nan "rpc/param-list-f32" (capnp/list-get-f32 (capnp/getp params 1) 0))
   (check-nan "rpc/param-sl-f64"
              (capnp/get-f64 (capnp/list-getp (capnp/getp params 2) 0) 0))
+  (check-nan "rpc/param-field-f64"
+             (capnp/list-get-field-f64 (capnp/getp params 2) 0 0))
   (set server-checked true)
   (def res (capnp/alloc-struct results 2 2))
   (capnp/set-u64 res 0 (int/u64 "0xFFFFFFFFFFFFFFFF"))
