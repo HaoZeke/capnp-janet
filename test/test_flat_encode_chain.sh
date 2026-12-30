@@ -37,6 +37,17 @@ trap 'rm -rf "$work"' EXIT
 } >"$work/chain.capnp"
 capnp compile -I"$CAPNP_INC" -o- "$work/chain.capnp" >"$work/chain.req"
 "$helper" "$work/chain.req" "$work/lib.bin" 2608
+# capnp convert of 2600 flattened structs overflows an 8 MiB stack under qemu-user.
+# Raise a soft limit below 64 MiB to 64 MiB when the hard limit allows it.
+# qemu-user ignores that limit for its guest and reads QEMU_STACK_SIZE instead.
+stack_kib=65536
+soft=$(ulimit -S -s)
+hard=$(ulimit -H -s)
+if [[ $soft != unlimited && $soft -lt $stack_kib ]] &&
+  [[ $hard == unlimited || $hard -ge $stack_kib ]]; then
+  ulimit -S -s "$stack_kib"
+fi
+export QEMU_STACK_SIZE=${QEMU_STACK_SIZE:-$((stack_kib * 1024))}
 printf '%s' '{"v":1}' | capnp convert -I"$CAPNP_INC" --no-standard-import \
   json:binary "$work/chain.capnp" Hold >"$work/ora.bin"
 cmp "$work/lib.bin" "$work/ora.bin"
