@@ -149,7 +149,7 @@ install page includes it. You zero a =capnp_message_t=, or you call
       :link: parity
       :link-type: doc
 
-      Cap'n Proto 1.4.0 features and tests.
+      Cap'n Proto 1.4.0 features, plus the 1.6.1 nesting and lexer limits.
 
    .. grid-item-card:: Contributing
       :link: contributing

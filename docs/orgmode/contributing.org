@@ -57,8 +57,8 @@ $ meson test -C build
 You pass =-Djanet=enabled=, or you configure with a =janet= pkg-config
 package visible, to build =capnp.so=. The option defaults to =auto=.
 
-The big-endian workflow runs the suite under qemu-user on s390x.
-It builds Cap'n Proto 1.4.0 from the release archive.
+The big-endian workflow builds Cap'n Proto 1.4.0 from the release archive and runs the user-mode cases on s390x.
+=clear_zero= and =schema_parity= then run under an s390x kernel.
 The distro package is older than the peers in =interop/=.
 
 C is C11. Public names use the =capnp_= prefix. Sanitizer notes for the

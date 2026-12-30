@@ -52,6 +52,8 @@ reader takes a default for an absent element.
 A narrower element returns that default too. A wider element yields its low bytes. A composite
 element yields field =@0= for a primitive read and pointer 0 for
 =capnp_list_get_text=.
+=capnp/list-bytes= reads or writes a primitive list as 1 little-endian buffer.
+A =:bool= write takes an element count, because 1 byte holds 8 elements.
 
 =capnp_list_get_struct= returns 1 element and consumes 1 nesting level.
 It returns =CAPNP_ERR_DEPTH= when the list has none left. A 1-byte,
@@ -84,6 +86,8 @@ the length without that NUL. A null text pointer returns an empty string
 and =CAPNP_OK=. A byte list whose last byte differs from NUL returns
 =CAPNP_ERR_KIND=. Data is a byte list with no NUL rule. A null Data
 pointer returns a null address and length 0.
+=capnp/text-view=, =capnp/data-view=, and =capnp/list-text-view= borrow those bytes while the message is reachable.
+=capnp/get-text= and =capnp/get-data= still return an owned copy.
 
 =capnp_builder_set_text= takes the length without the NUL and writes the
 terminator. =capnp_builder_set_list_text= does that for each element.

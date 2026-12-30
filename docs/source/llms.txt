@@ -27,7 +27,7 @@ Canonical bytes match for either order.
 - [Architecture](https://capnp-janet.rgoswami.me/architecture.html): C layers, zero-copy, and .jimage packs.
 - [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, and the RPC how-to.
 - [Reference](https://capnp-janet.rgoswami.me/reference.html): C and Janet entry points.
-- [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.4.0 features and tests.
+- [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.4.0 features, plus the 1.6.1 nesting and lexer limits.
 - [Contributing](https://capnp-janet.rgoswami.me/contributing.html): layout, tests, and releases.
 - [Wire](https://capnp-janet.rgoswami.me/wire.html): packed form, canonical form, and list evolution.
 - [Citing and badges](https://capnp-janet.rgoswami.me/citing.html): citation metadata and self-hosted badges.

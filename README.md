@@ -116,6 +116,9 @@ or `capnp_message_free`.
 
 `List(Void)` upgrades to empty structs (`capnp_list_get_struct`).
 The wire page lists the upgrades the tests cover.
+`capnp/list-bytes` reads or writes a primitive list as 1 buffer of raw little-endian values.
+`capnp/text-view`, `capnp/data-view`, and `capnp/list-text-view` borrow the segment bytes while the message is reachable.
+`capnp/get-text` and `capnp/get-data` still return an owned string.
 
 **Explicit non-goals (refuse with `CAPNP_ERR_KIND` or the supplied default).**
 

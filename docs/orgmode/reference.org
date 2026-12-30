@@ -433,6 +433,7 @@ the field. Unknown JSON fields are ignored.
 is stored as 2 3-byte CESU-8 sequences. A lone surrogate is stored
 the same way. JSON text is parsed, then built.
 A nested struct counts as 1 step against a limit of 64.
+A struct inside a JSON union group counts as 1 step.
 A list counts as 1 step, and a struct element of that list adds 0 steps.
 31 levels of a struct holding a list of itself decode in text
 and in JSON. 32 levels are a parse error, as in C++ 1.6.1.

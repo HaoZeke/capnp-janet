@@ -31,6 +31,7 @@ them.
 =capnp_message_view_flat= aliases the caller's stream-framed buffer.
 Janet =message-view-buffer= keeps that buffer GC-marked for the message
 lifetime. =message-from-buffer= copies, so you may reuse the buffer.
+=capnp/text-view=, =capnp/data-view=, and =capnp/list-text-view= borrow segment bytes for that same lifetime.
 
 ** What packs see
 
