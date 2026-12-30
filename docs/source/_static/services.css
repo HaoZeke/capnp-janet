@@ -59,6 +59,18 @@ html:root {
 html:not([data-sembr]) .manual-services button.sembr-toggle {
     display: none;
 }
+.manual-map {
+    margin: 0 auto 1rem;
+    text-align: center;
+    font-size: .875rem;
+}
+.manual-map a {
+    text-decoration: underline;
+}
+.manual-map :focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+}
 
 @media (max-width: 44rem) {
     article, main, .document, .navigation-next, .navigation-prev {
