@@ -445,57 +445,53 @@ static Janet cfun_getp(int32_t argc, Janet *argv) {
   return make_ptr(p->message_abs, &out);
 }
 
-static Janet cfun_get_u8(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  uint8_t dflt = argc > 2 ? (uint8_t)janet_getinteger(argv, 2) : 0;
-  uint8_t raw = capnp_get_u8(&p->ptr, (uint32_t)off, 0);
+/* Field readers shared by the struct getters and the struct-list field
+ * getters. argv[n] is the offset and argv[n + 1] the optional default. */
+static Janet field_get_u8(const capnp_ptr_t *s, int32_t argc,
+                          const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  uint8_t dflt = argc > n + 1 ? (uint8_t)janet_getinteger(argv, n + 1) : 0;
+  uint8_t raw = capnp_get_u8(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
-static Janet cfun_get_i8(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  int8_t dflt = argc > 2 ? (int8_t)janet_getinteger(argv, 2) : 0;
-  uint8_t raw = capnp_get_u8(&p->ptr, (uint32_t)off, 0);
+static Janet field_get_i8(const capnp_ptr_t *s, int32_t argc,
+                          const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  int8_t dflt = argc > n + 1 ? (int8_t)janet_getinteger(argv, n + 1) : 0;
+  uint8_t raw = capnp_get_u8(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int8_t)(raw ^ (uint8_t)dflt));
 }
 
-static Janet cfun_get_u16(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  uint16_t dflt = argc > 2 ? (uint16_t)janet_getinteger(argv, 2) : 0;
-  uint16_t raw = capnp_get_u16(&p->ptr, (uint32_t)off, 0);
+static Janet field_get_u16(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  uint16_t dflt = argc > n + 1 ? (uint16_t)janet_getinteger(argv, n + 1) : 0;
+  uint16_t raw = capnp_get_u16(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
-static Janet cfun_get_i16(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  int16_t dflt = argc > 2 ? (int16_t)janet_getinteger(argv, 2) : 0;
-  uint16_t raw = capnp_get_u16(&p->ptr, (uint32_t)off, 0);
+static Janet field_get_i16(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  int16_t dflt = argc > n + 1 ? (int16_t)janet_getinteger(argv, n + 1) : 0;
+  uint16_t raw = capnp_get_u16(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int16_t)(raw ^ (uint16_t)dflt));
 }
 
-static Janet cfun_get_u32(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  uint32_t dflt = argc > 2 ? janet_getuinteger(argv, 2) : 0;
-  uint32_t raw = capnp_get_u32(&p->ptr, (uint32_t)off, 0);
+static Janet field_get_u32(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  uint32_t dflt = argc > n + 1 ? janet_getuinteger(argv, n + 1) : 0;
+  uint32_t raw = capnp_get_u32(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
-static Janet cfun_get_i32(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  int32_t dflt = argc > 2 ? janet_getinteger(argv, 2) : 0;
-  uint32_t raw = capnp_get_u32(&p->ptr, (uint32_t)off, 0);
+static Janet field_get_i32(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  int32_t dflt = argc > n + 1 ? janet_getinteger(argv, n + 1) : 0;
+  uint32_t raw = capnp_get_u32(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int32_t)(raw ^ (uint32_t)dflt));
 }
 
@@ -511,61 +507,98 @@ static Janet wrap_i64_lossless(int64_t value) {
   return janet_wrap_s64(value);
 }
 
-static Janet cfun_get_u64(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  uint64_t dflt = argc > 2 ? janet_getuinteger64(argv, 2) : 0;
-  uint64_t raw = capnp_get_u64(&p->ptr, (uint32_t)off, 0);
+static Janet field_get_u64(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  uint64_t dflt = argc > n + 1 ? janet_getuinteger64(argv, n + 1) : 0;
+  uint64_t raw = capnp_get_u64(s, (uint32_t)off, 0);
   return wrap_u64_lossless(raw ^ dflt);
 }
 
-static Janet cfun_get_i64(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  int64_t dflt = argc > 2 ? janet_getinteger64(argv, 2) : 0;
-  uint64_t bits = capnp_get_u64(&p->ptr, (uint32_t)off, 0) ^ (uint64_t)dflt;
+static Janet field_get_i64(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  int64_t dflt = argc > n + 1 ? janet_getinteger64(argv, n + 1) : 0;
+  uint64_t bits = capnp_get_u64(s, (uint32_t)off, 0) ^ (uint64_t)dflt;
   int64_t value;
   memcpy(&value, &bits, sizeof(value));
   return wrap_i64_lossless(value);
 }
 
-static Janet cfun_get_f32(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  float dflt = argc > 2 ? (float)janet_getnumber(argv, 2) : 0.0f;
+static Janet field_get_f32(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  float dflt = argc > n + 1 ? (float)janet_getnumber(argv, n + 1) : 0.0f;
   uint32_t dflt_bits;
   uint32_t bits;
   float value;
   memcpy(&dflt_bits, &dflt, sizeof(dflt_bits));
-  bits = capnp_get_u32(&p->ptr, (uint32_t)off, 0) ^ dflt_bits;
+  bits = capnp_get_u32(s, (uint32_t)off, 0) ^ dflt_bits;
   memcpy(&value, &bits, sizeof(value));
   return janet_wrap_number_safe((double)value);
 }
 
-static Janet cfun_get_f64(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t off = janet_getinteger(argv, 1);
-  double dflt = argc > 2 ? janet_getnumber(argv, 2) : 0.0;
+static Janet field_get_f64(const capnp_ptr_t *s, int32_t argc,
+                           const Janet *argv, int32_t n) {
+  int32_t off = janet_getinteger(argv, n);
+  double dflt = argc > n + 1 ? janet_getnumber(argv, n + 1) : 0.0;
   uint64_t dflt_bits;
   uint64_t bits;
   double value;
   memcpy(&dflt_bits, &dflt, sizeof(dflt_bits));
-  bits = capnp_get_u64(&p->ptr, (uint32_t)off, 0) ^ dflt_bits;
+  bits = capnp_get_u64(s, (uint32_t)off, 0) ^ dflt_bits;
   memcpy(&value, &bits, sizeof(value));
   return janet_wrap_number_safe(value);
 }
 
-static Janet cfun_get_bool(int32_t argc, Janet *argv) {
-  janet_arity(argc, 2, 3);
-  capnp_ptr_wrap *p = get_ptr(argv, 0);
-  int32_t bit = janet_getinteger(argv, 1);
-  int dflt = argc > 2 ? janet_getboolean(argv, 2) : 0;
-  return janet_wrap_boolean(capnp_get_bool(&p->ptr, (uint32_t)bit, 0) != dflt);
+static Janet field_get_bool(const capnp_ptr_t *s, int32_t argc,
+                            const Janet *argv, int32_t n) {
+  int32_t bit = janet_getinteger(argv, n);
+  int dflt = argc > n + 1 ? janet_getboolean(argv, n + 1) : 0;
+  return janet_wrap_boolean(capnp_get_bool(s, (uint32_t)bit, 0) != dflt);
 }
+
+/* Element `index` of a list as a struct, with the checks and messages
+ * of capnp/list-getp. The element lives on the caller's stack. */
+static void list_field_elem(int32_t argc, Janet *argv, const char *where,
+                            capnp_ptr_t *elem) {
+  capnp_ptr_wrap *list;
+  int32_t idx;
+  janet_arity(argc, 3, 4);
+  list = get_ptr(argv, 0);
+  idx = janet_getinteger(argv, 1);
+  if (idx < 0)
+    janet_panicf("%s: negative", where);
+  if (capnp_list_getp(&list->ptr, (uint32_t)idx, elem) != CAPNP_OK)
+    janet_panicf("%s: error", where);
+}
+
+#define DEFINE_FIELD_GETTER(name)                                              \
+  static Janet cfun_get_##name(int32_t argc, Janet *argv) {                    \
+    capnp_ptr_wrap *p;                                                         \
+    janet_arity(argc, 2, 3);                                                   \
+    p = get_ptr(argv, 0);                                                      \
+    return field_get_##name(&p->ptr, argc, argv, 1);                           \
+  }                                                                            \
+  static Janet cfun_list_get_field_##name(int32_t argc, Janet *argv) {         \
+    capnp_ptr_t elem;                                                          \
+    list_field_elem(argc, argv, "capnp/list-get-field-" #name, &elem);         \
+    return field_get_##name(&elem, argc, argv, 2);                             \
+  }
+
+DEFINE_FIELD_GETTER(u8)
+DEFINE_FIELD_GETTER(i8)
+DEFINE_FIELD_GETTER(u16)
+DEFINE_FIELD_GETTER(i16)
+DEFINE_FIELD_GETTER(u32)
+DEFINE_FIELD_GETTER(i32)
+DEFINE_FIELD_GETTER(u64)
+DEFINE_FIELD_GETTER(i64)
+DEFINE_FIELD_GETTER(f32)
+DEFINE_FIELD_GETTER(f64)
+DEFINE_FIELD_GETTER(bool)
+
+#undef DEFINE_FIELD_GETTER
 
 static Janet cfun_get_text(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 2);
@@ -1065,155 +1098,179 @@ static int8_t get_i8_arg(const Janet *argv, int32_t n, const char *where) {
   return (int8_t)value;
 }
 
-static Janet cfun_set_u8(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  uint8_t value = get_u8_arg(argv, 2, "capnp/set-u8");
-  uint8_t dflt = argc > 3 ? get_u8_arg(argv, 3, "capnp/set-u8") : 0;
-  require_data_range(p, offset, sizeof(uint8_t), "capnp/set-u8");
+/* Field writers shared by the struct setters and the struct-list field
+ * setters. argv[n] is the offset, argv[n + 1] the value and argv[n + 2]
+ * the optional default. */
+static void field_set_u8(const capnp_builder_ptr_wrap *p, int32_t argc,
+                         const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  uint8_t value = get_u8_arg(argv, n + 1, where);
+  uint8_t dflt = argc > n + 2 ? get_u8_arg(argv, n + 2, where) : 0;
+  require_data_range(p, offset, sizeof(uint8_t), where);
   check_builder_result(capnp_builder_set_u8(&p->body, offset, value ^ dflt),
-                       "capnp/set-u8");
-  return argv[0];
+                       where);
 }
 
-static Janet cfun_set_i8(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  int8_t value = get_i8_arg(argv, 2, "capnp/set-i8");
-  int8_t dflt = argc > 3 ? get_i8_arg(argv, 3, "capnp/set-i8") : 0;
-  require_data_range(p, offset, sizeof(uint8_t), "capnp/set-i8");
-  check_builder_result(capnp_builder_set_u8(
-                           &p->body, offset,
-                           (uint8_t)value ^ (uint8_t)dflt),
-                       "capnp/set-i8");
-  return argv[0];
+static void field_set_i8(const capnp_builder_ptr_wrap *p, int32_t argc,
+                         const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  int8_t value = get_i8_arg(argv, n + 1, where);
+  int8_t dflt = argc > n + 2 ? get_i8_arg(argv, n + 2, where) : 0;
+  require_data_range(p, offset, sizeof(uint8_t), where);
+  check_builder_result(capnp_builder_set_u8(&p->body, offset,
+                                            (uint8_t)value ^ (uint8_t)dflt),
+                       where);
 }
 
-static Janet cfun_set_u16(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  uint16_t value = janet_getuinteger16(argv, 2);
-  uint16_t dflt = argc > 3 ? janet_getuinteger16(argv, 3) : 0;
-  require_data_range(p, offset, sizeof(uint16_t), "capnp/set-u16");
+static void field_set_u16(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  uint16_t value = janet_getuinteger16(argv, n + 1);
+  uint16_t dflt = argc > n + 2 ? janet_getuinteger16(argv, n + 2) : 0;
+  require_data_range(p, offset, sizeof(uint16_t), where);
   check_builder_result(capnp_builder_set_u16(&p->body, offset, value ^ dflt),
-                       "capnp/set-u16");
-  return argv[0];
+                       where);
 }
 
-static Janet cfun_set_i16(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  int16_t value = janet_getinteger16(argv, 2);
-  int16_t dflt = argc > 3 ? janet_getinteger16(argv, 3) : 0;
-  require_data_range(p, offset, sizeof(uint16_t), "capnp/set-i16");
-  check_builder_result(capnp_builder_set_u16(
-                           &p->body, offset,
-                           (uint16_t)value ^ (uint16_t)dflt),
-                       "capnp/set-i16");
-  return argv[0];
+static void field_set_i16(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  int16_t value = janet_getinteger16(argv, n + 1);
+  int16_t dflt = argc > n + 2 ? janet_getinteger16(argv, n + 2) : 0;
+  require_data_range(p, offset, sizeof(uint16_t), where);
+  check_builder_result(capnp_builder_set_u16(&p->body, offset,
+                                             (uint16_t)value ^ (uint16_t)dflt),
+                       where);
 }
 
-static Janet cfun_set_u32(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  uint32_t value = janet_getuinteger(argv, 2);
-  uint32_t dflt = argc > 3 ? janet_getuinteger(argv, 3) : 0;
-  require_data_range(p, offset, sizeof(uint32_t), "capnp/set-u32");
+static void field_set_u32(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  uint32_t value = janet_getuinteger(argv, n + 1);
+  uint32_t dflt = argc > n + 2 ? janet_getuinteger(argv, n + 2) : 0;
+  require_data_range(p, offset, sizeof(uint32_t), where);
   check_builder_result(capnp_builder_set_u32(&p->body, offset, value ^ dflt),
-                       "capnp/set-u32");
-  return argv[0];
+                       where);
 }
 
-static Janet cfun_set_i32(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  int32_t value = janet_getinteger(argv, 2);
-  int32_t dflt = argc > 3 ? janet_getinteger(argv, 3) : 0;
-  require_data_range(p, offset, sizeof(uint32_t), "capnp/set-i32");
-  check_builder_result(capnp_builder_set_u32(
-                           &p->body, offset,
-                           (uint32_t)value ^ (uint32_t)dflt),
-                       "capnp/set-i32");
-  return argv[0];
+static void field_set_i32(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  int32_t value = janet_getinteger(argv, n + 1);
+  int32_t dflt = argc > n + 2 ? janet_getinteger(argv, n + 2) : 0;
+  require_data_range(p, offset, sizeof(uint32_t), where);
+  check_builder_result(capnp_builder_set_u32(&p->body, offset,
+                                             (uint32_t)value ^ (uint32_t)dflt),
+                       where);
 }
 
-static Janet cfun_set_u64(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  uint64_t value = janet_getuinteger64(argv, 2);
-  uint64_t dflt = argc > 3 ? janet_getuinteger64(argv, 3) : 0;
-  require_data_range(p, offset, sizeof(uint64_t), "capnp/set-u64");
+static void field_set_u64(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  uint64_t value = janet_getuinteger64(argv, n + 1);
+  uint64_t dflt = argc > n + 2 ? janet_getuinteger64(argv, n + 2) : 0;
+  require_data_range(p, offset, sizeof(uint64_t), where);
   check_builder_result(capnp_builder_set_u64(&p->body, offset, value ^ dflt),
-                       "capnp/set-u64");
-  return argv[0];
+                       where);
 }
 
-static Janet cfun_set_i64(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  int64_t value = janet_getinteger64(argv, 2);
-  int64_t dflt = argc > 3 ? janet_getinteger64(argv, 3) : 0;
-  require_data_range(p, offset, sizeof(uint64_t), "capnp/set-i64");
-  check_builder_result(capnp_builder_set_u64(
-                           &p->body, offset,
-                           (uint64_t)value ^ (uint64_t)dflt),
-                       "capnp/set-i64");
-  return argv[0];
+static void field_set_i64(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  int64_t value = janet_getinteger64(argv, n + 1);
+  int64_t dflt = argc > n + 2 ? janet_getinteger64(argv, n + 2) : 0;
+  require_data_range(p, offset, sizeof(uint64_t), where);
+  check_builder_result(capnp_builder_set_u64(&p->body, offset,
+                                             (uint64_t)value ^ (uint64_t)dflt),
+                       where);
 }
 
-static Janet cfun_set_f32(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  float value = (float)janet_getnumber(argv, 2);
-  float dflt = argc > 3 ? (float)janet_getnumber(argv, 3) : 0.0f;
+static void field_set_f32(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  float value = (float)janet_getnumber(argv, n + 1);
+  float dflt = argc > n + 2 ? (float)janet_getnumber(argv, n + 2) : 0.0f;
   uint32_t value_bits;
   uint32_t dflt_bits;
-  require_data_range(p, offset, sizeof(uint32_t), "capnp/set-f32");
+  require_data_range(p, offset, sizeof(uint32_t), where);
   memcpy(&value_bits, &value, sizeof(value_bits));
   memcpy(&dflt_bits, &dflt, sizeof(dflt_bits));
   check_builder_result(
-      capnp_builder_set_u32(&p->body, offset, value_bits ^ dflt_bits),
-      "capnp/set-f32");
-  return argv[0];
+      capnp_builder_set_u32(&p->body, offset, value_bits ^ dflt_bits), where);
 }
 
-static Janet cfun_set_f64(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  double value = janet_getnumber(argv, 2);
-  double dflt = argc > 3 ? janet_getnumber(argv, 3) : 0.0;
+static void field_set_f64(const capnp_builder_ptr_wrap *p, int32_t argc,
+                          const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  double value = janet_getnumber(argv, n + 1);
+  double dflt = argc > n + 2 ? janet_getnumber(argv, n + 2) : 0.0;
   uint64_t value_bits;
   uint64_t dflt_bits;
-  require_data_range(p, offset, sizeof(uint64_t), "capnp/set-f64");
+  require_data_range(p, offset, sizeof(uint64_t), where);
   memcpy(&value_bits, &value, sizeof(value_bits));
   memcpy(&dflt_bits, &dflt, sizeof(dflt_bits));
   check_builder_result(
-      capnp_builder_set_u64(&p->body, offset, value_bits ^ dflt_bits),
-      "capnp/set-f64");
-  return argv[0];
+      capnp_builder_set_u64(&p->body, offset, value_bits ^ dflt_bits), where);
 }
 
-static Janet cfun_set_bool(int32_t argc, Janet *argv) {
-  janet_arity(argc, 3, 4);
-  capnp_builder_ptr_wrap *p = get_builder_ptr(argv, 0);
-  uint32_t offset = janet_getuinteger(argv, 1);
-  int value = janet_getboolean(argv, 2);
-  int dflt = argc > 3 ? janet_getboolean(argv, 3) : 0;
-  require_bool_range(p, offset, "capnp/set-bool");
+static void field_set_bool(const capnp_builder_ptr_wrap *p, int32_t argc,
+                           const Janet *argv, int32_t n, const char *where) {
+  uint32_t offset = janet_getuinteger(argv, n);
+  int value = janet_getboolean(argv, n + 1);
+  int dflt = argc > n + 2 ? janet_getboolean(argv, n + 2) : 0;
+  require_bool_range(p, offset, where);
   check_builder_result(capnp_builder_set_bool(&p->body, offset, value != dflt),
-                       "capnp/set-bool");
-  return argv[0];
+                       where);
 }
+
+/* Element `index` of a builder struct list, with the checks of
+ * capnp/struct-list-at. The element lives on the caller's stack. */
+static void struct_list_elem(int32_t argc, Janet *argv, const char *where,
+                             capnp_builder_ptr_wrap *elem) {
+  capnp_builder_list_wrap *list;
+  uint32_t index;
+  janet_arity(argc, 4, 5);
+  list = get_builder_list(argv, 0);
+  index = janet_getuinteger(argv, 1);
+  if (index >= list->count)
+    janet_panicf("%s: index out of range", where);
+  elem->body = capnp_bptr_add(
+      list->first,
+      (size_t)index * ((size_t)list->elem_dwords + list->elem_pwords));
+  elem->dwords = list->elem_dwords;
+  elem->pwords = list->elem_pwords;
+  elem->builder_abs = list->builder_abs;
+  elem->scope = list->scope;
+}
+
+#define DEFINE_FIELD_SETTER(name)                                              \
+  static Janet cfun_set_##name(int32_t argc, Janet *argv) {                    \
+    capnp_builder_ptr_wrap *p;                                                 \
+    janet_arity(argc, 3, 4);                                                   \
+    p = get_builder_ptr(argv, 0);                                              \
+    field_set_##name(p, argc, argv, 1, "capnp/set-" #name);                    \
+    return argv[0];                                                            \
+  }                                                                            \
+  static Janet cfun_struct_list_set_##name(int32_t argc, Janet *argv) {        \
+    capnp_builder_ptr_wrap elem;                                               \
+    struct_list_elem(argc, argv, "capnp/struct-list-set-" #name, &elem);       \
+    field_set_##name(&elem, argc, argv, 2, "capnp/struct-list-set-" #name);    \
+    return argv[0];                                                            \
+  }
+
+DEFINE_FIELD_SETTER(u8)
+DEFINE_FIELD_SETTER(i8)
+DEFINE_FIELD_SETTER(u16)
+DEFINE_FIELD_SETTER(i16)
+DEFINE_FIELD_SETTER(u32)
+DEFINE_FIELD_SETTER(i32)
+DEFINE_FIELD_SETTER(u64)
+DEFINE_FIELD_SETTER(i64)
+DEFINE_FIELD_SETTER(f32)
+DEFINE_FIELD_SETTER(f64)
+DEFINE_FIELD_SETTER(bool)
+
+#undef DEFINE_FIELD_SETTER
 
 static Janet cfun_set_text(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 3);
@@ -3154,6 +3211,50 @@ static const JanetReg capnp_cfuns[] = {
      "(capnp/list-get-f32 list index &opt default)"},
     {"list-get-f64", cfun_list_get_f64,
      "(capnp/list-get-f64 list index &opt default)"},
+    {"list-get-field-bool", cfun_list_get_field_bool,
+     "(capnp/list-get-field-bool list index bit-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-bool (capnp/list-getp list index) "
+     "bit-offset schema-default), without a pointer value per element."},
+    {"list-get-field-i8", cfun_list_get_field_i8,
+     "(capnp/list-get-field-i8 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-i8 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-u8", cfun_list_get_field_u8,
+     "(capnp/list-get-field-u8 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-u8 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-i16", cfun_list_get_field_i16,
+     "(capnp/list-get-field-i16 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-i16 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-u16", cfun_list_get_field_u16,
+     "(capnp/list-get-field-u16 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-u16 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-i32", cfun_list_get_field_i32,
+     "(capnp/list-get-field-i32 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-i32 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-u32", cfun_list_get_field_u32,
+     "(capnp/list-get-field-u32 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-u32 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-i64", cfun_list_get_field_i64,
+     "(capnp/list-get-field-i64 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-i64 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-u64", cfun_list_get_field_u64,
+     "(capnp/list-get-field-u64 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-u64 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-f32", cfun_list_get_field_f32,
+     "(capnp/list-get-field-f32 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-f32 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
+    {"list-get-field-f64", cfun_list_get_field_f64,
+     "(capnp/list-get-field-f64 list index byte-offset &opt schema-default)\n\n"
+     "Same value and checks as (capnp/get-f64 (capnp/list-getp list index) "
+     "byte-offset schema-default), without a pointer value per element."},
     {"list-bytes", cfun_list_bytes,
      "(capnp/list-bytes list &opt dest)\n\n"
      "Return a buffer of the raw little-endian bytes. dest, when passed, "
@@ -3186,6 +3287,72 @@ static const JanetReg capnp_cfuns[] = {
      "body, so struct-list-at then set-text or init-struct fills it."},
     {"struct-list-at", cfun_struct_list_at,
      "(capnp/struct-list-at list index)\n\nMutable struct-list element."},
+    {"struct-list-set-bool", cfun_struct_list_set_bool,
+     "(capnp/struct-list-set-bool list index bit-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-bool (capnp/struct-list-at list "
+     "index) bit-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-i8", cfun_struct_list_set_i8,
+     "(capnp/struct-list-set-i8 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-i8 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-u8", cfun_struct_list_set_u8,
+     "(capnp/struct-list-set-u8 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-u8 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-i16", cfun_struct_list_set_i16,
+     "(capnp/struct-list-set-i16 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-i16 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-u16", cfun_struct_list_set_u16,
+     "(capnp/struct-list-set-u16 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-u16 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-i32", cfun_struct_list_set_i32,
+     "(capnp/struct-list-set-i32 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-i32 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-u32", cfun_struct_list_set_u32,
+     "(capnp/struct-list-set-u32 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-u32 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-i64", cfun_struct_list_set_i64,
+     "(capnp/struct-list-set-i64 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-i64 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-u64", cfun_struct_list_set_u64,
+     "(capnp/struct-list-set-u64 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-u64 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-f32", cfun_struct_list_set_f32,
+     "(capnp/struct-list-set-f32 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-f32 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
+    {"struct-list-set-f64", cfun_struct_list_set_f64,
+     "(capnp/struct-list-set-f64 list index byte-offset value "
+     "&opt schema-default)\n\n"
+     "Same bytes and checks as (capnp/set-f64 (capnp/struct-list-at list "
+     "index) byte-offset value schema-default), without a body value per "
+     "element. Returns the list."},
     {"finish-builder", cfun_finish_builder,
      "(capnp/finish-builder builder)\n\nSerialize as a stream-framed buffer."},
     {"set-u8", cfun_set_u8,

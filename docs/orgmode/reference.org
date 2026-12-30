@@ -852,6 +852,24 @@ nil. An in-range index of a primitive list panics.
 - =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
 - =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
   A NaN element returns Janet's NaN, as =capnp/get-f64= does.
+- =capnp/list-get-field-bool= :: =(capnp/list-get-field-bool list index bit-offset &opt schema-default)=.
+- =capnp/list-get-field-i8= :: =(capnp/list-get-field-i8 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u8= :: =(capnp/list-get-field-u8 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-i16= :: =(capnp/list-get-field-i16 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u16= :: =(capnp/list-get-field-u16 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-i32= :: =(capnp/list-get-field-i32 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u32= :: =(capnp/list-get-field-u32 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-i64= :: =(capnp/list-get-field-i64 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u64= :: =(capnp/list-get-field-u64 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-f32= :: =(capnp/list-get-field-f32 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-f64= :: =(capnp/list-get-field-f64 list index byte-offset &opt schema-default)=.
+  Each returns the value of =(capnp/get-<kind> (capnp/list-getp list index)
+  offset schema-default)= without making a =capnp/ptr= for the element.
+  The checks run in the same order as that pair: the list type, a negative
+  index, an index past the end or a list =capnp/list-getp= refuses, then
+  the offset and the default. A panic names the field call. A primitive,
+  bit, or void list panics, as =capnp/list-getp= does. An aliased buffer
+  that no longer holds the message panics.
 - =capnp/list-bytes= :: =(capnp/list-bytes list &opt dest)= returns 1
   buffer of raw little-endian bytes, including a bit list. The length is
   =(count + 7) / 8= for a bit list and =count= times the element width
@@ -878,6 +896,24 @@ nil. An in-range index of a primitive list panics.
   Each element is a 0-data, 1-pointer body.
 - =capnp/struct-list-at= :: =(capnp/struct-list-at list index)=. Panics
   when =index= is past the list.
+- =capnp/struct-list-set-bool= :: =(capnp/struct-list-set-bool list index bit-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i8= :: =(capnp/struct-list-set-i8 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u8= :: =(capnp/struct-list-set-u8 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i16= :: =(capnp/struct-list-set-i16 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u16= :: =(capnp/struct-list-set-u16 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i32= :: =(capnp/struct-list-set-i32 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u32= :: =(capnp/struct-list-set-u32 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i64= :: =(capnp/struct-list-set-i64 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u64= :: =(capnp/struct-list-set-u64 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-f32= :: =(capnp/struct-list-set-f32 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-f64= :: =(capnp/struct-list-set-f64 list index byte-offset value &opt schema-default)=.
+  Each writes the bytes of =(capnp/set-<kind> (capnp/struct-list-at list
+  index) offset value schema-default)= without making a
+  =capnp/builder-ptr= for the element, and returns the list. The checks
+  run in the same order as that pair: the list type, a list from an RPC
+  fill used after the fill returned, the index, then the offset, the
+  value, the default, and the data section size. A panic names the field
+  call.
 - =capnp/finish-builder= :: =(capnp/finish-builder builder)=. Panics when
   the root was never initialized. The builder stays usable.
 - =capnp/set-u8= :: =(capnp/set-u8 body byte-offset value &opt schema-default)=.
