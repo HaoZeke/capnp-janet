@@ -1588,7 +1588,7 @@ static Janet cfun_list_get_value(int32_t argc, Janet *argv,
   uint32_t index;
   janet_arity(argc, 2, 3);
   list = get_ptr(argv, 0);
-  index = janet_getuinteger(argv, 1);
+  index = arg_uint(argv, 1);
   switch (kind) {
   case JANET_LIST_BOOL: {
     int dflt = argc > 2 ? janet_getboolean(argv, 2) : 0;

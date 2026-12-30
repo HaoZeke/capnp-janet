@@ -145,6 +145,18 @@
   (read-message (string label "/copy") frame capnp/message-from-buffer)
   (read-message (string label "/view") (buffer frame) capnp/message-view-buffer))
 
+# The primitive list getters, the same in both modes, for the base
+# comparison of their index checks.
+(let [r (capnp/root (capnp/message-view-buffer (buffer (reader-frame 1))))]
+  (each [name slot] list-slots
+    (def l (capnp/getp r slot))
+    (each kind kinds
+      (def get (cf (string "list-get-" kind)))
+      (each i [0 1 4 5 -1 -0 1.5 4294967295 4294967296 :x nil]
+        (note "prim" name kind i (outcome (fn [] (get l i))))
+        (note "prim" name kind i "d"
+              (outcome (fn [] (get l i (defaults kind)))))))))
+
 # An aliased buffer that moves keeps reading. One that shrinks panics.
 (each [label first-words] [["one" nil] ["multi" 1]]
   (def buf (buffer (reader-frame first-words)))
