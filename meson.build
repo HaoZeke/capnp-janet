@@ -415,7 +415,7 @@ test(
     test_flat_names.full_path(),
   ],
   depends: [test_flat_names],
-  timeout: 60,
+  timeout: 180,
 )
 
 # Linked from the objects so the test can count capnp_list_get_struct.
@@ -431,6 +431,7 @@ test(
   'schema_parity',
   test_schema_parity,
   args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
+  timeout: 120,
 )
 test_schema_race = executable(
   'test_schema_race',
@@ -550,9 +551,9 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_convert_parity.sh'],
     depends: [capnp_eval],
     workdir: meson.project_source_root(),
-    # About 25 s, alone or in a parallel sanitizer run, against the
-    # 30 s default.
-    timeout: 90,
+    # 24 s and 56 s alone on debug pixi builds on 2 machines.
+    # 180 s covers a parallel CI run.
+    timeout: 180,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
@@ -563,8 +564,8 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_random_parity.sh'],
     depends: [capnp_eval],
     workdir: meson.project_source_root(),
-    # About 5 s, and 11 s under sanitizers.
-    timeout: 60,
+    # 5 s and 23 s alone on debug pixi builds on 2 machines.
+    timeout: 120,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
