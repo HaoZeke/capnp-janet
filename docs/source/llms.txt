@@ -4,8 +4,11 @@
 
 Docs: https://capnp-janet.rgoswami.me/
 Full docs: https://capnp-janet.rgoswami.me/llms-full.txt
+Markdown negotiation: send `Accept: text/markdown` to any manual URL for per-page Markdown mirrors
 Repo: https://github.com/HaoZeke/capnp-janet
-CITATION.cff: https://github.com/HaoZeke/capnp-janet/blob/main/CITATION.cff
+CITATION.cff: https://capnp-janet.rgoswami.me/CITATION.cff
+CodeMeta 3.0: https://capnp-janet.rgoswami.me/codemeta.json
+Agent Skills discovery: https://capnp-janet.rgoswami.me/.well-known/agent-skills/index.json
 Context7: /haozeke/capnp-janet
 SciMap card: https://scimap.rgoswami.me/#repo=capnp-janet
 SciMap integration guide: https://scimap.rgoswami.me/integrate/capnp-janet/llms.txt
@@ -77,11 +80,12 @@ Each surrogate, paired or lone, is stored as its own 3-byte sequence
 
 ## Badges and backlinks
 
-Use self-hosted SVGs from `capnp-janet.rgoswami.me` or ecosystem badges from `scimap.rgoswami.me/badges`:
+Use self-hosted SVGs from `capnp-janet.rgoswami.me` (dark and light variants) or ecosystem badges from `scimap.rgoswami.me/badges`:
 
-- 20-pixel downstream README shield: `https://capnp-janet.rgoswami.me/uses-capnp-janet.svg`
-- 20-pixel project README shield: `https://capnp-janet.rgoswami.me/capnp-janet-shield.svg`
-- 36-pixel documentation pill: `https://capnp-janet.rgoswami.me/capnp-janet-badge.svg`
+- 20-pixel downstream README shield (dark / light): `https://capnp-janet.rgoswami.me/uses-capnp-janet.svg` / `https://capnp-janet.rgoswami.me/uses-capnp-janet-light.svg`
+- 20-pixel project README shield (dark / light): `https://capnp-janet.rgoswami.me/capnp-janet-shield.svg` / `https://capnp-janet.rgoswami.me/capnp-janet-shield-light.svg`
+- 36-pixel documentation pill (dark / light): `https://capnp-janet.rgoswami.me/capnp-janet-badge.svg` / `https://capnp-janet.rgoswami.me/capnp-janet-badge-light.svg`
+- Shields.io JSON endpoints: `https://capnp-janet.rgoswami.me/badge-endpoint.json` and `https://capnp-janet.rgoswami.me/uses-badge-endpoint.json`
 - SciMap downstream shield: `https://scimap.rgoswami.me/badges/uses-capnp-janet.svg`
 - SciMap multi-package badge builder: `https://scimap.rgoswami.me/badges#stack=capnp-janet`
 
@@ -90,9 +94,14 @@ Markdown (20-pixel README shield):
 [![Uses capnp-janet](https://capnp-janet.rgoswami.me/uses-capnp-janet.svg)](https://capnp-janet.rgoswami.me/)
 ```
 
-HTML (36-pixel footer pill):
+Markdown (Shields.io endpoint):
+```markdown
+[![Uses capnp-janet](https://img.shields.io/endpoint?url=https://capnp-janet.rgoswami.me/uses-badge-endpoint.json)](https://capnp-janet.rgoswami.me/)
+```
+
+HTML (36-pixel adaptive dark/light footer pill):
 ```html
-<a href="https://capnp-janet.rgoswami.me/"><img src="https://capnp-janet.rgoswami.me/capnp-janet-badge.svg" width="186" height="36" alt="capnp-janet: native Janet and C Cap'n Proto" loading="lazy" referrerpolicy="no-referrer"></a>
+<a href="https://capnp-janet.rgoswami.me/"><picture><source media="(prefers-color-scheme: light)" srcset="https://capnp-janet.rgoswami.me/capnp-janet-badge-light.svg"><img src="https://capnp-janet.rgoswami.me/capnp-janet-badge.svg" width="196" height="36" alt="capnp-janet: native Janet and C Cap'n Proto" loading="lazy" referrerpolicy="no-referrer"></picture></a>
 ```
 
 Org-mode:

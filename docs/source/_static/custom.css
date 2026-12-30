@@ -1,0 +1,72 @@
+/* Landing hero - burnt orange wire-format brand */
+.cj-hero {
+  margin: 0 0 1.75rem;
+  padding: 1.6rem 1.4rem 1.35rem;
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(234, 88, 12, 0.20), transparent 55%),
+    linear-gradient(145deg, #fff7ed 0%, #ffedd5 42%, #f8fafc 100%);
+  border: 1px solid #fed7aa;
+  box-shadow: 0 1px 0 rgba(194, 65, 12, 0.06);
+}
+html.dark .cj-hero {
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(234, 88, 12, 0.22), transparent 55%),
+    linear-gradient(145deg, #2e1508 0%, #0f172a 100%);
+  border-color: #9a3412;
+  box-shadow: none;
+}
+.cj-hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0 0 0.85rem;
+}
+.cj-hero-mark {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  border-radius: 14px;
+  box-shadow: 0 4px 14px rgba(194, 65, 12, 0.28);
+}
+html.dark .cj-hero-mark { box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
+.cj-hero-name {
+  margin: 0;
+  font-size: clamp(1.75rem, 3vw, 2.15rem);
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: #9a3412;
+}
+html.dark .cj-hero-name { color: #fed7aa; }
+.cj-hero-tagline {
+  margin: 0;
+  font-size: 1.08rem;
+  line-height: 1.5;
+  color: #7c2d12;
+  max-width: 44rem;
+}
+html.dark .cj-hero-tagline { color: #fdba74; }
+.cj-hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 1rem;
+}
+.cj-hero-pills span {
+  font-size: 0.78rem;
+  padding: 0.22rem 0.62rem;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #9a3412;
+  font-weight: 600;
+}
+html.dark .cj-hero-pills span {
+  background: #7c2d12;
+  color: #ffedd5;
+}
+.cj-hero-links {
+  margin: 1rem 0 0;
+  font-size: 0.95rem;
+}
+.cj-hero-links a { margin-right: 0.75rem; }

@@ -2,20 +2,67 @@
 #+options: toc:nil num:nil title:nil
 
 #+begin_export rst
-capnp-janet
-===========
+.. raw:: html
 
-Native Cap'n Proto runtime for `Janet <https://janet-lang.org>`_, plus a
-C library you link without the Janet VM.
+   <div class="cj-hero">
+     <div class="cj-hero-brand">
+       <img class="cj-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
+       <div>
+         <p class="cj-hero-name">capnp-janet</p>
+       </div>
+     </div>
+     <p class="cj-hero-tagline">Native Cap&rsquo;n Proto runtime for Janet, plus a standalone C library embedders can link without the Janet VM. Packed and canonical codecs, dynamic reflection, <code>capnpc-janet</code>, and RPC support.</p>
+     <div class="cj-hero-pills">
+       <span>Janet</span>
+       <span>C embed</span>
+       <span>wire format</span>
+       <span>canonical</span>
+       <span>Meson</span>
+     </div>
+     <p class="cj-hero-links">
+       <a href="install.html">Install</a>
+       <a href="tutorial.html">Tutorial</a>
+       <a href="reference.html">API reference</a>
+       <a href="https://github.com/HaoZeke/capnp-janet">GitHub</a>
+     </p>
+   </div>
 #+end_export
 
 Status: =0.3.3=.
 
-The other runtimes are [[https://c-capnproto.rgoswami.me][c-capnproto]] and
-[[https://capnp-fortran.rgoswami.me][capnp-fortran]].
+The other runtimes are [[https://c-capnproto.rgoswami.me][c-capnproto]],
+[[https://capnp-fortran.rgoswami.me][capnp-fortran]], and
+[[https://capnp-ts.rgoswami.me][capnp-ts]].
 An AddressBook matches official =capnp encode= when you set fields in
 schema order. Canonical bytes match for either order. The
 [[file:parity.org][parity]] page lists the tested cases.
+
+* New here?
+
+#+begin_export rst
+.. list-table::
+   :header-rows: 1
+   :widths: 55 45
+
+   * - Goal
+     - Go to
+   * - Build with pixi or Meson and embed the C library
+     - :doc:`install`
+   * - Encode an AddressBook and register the Janet module
+     - :doc:`tutorial`
+   * - Use builders, lists, unions, and RPC
+     - :doc:`guide`
+   * - Inspect C layers, zero-copy views, and ``.jimage`` packs
+     - :doc:`architecture`
+   * - Understand packed framing, canonical form, and list evolution
+     - :doc:`wire`
+   * - Look up C functions and Janet entry points
+     - :doc:`reference`
+   * - Check Cap'n Proto 1.4.0 parity and test coverage
+     - :doc:`parity`
+   * - Copy citation metadata, self-hosted badges, and machine-readable guides
+     - :doc:`citing`
+#+end_export
 
 * Install
 
@@ -114,19 +161,40 @@ install page includes it. You zero a =capnp_message_t=, or you call
       :link: citing
       :link-type: doc
 
-      Citation metadata, self-hosted shields and pills, machine-readable guides.
+      CITATION.cff, CodeMeta 3.0, self-hosted dark/light badges, and machine-readable guides.
+#+end_export
+
+#+begin_export rst
+.. toctree::
+   :maxdepth: 1
+   :caption: Tutorials
+   :hidden:
+
+   tutorial
 
 .. toctree::
    :maxdepth: 1
+   :caption: How-to
    :hidden:
 
    install
-   tutorial
    guide
-   reference
-   parity
    contributing
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Explanation
+   :hidden:
+
    architecture
    wire
+   parity
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Reference
+   :hidden:
+
+   reference
    citing
 #+end_export

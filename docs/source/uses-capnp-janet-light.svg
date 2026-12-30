@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="121" height="20" viewBox="0 0 121 20" role="img" aria-labelledby="shield-title">
+  <title id="shield-title">Uses capnp-janet</title>
+  <clipPath id="r">
+    <rect width="121" height="20" rx="3" fill="#fff"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="39" height="20" fill="#ffedd5"/>
+    <rect x="39" width="82" height="20" fill="#c2410c"/>
+  </g>
+  <rect x=".5" y=".5" width="120" height="19" rx="2.5" fill="none" stroke="#fdba74" stroke-width="1"/>
+  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text x="19.5" y="14" fill="#2e1508">uses</text>
+    <text x="80.0" y="14" fill="#fff">capnp-janet</text>
+  </g>
+</svg>
