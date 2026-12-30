@@ -3340,8 +3340,6 @@ void capnp_janet_env(JanetTable *env) { capnp_janet_register(env); }
  * entry binds bare names; call sites stay at capnp/build-message. */
 JANET_MODULE_ENTRY(JanetTable *env) {
   janet_cfuns(env, "capnp", capnp_cfuns);
-  /* Registrar temporaries are dead once the bindings are in env. */
-  janet_collect();
 }
 
 void capnp_janet_lookup_into(JanetTable *lookup) {

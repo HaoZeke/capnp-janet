@@ -56,6 +56,11 @@ jobs:
           pixi run -e janet -- meson setup build-janet -Djanet=enabled
           pixi run -e janet -- meson compile -C build-janet
           test -f build-janet/capnp.so
+      - name: (native path) with one argument
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet native_load --print-errorlogs | tee /tmp/native-load.txt
+          grep -E 'native_load[[:space:]]+OK' /tmp/native-load.txt
       - name: generated builders execute through the native module
         run: |
           CAPNP_JANET_BUILD="$PWD/build-janet" \
