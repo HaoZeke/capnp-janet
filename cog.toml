@@ -13,6 +13,13 @@ pre_bump_hooks = [
   "sed -i 's/^release = \"[^\"]*\"/release = \"{{version}}\"/' docs/source/conf.py",
   "sed -i 's/^\\*\\*Status:\\*\\* `[^`]*`/**Status:** `{{version}}`/' README.md",
   "sed -i 's/Status: =[^=]*=\\./Status: ={{version}}=./' docs/orgmode/index.org",
+  "sed -i -E '/^[[:space:]]*GIT_TAG/s/v[0-9]+\\.[0-9]+\\.[0-9]+/v{{version}}/' docs/orgmode/install.org",
+  "sed -i -E '/use tag =v/s/v[0-9]+\\.[0-9]+\\.[0-9]+/v{{version}}/' docs/orgmode/install.org",
+  "sed -i -E 's/(version = \\{)[0-9]+\\.[0-9]+\\.[0-9]+\\}/\\1{{version}}}/' docs/orgmode/citing.org docs/source/llms.txt docs/source/llms-full.txt",
+  "sed -i -E 's/^version: .*/version: {{version}}/' CITATION.cff",
+  "sed -i -E 's/^date-released: .*/date-released: \"'$(date +%Y-%m-%d)'\"/' CITATION.cff",
+  "sed -i -E 's/\"version\": \"[0-9]+\\.[0-9]+\\.[0-9]+\"/\"version\": \"{{version}}\"/' codemeta.json",
+  "sed -i -E 's/\"message\": \"capnp-janet v[0-9]+\\.[0-9]+\\.[0-9]+\"/\"message\": \"capnp-janet v{{version}}\"/' docs/source/badge-endpoint.json",
   "towncrier build --version {{version}} --date $(date +%Y-%m-%d) --yes",
   "python3 scripts/release_notes.py {{version}} > /dev/null",
 ]

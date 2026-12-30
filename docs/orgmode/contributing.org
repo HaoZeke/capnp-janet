@@ -90,8 +90,14 @@ The version is =VERSION.txt=. =docs/source/conf.py= carries the same
 string in =release=. =towncrier.toml= carries it too. =cog bump --auto=
 on =main= runs the hooks in =cog.toml=. The hooks write =VERSION.txt=,
 =towncrier.toml=, =docs/source/conf.py=, the status line in =README.md=,
-and the status line in =docs/orgmode/index.org=. They then run
-=towncrier build=. Cocogitto commits and tags =v<version>=. A tag push
+and the status line in =docs/orgmode/index.org=.
+They also write the FetchContent tag in =docs/orgmode/install.org=.
+They write the version in =CITATION.cff=, =docs/orgmode/citing.org=,
+=docs/source/llms.txt=, =docs/source/llms-full.txt=, and =codemeta.json=.
+They write the message in =docs/source/badge-endpoint.json= and the release date in =CITATION.cff=.
+The discovery metadata and the built badge endpoint use the =release= variable from =docs/source/conf.py=.
+The badge images and =docs/source/uses-badge-endpoint.json= carry no release version.
+The hooks then run =towncrier build=. Cocogitto commits and tags =v<version>=. A tag push
 runs =.github/workflows/release.yml=, which extracts that version's
 changelog section with =scripts/release_notes.py= and publishes it. A
 tag that contains a hyphen is a prerelease.
