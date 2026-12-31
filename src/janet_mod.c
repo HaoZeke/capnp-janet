@@ -956,6 +956,8 @@ static Janet cfun_list_get_text(int32_t argc, Janet *argv) {
   size_t n = 0;
   if (capnp_list_get_text(&p->ptr, (uint32_t)idx, &s, &n) != CAPNP_OK)
     janet_panicf("capnp/list-get-text: error");
+  if (n > INT32_MAX)
+    janet_panic("capnp/list-get-text: value exceeds Janet's string limit");
   return janet_stringv((const uint8_t *)s, (int32_t)n);
 }
 
@@ -978,6 +980,20 @@ static uint16_t get_word_count(const Janet *argv, int32_t n,
   if (value < 0 || value > UINT16_MAX)
     janet_panicf("%s: word count out of range", where);
   return (uint16_t)value;
+}
+
+static uint16_t get_u16_arg(const Janet *argv, int32_t n, const char *where,
+                            const char *what) {
+  if (!janet_checkuint16(argv[n]))
+    janet_panicf("%s: %s out of range, got %v", where, what, argv[n]);
+  return (uint16_t)janet_unwrap_number(argv[n]);
+}
+
+static uint32_t get_u32_arg(const Janet *argv, int32_t n, const char *where,
+                            const char *what) {
+  if (!janet_checkuint(argv[n]))
+    janet_panicf("%s: %s out of range, got %v", where, what, argv[n]);
+  return (uint32_t)janet_unwrap_number(argv[n]);
 }
 
 static void require_data_range(const capnp_builder_ptr_wrap *p,
@@ -1872,17 +1888,20 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
     const uint8_t *kind = janet_unwrap_keyword(tup[0]);
     if (!janet_checktype(tup[1], JANET_NUMBER))
       janet_panic("capnp/build-message: field offset must be number");
-    int32_t off = janet_unwrap_integer(tup[1]);
+    if (!janet_checkint(tup[1]))
+      janet_panicf("capnp/build-message: field offset out of range, got %v",
+                   tup[1]);
+    int32_t off = (int32_t)janet_unwrap_number(tup[1]);
     if (off < 0)
       janet_panic("capnp/build-message: negative offset");
 
     if (strcmp((const char *)kind, "u16") == 0) {
-      int32_t v = janet_unwrap_integer(tup[2]);
-      if (capnp_builder_set_u16(&body, (uint32_t)off, (uint16_t)v))
+      uint16_t v = get_u16_arg(tup, 2, "capnp/build-message", "u16 value");
+      if (capnp_builder_set_u16(&body, (uint32_t)off, v))
         janet_panic("capnp/build-message: set-u16 failed");
     } else if (strcmp((const char *)kind, "u32") == 0) {
-      int32_t v = janet_unwrap_integer(tup[2]);
-      if (capnp_builder_set_u32(&body, (uint32_t)off, (uint32_t)v))
+      uint32_t v = get_u32_arg(tup, 2, "capnp/build-message", "u32 value");
+      if (capnp_builder_set_u32(&body, (uint32_t)off, v))
         janet_panic("capnp/build-message: set-u32 failed");
     } else if (strcmp((const char *)kind, "u64") == 0) {
       uint64_t v = janet_getuinteger64(&tup[2], 0);
@@ -2448,11 +2467,11 @@ static Janet cfun_rpc_call(int32_t argc, Janet *argv) {
   rpc_fill fill;
   janet_arity(argc, 6, 7);
   memset(&fill, 0, sizeof(fill));
-  cap = (uint32_t)janet_getinteger(argv, 1);
+  cap = get_u32_arg(argv, 1, "capnp/rpc-call", "capability id");
   iface = janet_getuinteger64(argv, 2);
-  method = (uint16_t)janet_getinteger(argv, 3);
-  dwords = (uint16_t)janet_getinteger(argv, 4);
-  pwords = (uint16_t)janet_getinteger(argv, 5);
+  method = get_u16_arg(argv, 3, "capnp/rpc-call", "method id");
+  dwords = get_word_count(argv, 4, "capnp/rpc-call");
+  pwords = get_word_count(argv, 5, "capnp/rpc-call");
   fill.fill = argc == 7 ? argv[6] : janet_wrap_nil();
   fill.dwords = dwords;
   fill.pwords = pwords;
@@ -2471,14 +2490,16 @@ static Janet cfun_rpc_answered(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   janet_fixarity(argc, 2);
   return janet_wrap_boolean(
-      capnp_rpc_is_answered(&w->conn, (uint32_t)janet_getinteger(argv, 1)));
+      capnp_rpc_is_answered(&w->conn, get_u32_arg(argv, 1, "capnp/rpc-answered?",
+                                                   "question id")));
 }
 
 static Janet cfun_rpc_failed(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   janet_fixarity(argc, 2);
   return janet_wrap_boolean(
-      capnp_rpc_is_failed(&w->conn, (uint32_t)janet_getinteger(argv, 1)));
+      capnp_rpc_is_failed(&w->conn, get_u32_arg(argv, 1, "capnp/rpc-failed?",
+                                                 "question id")));
 }
 
 static Janet cfun_rpc_answer(int32_t argc, Janet *argv) {
@@ -2486,11 +2507,13 @@ static Janet cfun_rpc_answer(int32_t argc, Janet *argv) {
   capnp_msg_wrap *msg;
   capnp_ptr_t content;
   Janet msg_abs;
+  uint32_t qid;
   janet_fixarity(argc, 2);
+  qid = get_u32_arg(argv, 1, "capnp/rpc-answer", "question id");
   msg = janet_abstract(&msg_type, sizeof(*msg));
   memset(msg, 0, sizeof(*msg));
-  if (capnp_rpc_answer_content(&w->conn, (uint32_t)janet_getinteger(argv, 1),
-                               &msg->msg, &content) != CAPNP_OK)
+  if (capnp_rpc_answer_content(&w->conn, qid, &msg->msg, &content) !=
+      CAPNP_OK)
     janet_panic("capnp/rpc-answer: no results");
   msg_abs = janet_wrap_abstract(msg);
   return make_ptr(msg_abs, &content);
@@ -2499,7 +2522,8 @@ static Janet cfun_rpc_answer(int32_t argc, Janet *argv) {
 static Janet cfun_rpc_finish(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   janet_fixarity(argc, 2);
-  if (capnp_rpc_send_finish(&w->conn, (uint32_t)janet_getinteger(argv, 1)) != 0)
+  if (capnp_rpc_send_finish(&w->conn, get_u32_arg(argv, 1, "capnp/rpc-finish",
+                                                   "question id")) != 0)
     janet_panic("capnp/rpc-finish: send failed");
   return janet_wrap_nil();
 }
@@ -2958,7 +2982,7 @@ static Janet cfun_rpc_listen_tcp(int32_t argc, Janet *argv) {
   rpc_listen_wrap *w;
   janet_fixarity(argc, 2);
   host = janet_getcstring(argv, 0);
-  port = (uint16_t)janet_getinteger(argv, 1);
+  port = get_u16_arg(argv, 1, "capnp/rpc-listen-tcp", "port");
   if (capnp_listen_tcp(host, port, &fd, &bound) != CAPNP_OK)
     janet_panic("capnp/rpc-listen-tcp: bind failed");
   w = janet_abstract(&listen_type, sizeof(*w));
@@ -3013,9 +3037,12 @@ static Janet dial_conn(int fd) {
 
 static Janet cfun_rpc_dial_tcp(int32_t argc, Janet *argv) {
   int fd = -1;
+  const char *host;
+  uint16_t port;
   janet_fixarity(argc, 2);
-  if (capnp_dial_tcp(janet_getcstring(argv, 0),
-                     (uint16_t)janet_getinteger(argv, 1), &fd) != CAPNP_OK)
+  host = janet_getcstring(argv, 0);
+  port = get_u16_arg(argv, 1, "capnp/rpc-dial-tcp", "port");
+  if (capnp_dial_tcp(host, port, &fd) != CAPNP_OK)
     janet_panic("capnp/rpc-dial-tcp: connect failed");
   return dial_conn(fd);
 }
@@ -3062,7 +3089,8 @@ static Janet cfun_rpc_answer_cap(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   int id;
   janet_fixarity(argc, 2);
-  id = capnp_rpc_answer_cap_id(&w->conn, (uint32_t)janet_getinteger(argv, 1));
+  id = capnp_rpc_answer_cap_id(
+      &w->conn, get_u32_arg(argv, 1, "capnp/rpc-answer-cap", "question id"));
   if (id < 0)
     janet_panic("capnp/rpc-answer-cap: no capability");
   return janet_wrap_number((double)id);
@@ -3088,19 +3116,23 @@ static Janet cfun_rpc_stream_send(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   rpc_stream_wrap *s = janet_getabstract(argv, 1, &stream_type);
   rpc_fill fill;
+  uint32_t cap;
+  uint64_t iface;
+  uint16_t method;
   int rc;
   janet_arity(argc, 7, 8);
   memset(&fill, 0, sizeof(fill));
-  fill.dwords = (uint16_t)janet_getinteger(argv, 5);
-  fill.pwords = (uint16_t)janet_getinteger(argv, 6);
+  cap = get_u32_arg(argv, 2, "capnp/rpc-stream-send", "capability id");
+  iface = janet_getuinteger64(argv, 3);
+  method = get_u16_arg(argv, 4, "capnp/rpc-stream-send", "method id");
+  fill.dwords = get_word_count(argv, 5, "capnp/rpc-stream-send");
+  fill.pwords = get_word_count(argv, 6, "capnp/rpc-stream-send");
   fill.fill = argc == 8 ? argv[7] : janet_wrap_nil();
   if (argc == 8)
     require_fill(argv[7]);
-  rc = capnp_rpc_stream_send(&w->conn, &s->stream,
-                             (uint32_t)janet_getinteger(argv, 2),
-                             janet_getuinteger64(argv, 3),
-                             (uint16_t)janet_getinteger(argv, 4), fill.dwords,
-                             fill.pwords, argc == 8 ? rpc_fill_cb : NULL,
+  rc = capnp_rpc_stream_send(&w->conn, &s->stream, cap, iface, method,
+                             fill.dwords, fill.pwords,
+                             argc == 8 ? rpc_fill_cb : NULL,
                              argc == 8 ? &fill : NULL);
   raise_fill(&fill);
   if (rc)
