@@ -198,7 +198,7 @@ int capnp_read_frame(int fd, uint8_t *buf, size_t cap, size_t *out_len) {
   rc = read_table(fd, buf, cap, &table_bytes, &total_words);
   if (rc)
     return rc;
-  if ((size_t)table_bytes + (size_t)total_words * 8 > cap)
+  if (total_words > (cap - table_bytes) / 8)
     return CAPNP_ERR_BOUNDS;
   if (total_words &&
       read_full(fd, buf + table_bytes, (size_t)total_words * 8))

@@ -672,6 +672,26 @@ static void test_frame_segment_limit(void) {
   }
 }
 
+/* Words that a 32-bit size_t times 8, plus the 8 byte table, wraps to
+ * 0 or 8 bytes. Each is refused before the body is read. */
+static void test_frame_size_overflow(void) {
+  static const uint32_t cases[] = {0x1FFFFFFFu, 0x20000000u, 0xFFFFFFFFu};
+  size_t i;
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    uint8_t head[8], buf[64];
+    size_t n = 0;
+    int sv[2], rc;
+    capnp_store_le32(head, 0);
+    capnp_store_le32(head + 4, cases[i]);
+    check(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "overflow socketpair");
+    check(capnp_write_all(sv[0], head, 8) == CAPNP_OK, "overflow header");
+    close(sv[0]);
+    rc = capnp_read_frame(sv[1], buf, sizeof(buf), &n);
+    check(rc == CAPNP_ERR_BOUNDS, "oversized frame refused");
+    close(sv[1]);
+  }
+}
+
 /* C++ RPC refuses a frame of more than 8388608 words, counting the
  * segment table, before it reads the body. A one-segment frame of
  * 8388607 words is in range, so the reader waits for the body and here
@@ -2616,6 +2636,7 @@ int main(int argc, char **argv) {
   test_ipv4_literal();
   test_frame_little_endian();
   test_frame_segment_limit();
+  test_frame_size_overflow();
   test_frame_alloc_limit();
   test_link_framing_aborts();
   test_link_pointer_aborts();
