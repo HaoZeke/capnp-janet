@@ -18,6 +18,15 @@
  */
 CAPNP_JANET_EXPORT int capnp_canonicalize(const capnp_message_t *m, uint8_t **out, size_t *out_len);
 
+/*
+ * MessageReader::isCanonical. *out is 1 when segment 0 holds the root in
+ * canonical form and nothing else, and segment 1 is absent or empty.
+ * Reads charge m's traversal_left and check its depth_limit on a copy,
+ * so m is not changed. A read that C++ throws on returns its error code,
+ * and *out stays 0.
+ */
+CAPNP_JANET_EXPORT int capnp_message_is_canonical(const capnp_message_t *m, int *out);
+
 /* Stream-framed single-segment form of the canonical message (for roundtrip). */
 CAPNP_JANET_EXPORT int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out,
                               size_t *out_len);

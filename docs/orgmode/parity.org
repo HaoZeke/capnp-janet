@@ -48,7 +48,7 @@ RPC: https://capnproto.org/rpc
 | Stream framing | supported | Segment table plus padding. =capnp_read_frame= rejects 512 or more segments. =capnp_message_from_flat= accepts a larger table | =segment_table=, =transport=, =flat_root= |
 | Multi-segment messages | supported | Builder and reader. =capnp_message_copy_flat= too | =multiseg= |
 | Packing | supported | Gives the same bytes as C++ 1.6.1 =capnp convert binary:packed=. The =0xFF= run is included | =packed= |
-| Canonical form | partial | When both calls return, the bytes match. A zero-size struct uses offset -1. The rows are under Canonical bytes. | =canonical= and =differential=. The limit rows are =doc_bounds= |
+| Canonical form | supported | =capnp_canonicalize= is =AnyStruct::canonicalize= of =getRoot<AnyStruct>()=. =capnp_message_is_canonical= is =MessageReader::isCanonical=. A zero-size struct uses offset -1. The rows are under Canonical bytes. | =canonical=, =differential=, =list_depth=. The limit rows are =doc_bounds= |
 | Schema evolution, structs | supported | Reads past the data or pointer section return the default | =addressbook=, =robust= |
 | List upgrade and downgrade | partial | 1-byte through 8-byte lists and pointer lists upgrade. Void upgrades to an empty struct. =List(Void)= upgrades to an empty struct. Composite field =@0= downgrades to a primitive or to text. Bit-list element =i= starts at byte =i/8=. =capnp_get_struct_list= returns =CAPNP_ERR_KIND= for a bit list. Other width pairs return the default or =CAPNP_ERR_KIND=. The wire page has the call table. | =list_evolution= |
 | Traversal limit | supported | Default 8 Mi words. The counter decreases across reads on 1 message | =robust=, =flat_root=, =rpc_traversal= |
@@ -57,6 +57,19 @@ RPC: https://capnproto.org/rpc
 | Scalar builder offsets | supported | A store past the struct data section writes the bytes while that address stays inside the segment. C++ 1.6.1 =StructBuilder::setDataField= writes those bytes too. An offset outside the segment returns =CAPNP_ERR_BOUNDS= | =doc_bounds= |
 
 ** Canonical bytes
+
+=test/canonical_oracle.inc= holds the results of C++ 1.6.1
+=getRoot<AnyStruct>().canonicalize()= and =MessageReader::isCanonical()=
+on the messages in =test/canonical_cases.txt=, at the traversal and
+nesting limit of each case. =scripts/gen-canonical-oracle.sh= writes it.
+=capnp_canonicalize= returns those bytes. =capnp_message_is_canonical=
+returns the same answer. Where C++ throws, both return an error code.
+A far pointer to a missing segment, a capability, an unknown pointer
+kind, and a far landing pad that is not followed return
+=CAPNP_ERR_KIND=.
+=MessageReader::isCanonical= reads the last pointer of each struct with
+=isNull()=, which follows far pointers. That read charges the landing
+pad and throws on a bad pad. =capnp_message_is_canonical= does the same.
 
 When =capnp_canonicalize= returns 0 and C++ 1.6.1
 =AnyStruct::canonicalize= returns, the bytes match. A zero-size struct

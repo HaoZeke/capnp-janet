@@ -665,6 +665,246 @@ int capnp_canonicalize(const capnp_message_t *m, uint8_t **out,
   return canonicalize_root(&root, out, out_len);
 }
 
+static int ic_resolved(const capnp_ptr_t *o, size_t at, uint64_t w,
+                       size_t *head, int *ok);
+
+/* PointerReader::isCanonical of the word at `at` in o's segment. A far
+ * or other pointer is not positional and is not read. `get` resolves
+ * the word, so a struct field and a pointer-list element each charge
+ * and check nesting as their C++ readers do. */
+static int ic_slot(const capnp_ptr_t *holder, uint32_t idx, int list,
+                   size_t at, size_t *head, int *ok) {
+  capnp_ptr_t o;
+  uint64_t w = seg_load(holder->msg, holder->seg, at);
+  int rc;
+  if (w == 0) {
+    *ok = 1;
+    return CAPNP_OK;
+  }
+  if (capnp_wp_kind(w) != CAPNP_WK_STRUCT &&
+      capnp_wp_kind(w) != CAPNP_WK_LIST) {
+    *ok = 0;
+    return CAPNP_OK;
+  }
+  rc = list ? capnp_list_getp(holder, idx, &o)
+            : capnp_getp(holder, (uint16_t)idx, &o);
+  if (rc)
+    return rc;
+  return ic_resolved(&o, at, w, head, ok);
+}
+
+static int ic_charge(capnp_message_t *m, uint64_t words) {
+  if (words > m->traversal_left) {
+    capnp_load_set(m, CAPNP_FAULT_TRAVERSAL, 0, 0, 0);
+    return CAPNP_ERR_TRAVERSAL;
+  }
+  m->traversal_left -= words;
+  return CAPNP_OK;
+}
+
+/* getPointerType throws on a far that lands on a far, and on an OTHER
+ * pointer that is not a capability. */
+static int ic_kind_ok(uint64_t w) {
+  if (capnp_wp_kind(w) == CAPNP_WK_FAR)
+    return 0;
+  return capnp_wp_kind(w) != CAPNP_WK_CAP || (uint32_t)w == CAPNP_WK_CAP;
+}
+
+/* !PointerReader::isNull() for the word at `at`. getPointerType follows
+ * far pointers, so a far charges its landing pad and can fail, and an
+ * unknown pointer kind fails. Anything else that is not 0 is non-null. */
+static int ic_nonnull(capnp_message_t *m, uint32_t seg, size_t at,
+                      int *nonnull) {
+  uint64_t w = seg_load(m, seg, at);
+  *nonnull = w != 0;
+  if (w == 0)
+    return CAPNP_OK;
+  if (capnp_wp_kind(w) == CAPNP_WK_FAR) {
+    uint32_t tseg = capnp_wp_far_seg(w);
+    size_t off = capnp_wp_far_off(w);
+    size_t pad = capnp_wp_far_two(w) ? 2u : 1u;
+    uint64_t land;
+    int rc;
+    if ((rc = capnp_far_seg(m, tseg)))
+      return rc;
+    if (off > m->segs[tseg].words || pad > m->segs[tseg].words - off)
+      return CAPNP_ERR_BOUNDS;
+    if ((rc = ic_charge(m, pad)))
+      return rc;
+    land = seg_load(m, tseg, off);
+    if (pad == 2u) {
+      if ((rc = capnp_far_seg(m, capnp_wp_far_seg(land))))
+        return rc;
+      if (capnp_wp_kind(land) != CAPNP_WK_FAR)
+        return CAPNP_ERR_KIND;
+      land = seg_load(m, tseg, off + 1u);
+    }
+    w = land;
+  }
+  return ic_kind_ok(w) ? CAPNP_OK : CAPNP_ERR_KIND;
+}
+
+/* StructReader::isCanonical. Every pointer is checked before the caller
+ * looks at the truncation flags. */
+static int ic_struct(const capnp_ptr_t *s, size_t *head, size_t *ptr_head,
+                     int *ok, int *dtrunc, int *ptrunc) {
+  int k, rc;
+  *ok = 0;
+  if (s->word != *head || s->data_bits != 0)
+    return CAPNP_OK;
+  *dtrunc = s->dwords == 0 ||
+            seg_load(s->msg, s->seg, s->word + s->dwords - 1u) != 0;
+  *ptrunc = 1;
+  if (s->pwords != 0) {
+    size_t last = s->word + s->dwords + (size_t)s->pwords - 1u;
+    rc = ic_nonnull(s->msg, s->seg, last, ptrunc);
+    if (rc)
+      return rc;
+  }
+  *head += (size_t)s->dwords + s->pwords;
+  for (k = 0; k < s->pwords; k++) {
+    int cok;
+    rc = ic_slot(s, (uint32_t)k, 0, s->word + s->dwords + (size_t)k, ptr_head,
+                 &cok);
+    if (rc)
+      return rc;
+    if (!cok)
+      return CAPNP_OK;
+  }
+  *ok = 1;
+  return CAPNP_OK;
+}
+
+/* ListReader::isCanonical. `w` is the list pointer word. */
+static int ic_list(const capnp_ptr_t *l, uint64_t w, size_t *head, int *ok) {
+  uint32_t i;
+  int rc;
+  *ok = 0;
+  if (l->esize == CAPNP_SZ_COMPOSITE) {
+    uint64_t elem = (uint64_t)l->dwords + l->pwords;
+    uint64_t total = (uint64_t)l->count * elem;
+    size_t list_end, ptr_head;
+    int ldt = 0, lpt = 0;
+    *head += 1;
+    if (l->word != *head || total != capnp_wp_list_count(w))
+      return CAPNP_OK;
+    if (elem == 0) {
+      *ok = 1;
+      return CAPNP_OK;
+    }
+    list_end = *head + (size_t)total;
+    ptr_head = list_end;
+    for (i = 0; i < l->count; i++) {
+      capnp_ptr_t el;
+      int eok, dt = 0, pt = 0;
+      rc = capnp_list_get_struct(l, i, &el);
+      if (rc)
+        return rc;
+      rc = ic_struct(&el, head, &ptr_head, &eok, &dt, &pt);
+      if (rc || !eok)
+        return rc;
+      ldt |= dt;
+      lpt |= pt;
+    }
+    *head = ptr_head;
+    *ok = ldt && lpt;
+    return CAPNP_OK;
+  }
+  if (l->word != *head)
+    return CAPNP_OK;
+  if (l->esize == CAPNP_SZ_PTR) {
+    *head += l->count;
+    for (i = 0; i < l->count; i++) {
+      int eok;
+      rc = ic_slot(l, i, 1, l->word + i, head, &eok);
+      if (rc || !eok)
+        return rc;
+    }
+    *ok = 1;
+    return CAPNP_OK;
+  }
+  {
+    static const uint8_t bits_of[] = {0, 1, 8, 16, 32, 64};
+    uint64_t bits, nbytes, nwords, b;
+    const uint8_t *p;
+    if (l->esize < CAPNP_SZ_VOID || l->esize > CAPNP_SZ_EIGHT)
+      return CAPNP_OK;
+    bits = (uint64_t)l->count * bits_of[l->esize];
+    nbytes = bits / 8u;
+    nwords = (bits + 63u) / 64u;
+    p = l->msg->segs[l->seg].data + l->word * CAPNP_WORD_BYTES;
+    b = nbytes;
+    if (bits % 8u) {
+      if (p[b] & (uint8_t)~((1u << (bits % 8u)) - 1u))
+        return CAPNP_OK;
+      b++;
+    }
+    for (; b < nwords * CAPNP_WORD_BYTES; b++)
+      if (p[b] != 0)
+        return CAPNP_OK;
+    *head += (size_t)nwords;
+    *ok = 1;
+    return CAPNP_OK;
+  }
+}
+
+static int ic_resolved(const capnp_ptr_t *o, size_t at, uint64_t w,
+                       size_t *head, int *ok) {
+  if (o->kind == CAPNP_PK_STRUCT) {
+    int rc, dt = 0, pt = 0;
+    if (o->dwords == 0 && o->pwords == 0) {
+      *ok = o->seg == 0 && o->word == at;
+      return CAPNP_OK;
+    }
+    rc = ic_struct(o, head, head, ok, &dt, &pt);
+    if (rc)
+      return rc;
+    *ok = *ok && dt && pt;
+    return CAPNP_OK;
+  }
+  if (o->kind == CAPNP_PK_LIST)
+    return ic_list(o, w, head, ok);
+  *ok = o->kind == CAPNP_PK_NULL;
+  return CAPNP_OK;
+}
+
+int capnp_message_is_canonical(const capnp_message_t *m, int *out) {
+  capnp_message_t mut;
+  capnp_ptr_t holder;
+  size_t head = 1;
+  int ok = 0, rc;
+
+  if (!m || !out)
+    return CAPNP_ERR_ARG;
+  *out = 0;
+  /* ReaderArena::tryGetSegment is null for an empty segment, so an
+   * empty segment 0 is not canonical and an empty segment 1 is no
+   * second segment. Later segments are not looked at. */
+  if (m->nsegs == 0 || m->segs[0].words == 0 || !m->segs[0].data)
+    return CAPNP_OK;
+  if (m->nsegs > 1 && m->segs[1].words != 0)
+    return CAPNP_OK;
+  mut = *m;
+  mut.owned = NULL;
+  mut.ready = 0;
+  /* PointerReader::getRoot bounds-checks the 1 root word. */
+  if (mut.traversal_left < 1) {
+    capnp_load_set(&mut, CAPNP_FAULT_TRAVERSAL, 0, 0, 0);
+    return CAPNP_ERR_TRAVERSAL;
+  }
+  mut.traversal_left -= 1;
+  memset(&holder, 0, sizeof holder);
+  holder.msg = &mut;
+  holder.kind = CAPNP_PK_STRUCT;
+  holder.pwords = 1;
+  holder.depth_left = mut.depth_limit;
+  rc = ic_slot(&holder, 0, 0, 0, &head, &ok);
+  if (rc)
+    return rc;
+  *out = ok && head == mut.segs[0].words;
+  return CAPNP_OK;
+}
+
 int capnp_copy_ptr_segment(const capnp_ptr_t *src, int keep_size,
                            uint8_t **out, size_t *out_len) {
   int rc;

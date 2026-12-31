@@ -122,3 +122,7 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_struct_list_view_get_bool
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_message_is_canonical

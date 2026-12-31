@@ -462,6 +462,11 @@ page.
   The root is read as =getRoot<AnyStruct>()= reads it. A null root gives
   the zero-size struct. A list or capability root returns =CAPNP_ERR_KIND=.
 - =capnp_canonicalize_framed= :: =int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+- =capnp_message_is_canonical= :: =int capnp_message_is_canonical(const capnp_message_t *m, int *out)=.
+  This is =MessageReader::isCanonical=. =*out= is 1 when segment 0 holds
+  the root in canonical form and no other words, and segment 1 is absent
+  or empty. Reads charge a copy of =traversal_left= and check
+  =depth_limit=. A read that C++ throws on returns its error code.
 
 * Pointer words
 
