@@ -296,6 +296,76 @@ def enumerant_ann_ptr():
     return r.bytes()
 
 
+def not_struct(r, at, kind):
+    # A text or a list of 1 EIGHT element at pointer word at.
+    if kind == "text":
+        r.m.text(at, "zz")
+    else:
+        r.m.lptr(at, r.m.alloc(1), EIGHT, 1)
+
+
+def slot_ptrs(typ, val):
+    # Struct S has 1 slot field. A type or value of None is a Void
+    # struct; otherwise it is the not_struct kind.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x7001, "a:S", ND_STRUCT)
+        (f,) = r.members(s, 1, FIELD)
+        r.field_name(f, "x", 0)
+        for idx, kind in ((2, typ), (3, val)):
+            at = r.ptr(f, FIELD, idx)
+            if kind is None:
+                r.m.struct(at, TYPE if idx == 2 else VALUE)
+            else:
+                not_struct(r, at, kind)
+        return r.bytes()
+    return make
+
+
+def list_elem(kind, node):
+    # A field or const of type List(x) whose element type pointer is the
+    # not_struct kind.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:S", node)
+        if node == ND_STRUCT:
+            r.m.put_at(n, 24, "H", 1)
+            (f,) = r.members(n, 1, FIELD)
+            r.field_name(f, "x", 0)
+            tat, vat = r.ptr(f, FIELD, 2), r.ptr(f, FIELD, 3)
+        else:
+            tat, vat = r.ptr(n, NODE, 3), r.ptr(n, NODE, 4)
+        t = r.m.struct(tat, TYPE)
+        r.m.put_at(t, 0, "H", TY_LIST)
+        not_struct(r, r.ptr(t, TYPE, 0), kind)
+        v = r.m.struct(vat, VALUE)
+        r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def super_list_elem(kind):
+    # Interface I1 extends I0 with a brand that binds List(x), where the
+    # element type pointer is the not_struct kind, or null for None.
+    def make():
+        r = Req(2)
+        r.node(0, 0x7002, "a:I0", ND_IFACE)
+        i1 = r.node(1, 0x7003, "a:I1", ND_IFACE)
+        (sup,) = r.m.comp(r.ptr(i1, NODE, 4), 1, (1, 1))
+        r.m.put_at(sup, 0, "Q", 0x7002)
+        b = r.m.struct(sup + 1, (0, 1))
+        (sc,) = r.m.comp(b, 1, (2, 1))
+        r.m.put_at(sc, 0, "Q", 0x7002)
+        (bd,) = r.m.comp(sc + 2, 1, (1, 1))
+        r.m.put_at(bd, 0, "H", 1)
+        t = r.m.struct(bd + 1, TYPE)
+        r.m.put_at(t, 0, "H", TY_LIST)
+        if kind is not None:
+            not_struct(r, r.ptr(t, TYPE, 0), kind)
+        return r.bytes()
+    return make
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -321,6 +391,16 @@ CASES = {
     "field-ann-eight-base64": field_ann(EIGHT),
     "field-ann-ptr-name": field_ann(PTR),
     "enumerant-ann-ptr-name": enumerant_ann_ptr,
+    "slot-type-text": slot_ptrs("text", None),
+    "slot-type-eight-list": slot_ptrs("eight", None),
+    "slot-value-text": slot_ptrs(None, "text"),
+    "slot-value-eight-list": slot_ptrs(None, "eight"),
+    "field-list-elem-text": list_elem("text", ND_STRUCT),
+    "field-list-elem-eight-list": list_elem("eight", ND_STRUCT),
+    "const-list-elem-text": list_elem("text", ND_CONST),
+    "super-list-elem-text": super_list_elem("text"),
+    "super-list-elem-eight-list": super_list_elem("eight"),
+    "super-list-elem-null": super_list_elem(None),
 }
 
 

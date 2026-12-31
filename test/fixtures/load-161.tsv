@@ -27,6 +27,7 @@ rpc-restore-unknown-double.bin	err	expected ref->kind() == WirePointer::LIST [0 
 rpc-restore-unknown-far.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 rpc-restore-unterminated.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 rpc-restore-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+schema-crafted/const-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/enumerant-ann-ptr-name.bin	ok
 schema-crafted/enumerants-ptr-codeorder.bin	err	expected enumerant.getCodeOrder() < enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; invalid codeOrder; enumerant.getName() = b
@@ -36,6 +37,8 @@ schema-crafted/enumerants-two-codeorder.bin	err	expected enumerant.getCodeOrder(
 schema-crafted/enumerants-two-dup.bin	err	duplicate name; name = 
 schema-crafted/field-ann-eight-base64.bin	ok
 schema-crafted/field-ann-ptr-name.bin	ok
+schema-crafted/field-list-elem-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/field-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/fields-four-codeorder.bin	err	expected field.getCodeOrder() < sawCodeOrder.size() && !sawCodeOrder[field.getCodeOrder()]; invalid codeOrder
 schema-crafted/fields-four-dup.bin	err	duplicate name; name = 
 schema-crafted/fields-ptr-dup.bin	err	duplicate name; name = a
@@ -51,6 +54,13 @@ schema-crafted/nodes-ptr-files.bin	ok
 schema-crafted/nodes-ptr-name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [p == 
 schema-crafted/nodes-ptr-struct.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
 schema-crafted/ref-group-enum.bin	err	expected loader.isGroupReferenceValid(groupId, nodeId); group field's type is not a group scoped to this struct; groupId = 4097
+schema-crafted/slot-type-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/slot-type-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/slot-value-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/slot-value-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/super-list-elem-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/super-list-elem-null.bin	ok
+schema-crafted/super-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-parity/ann-dfarvoid.bin	ok
 schema-parity/ann-farvoid.bin	ok
 schema-parity/ann-farzcomp.bin	ok

@@ -1597,8 +1597,13 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       dyn_field_t *df;
       uint16_t fwhich;
       const char *fname;
-      if (capnp_list_get_struct(&fields, i, &f) != CAPNP_OK)
-        continue;
+      if (capnp_list_get_struct(&fields, i, &f) != CAPNP_OK) {
+        note_fault_reject(d, st->name, st->id);
+        free(saw);
+        free(saw_disc);
+        drop_last_struct(d);
+        return CAPNP_OK;
+      }
       fname = node_text(&f, 0);
       /* validateMemberName, then codeOrder, then the slot span. */
       if (prior_member_name(&fields, i, fname)) {
@@ -1744,10 +1749,18 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       if (fwhich == 0) {
         capnp_ptr_t val;
         uint16_t tw = 0, vw = 0;
-        if (capnp_getp(&f, 2, &typ) == CAPNP_OK && typ.kind == CAPNP_PK_STRUCT)
+        if (capnp_get_struct_ptr(&f, 2, &typ) != CAPNP_OK ||
+            capnp_get_struct_ptr(&f, 3, &val) != CAPNP_OK) {
+          note_fault_reject(d, st->name, st->id);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        if (typ.kind == CAPNP_PK_STRUCT)
           tw = capnp_get_u16(&typ, 0, 0);
         if (tw <= TY_ANY) {
-          if (capnp_getp(&f, 3, &val) == CAPNP_OK && val.kind == CAPNP_PK_STRUCT)
+          if (val.kind == CAPNP_PK_STRUCT)
             vw = capnp_get_u16(&val, 0, 0);
           if (vw != tw) {
             char msg[384];
@@ -1885,8 +1898,17 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     for (i = 0; i < n; i++) {
       capnp_ptr_t ev, anns;
       uint16_t co;
-      if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK)
-        continue;
+      if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK) {
+        note_fault_reject(d, en->name, en->id);
+        free(saw);
+        free_enum_vals(en);
+        free(en->name);
+        free(en->short_name);
+        en->name = NULL;
+        en->short_name = NULL;
+        d->nenums--;
+        return CAPNP_OK;
+      }
       if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
         char msg[384];
         snprintf(msg, sizeof(msg),
@@ -2264,7 +2286,7 @@ static int validate_type_kind(schema_walk_t *w, capnp_ptr_t typ) {
       free_read_t fr;
       int rc;
       free_read_begin(w->d, &fr);
-      rc = capnp_getp(&typ, 0, &typ);
+      rc = capnp_get_struct_ptr(&typ, 0, &typ);
       if (rc != CAPNP_OK)
         fault_text(w);
       free_read_end(w->d, &fr);
@@ -2425,7 +2447,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         continue;
       }
       if (tw == TY_LIST) {
-        rc = capnp_getp(&cur, 0, &inner);
+        rc = capnp_get_struct_ptr(&cur, 0, &inner);
         if (rc) {
           fault_text(w);
           return 1;
@@ -2777,9 +2799,10 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     capnp_ptr_t m;
     uint16_t co;
     uint32_t j;
-    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK ||
-        m.kind != CAPNP_PK_STRUCT)
-      continue;
+    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK) {
+      fault_text(w);
+      return 1;
+    }
     for (j = 0; j < i; j++) {
       capnp_ptr_t prev;
       if (capnp_list_get_struct(&methods, j, &prev) == CAPNP_OK &&
