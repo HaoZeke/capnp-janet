@@ -1579,6 +1579,7 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
       capnp_message_t m = {0};
       uint8_t *body = NULL;
       int late_fatal = 0, rc;
+      size_t start = st.fdpos - st.avail;
       if (read_stream_message(&st, from_fmt == FMT_PACKED, &m, &body,
                               &late_fatal, &e)) {
         fprintf(stderr, "capnp-eval: %s\n",
@@ -1595,6 +1596,17 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
       if (rc || late_fatal) {
         if (late_fatal && !rc)
           conv_abort_note(&e, "premature EOF");
+        conv_abort(&e);
+        free(in_buf);
+        return 1;
+      }
+      /* PackedInputStream leaves a run that overshoots the message
+       * unread, so the next message starts at the same byte and gets the
+       * same result. C++ repeats it without end. */
+      if (st.fdpos - st.avail == start) {
+        conv_abort_note(&e, "packed input did not end cleanly on a message "
+                            "boundary; the next message would repeat this "
+                            "one");
         conv_abort(&e);
         free(in_buf);
         return 1;

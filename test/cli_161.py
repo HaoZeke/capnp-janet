@@ -14,21 +14,30 @@ contain the listed token. "uncaught" cases record the "<location>: failed:
 "capnp-eval: ", with the error blocks of earlier messages before it.
 "warning" cases record the "*** WARNING ***" block of the format check,
 which capnp-eval's stderr must start with, or an empty block; they also
-compare stdout and the exit status. The exit status is the number of
+compare stdout and the exit status. "repeat" cases are packed streams on
+which `capnp` writes the same message and error block without end; the
+first REPEAT_CAP bytes of each stream are recorded. capnp-eval must end
+with a nonzero status, its stdout must be a nonempty prefix of the recorded
+one, and its stderr must be a prefix of the recorded one followed by a last
+line that contains the listed token. The exit status is the number of
 failing cases.
 """
 import difflib
 import json
 import os
+import selectors
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "test", "fixtures", "cli-161")
 SCHEMA = os.path.join(FIX, "root.capnp")
 ANN = os.path.join(FIX, "ann.capnp")
 EXPECTED = os.path.join(FIX, "expected.json")
+REPEAT_CAP = 4096
 
 
 def frame(*words):
@@ -169,6 +178,18 @@ CASES += [
      ["convert", "--quiet", "binary:json", SCHEMA, "Root"], frame(1 << 32), None),
     ("packed-truncated", "status", ["convert", "--quiet", "packed:json", SCHEMA, "Root"],
      b"\x10\x01\x00", "premature EOF"),
+    ("packed-repeat-zero-run", "repeat", ["convert", "--quiet", "packed:text", SCHEMA, "Root"],
+     b"\x00\x01", "the next message would repeat this one"),
+    ("packed-repeat-zero-run-binary", "repeat",
+     ["convert", "--quiet", "packed:binary", SCHEMA, "Root"],
+     b"\x00\x01", "the next message would repeat this one"),
+    ("packed-repeat-literal-run", "repeat",
+     ["convert", "--quiet", "packed:json", SCHEMA, "Root"],
+     b"\xff" + b"\x00\x00\x00\x00\x01\x00\x00\x00" + b"\x01" + bytes(range(1, 9)),
+     "the next message would repeat this one"),
+    ("packed-repeat-second-message", "repeat",
+     ["convert", "--quiet", "packed:text", SCHEMA, "Root"],
+     b"\x10\x01\x00\x00\x00\x00\x00\x01", "the next message would repeat this one"),
     ("flat-list-root", "exact", ["convert", "--quiet", "flat:json", SCHEMA, "Root"],
      struct.pack("<Q", 1), None),
     ("eval-index", "exact", ["eval", SCHEMA, "nums[1]"], b"", None),
@@ -441,6 +462,39 @@ def run(argv, stdin):
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 
+def run_capped(argv, stdin, cap=REPEAT_CAP, timeout=10):
+    """The first `cap` bytes of each stream; the process is killed once both
+    reach it or after `timeout` seconds. The status is None when killed."""
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+        p.stdin.write(stdin)
+        p.stdin.close()
+        bufs = {p.stdout: fo, p.stderr: fe}
+        sel = selectors.DefaultSelector()
+        for s in bufs:
+            sel.register(s, selectors.EVENT_READ)
+        deadline = time.monotonic() + timeout
+        killed = False
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0 or all(f.tell() >= cap for f in bufs.values()):
+                p.kill()
+                killed = True
+                break
+            for key, _ in sel.select(left):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                else:
+                    bufs[key.fileobj].write(chunk)
+        rc = p.wait()
+        fo.seek(0)
+        fe.seek(0)
+        so, se = fo.read(cap), fe.read(cap)
+    return (None if killed else rc), so, se.decode("utf-8", "replace")
+
+
 def uncaught_line(stderr):
     head, sep, tail = stderr.partition("*** Uncaught exception ***\n")
     if not sep or not tail:
@@ -458,6 +512,12 @@ def warning_block(stderr):
 def record(capnp):
     out = {}
     for name, mode, args, stdin, _ in CASES:
+        if mode == "repeat":
+            rc, so, se = run_capped([capnp] + args, stdin)
+            if rc is not None:
+                raise SystemExit("%s: capnp ended with status %d" % (name, rc))
+            out[name] = {"ok": False, "stdout": so.hex(), "stderr": se}
+            continue
         rc, so, se = run([capnp] + args, stdin)
         if mode == "status":
             se = ""
@@ -471,6 +531,23 @@ def record(capnp):
         f.write("\n")
 
 
+def check_repeat(cli, args, stdin, token, e):
+    rc, so, se = run_capped([cli] + args, stdin)
+    if rc is None:
+        return ["did not end"]
+    why = []
+    if rc == 0:
+        why.append("exit status 0, 1.6.1 repeats without end")
+    if not so or not bytes.fromhex(e["stdout"]).startswith(so):
+        why.append("stdout is not a nonempty prefix of the 1.6.1 stdout")
+    head, _, last = se.rstrip("\n").rpartition("\n")
+    if token not in last:
+        why.append("last stderr line does not name %r: %r" % (token, last))
+    if head and not e["stderr"].startswith(head + "\n"):
+        why.append("stderr before the last line is not a prefix of the 1.6.1 stderr")
+    return why
+
+
 def compare(build):
     cli = os.path.join(build, "capnp-eval")
     with open(EXPECTED) as f:
@@ -482,6 +559,12 @@ def compare(build):
             fails += 1
             continue
         e = exp[name]
+        if mode == "repeat":
+            why = check_repeat(cli, args, stdin, token, e)
+            if why:
+                print("FAIL %s: %s" % (name, "; ".join(why)))
+                fails += 1
+            continue
         rc, so, se = run([cli] + args, stdin)
         why = []
         if (rc == 0) != e["ok"]:
