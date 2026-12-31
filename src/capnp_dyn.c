@@ -2513,20 +2513,19 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           df->has_type_proto = 1;
         }
         load_default(&val, df, schema_deep(d));
+        /* A Text or Data tw passed the check above, so the default's
+         * tag is tw too. */
         if (df->has_type_proto && df->has_def_val &&
-            capnp_get_u16(&df->def_val, 0, 0xffff) != TY_ANY) {
-          uint16_t tw = capnp_get_u16(&df->type_proto, 0, 0xffff);
-          if (tw == TY_TEXT || tw == TY_DATA) {
-            free_read_t fr;
-            int brc;
-            free_read_begin(d, &fr);
-            brc = blob_fault(d, &df->def_val, 0, tw == TY_DATA, &df->get_err);
-            free_read_end(d, &fr);
-            if (brc) {
-              free(saw);
-              free(saw_disc);
-              return CAPNP_ERR_ALLOC;
-            }
+            (tw == TY_TEXT || tw == TY_DATA)) {
+          free_read_t fr;
+          int brc;
+          free_read_begin(d, &fr);
+          brc = blob_fault(d, &df->def_val, 0, tw == TY_DATA, &df->get_err);
+          free_read_end(d, &fr);
+          if (brc) {
+            free(saw);
+            free(saw_disc);
+            return CAPNP_ERR_ALLOC;
           }
         }
       }
