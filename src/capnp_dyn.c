@@ -9009,48 +9009,38 @@ static int parse_str_f64(const char *s, size_t n, double *out) {
 
 /* JsonCodec reaches an integer field with a double that passed its
  * range check, then casts it. 2^63 and 2^64 pass that check and are
- * outside int64 and uint64, so the C++ cast has no defined result and the
- * output follows the CPU: x86-64 gives INT64_MIN and 0, s390x and other
- * saturating CPUs give INT64_MAX and UINT64_MAX. These helpers return
- * the same values without casting a double out of range. */
-#if defined(__x86_64__) || defined(_M_X64)
-#define DYN_F2I_SATURATES 0
-#else
-#define DYN_F2I_SATURATES 1
-#endif
+ * outside int64 and uint64, so the C++ cast has no defined result. These
+ * helpers return what a release build of capnp 1.6.1 gives on x86-64 on
+ * every CPU, without casting a double out of range. CVTTSD2SI returns
+ * the integer indefinite value, INT64_MIN or INT32_MIN, for NaN and for
+ * a value out of range (Intel SDM volume 2A). */
 
-/* d is in [-2^63, 2^63]. */
-static int64_t f2i64_host(double d) {
+/* static_cast<int64_t>(double) for d in [-2^63, 2^63]: CVTTSD2SI. */
+static int64_t f2i64_x86(double d) {
   if (d >= 9223372036854775808.0)
-    return DYN_F2I_SATURATES ? INT64_MAX : INT64_MIN;
+    return INT64_MIN;
   return (int64_t)d;
 }
 
-/* d is in [0, 2^64]. */
-static uint64_t f2u64_host(double d) {
+/* static_cast<uint64_t>(double) for d in [0, 2^64]. x86-64 compilers
+ * convert d - 2^63 with CVTTSD2SI from 2^63 up and flip bit 63, so 2^64
+ * reads as the indefinite value with bit 63 flipped, 0. */
+static uint64_t f2u64_x86(double d) {
   if (d >= 18446744073709551616.0)
-    return DYN_F2I_SATURATES ? UINT64_MAX : 0;
+    return 0;
   if (d >= 9223372036854775808.0)
     return (uint64_t)(d - 9223372036854775808.0) + ((uint64_t)1 << 63);
   return (uint64_t)d;
 }
 
-/* static_cast<uint16_t>(double), for any double. x86-64 truncates to a
- * 32-bit integer, which reads as INT32_MIN when out of range. Saturating
- * CPUs clamp to the unsigned 32-bit range, with NaN as 0. Both keep the
- * low 16 bits. */
-static uint16_t f2u16_host(double d) {
-#if DYN_F2I_SATURATES
-  if (!(d >= 0.0))
-    return 0;
-  if (d >= 4294967296.0)
-    return UINT16_MAX;
-  return (uint16_t)(uint32_t)d;
-#else
+/* static_cast<uint16_t>(double), for any double. x86-64 compilers
+ * truncate to a 32-bit integer with CVTTSD2SI, which reads INT32_MIN out
+ * of range, and keep the low 16 bits, so NaN and every double outside
+ * (-2^31 - 1, 2^31) give 0. */
+static uint16_t f2u16_x86(double d) {
   if (!(d > -2147483649.0 && d < 2147483648.0))
     return 0;
   return (uint16_t)(uint32_t)(int32_t)d;
-#endif
 }
 
 /* checkRoundTripFromFloat (capnp/dynamic.c++) failing a bound. */
@@ -9205,11 +9195,11 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
       return soft_float_range(d, "<=", "MAX", hi, "1755");
     }
     if (is_signed) {
-      int64_t iv = f2i64_host(d);
+      int64_t iv = f2i64_x86(d);
       *out_bits = (uint64_t)iv;
       back = (double)iv;
     } else {
-      uint64_t uv = f2u64_host(d);
+      uint64_t uv = f2u64_x86(d);
       *out_bits = uv;
       back = (double)uv;
     }
@@ -9312,7 +9302,7 @@ static int vnode_to_enum(capnp_dyn_t *d, uint64_t enum_id,
   if (json) {
     if (v->kind == VK_FLOAT) {
       /* static_cast<uint16_t> of the double. */
-      *out_ord = f2u16_host(v->fval);
+      *out_ord = f2u16_x86(v->fval);
       return 0;
     }
     if (v->kind == VK_STR) {

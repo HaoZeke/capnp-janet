@@ -126,6 +126,16 @@ for _name, _text in [
     ("u32-string-2p32", b'{"u32": "4294967296"}'),
     ("u8-string-tail", b'{"u8": "12abc"}'),
     ("i64-1e19", b'{"i64": 1e19}'),
+    # A C++ cast of these doubles has no defined result. The expectation
+    # is what 1.6.1 gives on x86-64, which capnp-eval gives on every CPU.
+    ("i64-2p63", b'{"i64": 9223372036854775808}'),
+    ("u64-2p64", b'{"num": 18446744073709551616}'),
+    ("u64-2p63", b'{"num": 9223372036854775808}'),
+    ("color-70000", b'{"color": 70000}'),
+    ("color-negative", b'{"color": -1}'),
+    ("color-2p31", b'{"color": 2147483648}'),
+    ("color-minus-2p31", b'{"color": -2147483648.5}'),
+    ("color-1e300", b'{"color": 1e300}'),
     ("i64-minus-1e19", b'{"i64": -1e19}'),
     ("u32-1e300", b'{"u32": 1e300}'),
     ("i16-40000", b'{"i16": 40000}'),
