@@ -137,6 +137,48 @@ done
 for type in Inner Leaf Leaf.X; do
   rejects convert text:json "$TMP/main.capnp" "$type"
 done
+# Eval paths go through `using` aliases: of an import, of a node in an
+# import, of a local node, nested in a struct, and inside an imported file.
+# The import is compiled again for nodes the main request leaves out.
+mkdir -p "$TMP/alias/sub"
+cat >"$TMP/alias/sub/deep.capnp" <<'EOF'
+@0xd1c3a2b4e5f60740;
+const deepConst :Int32 = 21;
+EOF
+cat >"$TMP/alias/lib.capnp" <<'EOF'
+@0xd1c3a2b4e5f60741;
+using D = import "sub/deep.capnp";
+struct Lib { v @0 :Int32 = 11; struct In { const ic :Int32 = 4; } }
+const libConst :Int32 = 5;
+const libStruct :Lib = (v = 12);
+using Inner = Lib.In;
+EOF
+cat >"$TMP/alias/sub/m.capnp" <<'EOF'
+@0xd1c3a2b4e5f60742;
+using L = import "../lib.capnp";
+using LL = import "../lib.capnp".Lib;
+using import "../lib.capnp".libConst;
+using cc = c;
+using N = H.S;
+using hk = H.k;
+using Dot = .H;
+using chain = Dot.k;
+# using Fake = H;
+const s :Text = "using Str = H;";
+struct H { const k :Int32 = 3; struct S { const q :Int32 = 8; } using Ins = S; }
+struct T { nums @0 :List(Int32) = [1, 2, 3]; }
+const c :T = ();
+EOF
+for expr in L.Lib.v L.libConst L.libStruct L.libStruct.v LL.v LL.In.ic \
+  libConst cc 'cc.nums[1]' N.q hk Dot.k chain L.Inner.ic L.D.deepConst \
+  H.Ins.q; do
+  check "$TMP/alias/sub/m.capnp" "$expr"
+done
+check "$TMP/alias/sub/m.capnp" L.libStruct -ojson
+check "$TMP/alias/sub/m.capnp" LL.In.ic -I"$TMP/alias"
+for expr in L L.Lib LL N L.nope LL.nope cc.nope Fake Str; do
+  rejects eval "$TMP/alias/sub/m.capnp" "$expr"
+done
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary

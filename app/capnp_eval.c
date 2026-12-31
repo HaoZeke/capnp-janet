@@ -119,8 +119,16 @@ static int cmd_append(char **buf, size_t *len, size_t *cap, const char *fmt, ...
   return 0;
 }
 
-static int compile_schema(const char *schema_path, const char **import_dirs,
-                          int nimports, capnp_dyn_t **out_dyn) {
+static int has_quote(const char *s) {
+  return strpbrk(s, "'\"\n") != NULL;
+}
+
+/* Compiles @schema_path and the @nextra files after it, which the
+ * request then lists in that order. With @quiet, a failure prints
+ * nothing. */
+static int compile_files(const char *schema_path, const char *const *extra,
+                         int nextra, int quiet, const char **import_dirs,
+                         int nimports, capnp_dyn_t **out_dyn) {
   char *cmd = NULL;
   size_t len = 0, cap = 0;
   FILE *pipe;
@@ -128,12 +136,13 @@ static int compile_schema(const char *schema_path, const char **import_dirs,
   size_t req_len = 0;
   int i;
 
-  for (i = 0; schema_path[i]; i++) {
-    if (schema_path[i] == '\'' || schema_path[i] == '"' ||
-        schema_path[i] == '\n') {
-      fprintf(stderr, "capnp-eval: schema path has a quote\n");
+  if (has_quote(schema_path)) {
+    fprintf(stderr, "capnp-eval: schema path has a quote\n");
+    return -1;
+  }
+  for (i = 0; i < nextra; i++) {
+    if (has_quote(extra[i]))
       return -1;
-    }
   }
   if (cmd_append(&cmd, &len, &cap,
                  "INC=$(dirname \"$(dirname \"$(command -v capnp)\")\")/include; "
@@ -156,16 +165,24 @@ static int compile_schema(const char *schema_path, const char **import_dirs,
   }
   if (cmd_append(&cmd, &len, &cap, " -o- '%s'", schema_path))
     goto fail;
+  for (i = 0; i < nextra; i++) {
+    if (cmd_append(&cmd, &len, &cap, " '%s'", extra[i]))
+      goto fail;
+  }
+  if (quiet && cmd_append(&cmd, &len, &cap, " 2>/dev/null"))
+    goto fail;
   pipe = popen(cmd, "r");
   free(cmd);
   cmd = NULL;
   if (!pipe) {
-    fprintf(stderr, "capnp-eval: could not run capnp compile\n");
+    if (!quiet)
+      fprintf(stderr, "capnp-eval: could not run capnp compile\n");
     return -1;
   }
   req = read_all(pipe, &req_len);
   if (pclose(pipe) != 0 || !req) {
-    fprintf(stderr, "capnp-eval: capnp compile failed\n");
+    if (!quiet)
+      fprintf(stderr, "capnp-eval: capnp compile failed\n");
     free(req);
     return -1;
   }
@@ -179,6 +196,12 @@ fail:
   fprintf(stderr, "capnp-eval: could not build the compile command\n");
   free(cmd);
   return -1;
+}
+
+static int compile_schema(const char *schema_path, const char **import_dirs,
+                          int nimports, capnp_dyn_t **out_dyn) {
+  return compile_files(schema_path, NULL, 0, 0, import_dirs, nimports,
+                       out_dyn);
 }
 
 /* Reader errors met converting one message. `capnp convert` recovers
@@ -1628,39 +1651,474 @@ static size_t lead_ident(const char *s) {
   return n;
 }
 
-/* A `using` alias is not a schema node, so the request does not show
- * it. Whether the file text has `using <name> =`. */
-static int file_has_alias(const char *path, const char *name, size_t n) {
+/* `using` declarations are not schema nodes, so the request does not
+ * show them. They are read from the schema source. */
+enum { TK_IDENT, TK_STR, TK_PUNCT, TK_OTHER };
+
+typedef struct {
+  int kind;
+  size_t off, len;
+} tok_t;
+
+typedef struct {
+  const char *text;
+  tok_t *tok;
+  size_t ntok;
+  uint64_t file;
+} scan_t;
+
+static struct {
+  capnp_eval_alias_t *a;
+  size_t n, cap;
+} aliases;
+
+/* Declarations nested deeper than this are not read. */
+#define SCAN_MAX_DEPTH 64
+
+static void free_aliases(void) {
+  size_t i;
+  for (i = 0; i < aliases.n; i++) {
+    free((char *)aliases.a[i].scope);
+    free((char *)aliases.a[i].name);
+    free((char *)aliases.a[i].import_name);
+    free((char *)aliases.a[i].path);
+  }
+  free(aliases.a);
+  memset(&aliases, 0, sizeof(aliases));
+  capnp_dyn_eval_aliases(NULL, 0);
+}
+
+static int is_ident_start(int c) { return isalpha(c) || c == '_'; }
+static int is_ident_char(int c) { return isalnum(c) || c == '_'; }
+
+/* Tokens of the capnp lexer that matter for finding declarations:
+ * comments and string contents are skipped. */
+static tok_t *lex_schema(const char *s, size_t n, size_t *ntok) {
+  tok_t *t = NULL;
+  size_t nt = 0, cap = 0, i = 0;
+  while (i < n) {
+    unsigned char c = (unsigned char)s[i];
+    tok_t k;
+    if (isspace(c)) {
+      i++;
+      continue;
+    }
+    if (c == '#') {
+      while (i < n && s[i] != '\n')
+        i++;
+      continue;
+    }
+    k.off = i;
+    if (c == '"') {
+      size_t j = i + 1;
+      while (j < n && s[j] != '"')
+        j += (s[j] == '\\' && j + 1 < n) ? 2 : 1;
+      if (j >= n)
+        break;
+      k.kind = TK_STR;
+      k.off = i + 1;
+      k.len = j - i - 1;
+      i = j + 1;
+    } else if (is_ident_start(c)) {
+      while (i < n && is_ident_char((unsigned char)s[i]))
+        i++;
+      k.kind = TK_IDENT;
+      k.len = i - k.off;
+    } else if (isdigit(c)) {
+      while (i < n && (is_ident_char((unsigned char)s[i]) || s[i] == '.'))
+        i++;
+      k.kind = TK_OTHER;
+      k.len = i - k.off;
+    } else {
+      k.kind = TK_PUNCT;
+      k.len = 1;
+      i++;
+    }
+    if (nt == cap) {
+      size_t ncap = cap ? cap * 2 : 256;
+      tok_t *nt2 = (tok_t *)realloc(t, ncap * sizeof(*t));
+      if (!nt2) {
+        free(t);
+        return NULL;
+      }
+      t = nt2;
+      cap = ncap;
+    }
+    t[nt++] = k;
+  }
+  *ntok = nt;
+  return t ? t : (tok_t *)calloc(1, sizeof(*t));
+}
+
+static int tok_punct(const scan_t *sc, size_t i, char c) {
+  return i < sc->ntok && sc->tok[i].kind == TK_PUNCT &&
+         sc->text[sc->tok[i].off] == c;
+}
+
+static int tok_word(const scan_t *sc, size_t i, const char *w) {
+  return i < sc->ntok && sc->tok[i].kind == TK_IDENT &&
+         sc->tok[i].len == strlen(w) &&
+         memcmp(sc->text + sc->tok[i].off, w, sc->tok[i].len) == 0;
+}
+
+static char *tok_dup(const scan_t *sc, size_t i) {
+  char *s = (char *)malloc(sc->tok[i].len + 1);
+  if (s) {
+    memcpy(s, sc->text + sc->tok[i].off, sc->tok[i].len);
+    s[sc->tok[i].len] = 0;
+  }
+  return s;
+}
+
+/* `using [<name> =] <target>;` in tokens [b, e) after the keyword.
+ * Without `<name> =`, the name is the last name of the target. */
+static int add_using(scan_t *sc, const char *scope, size_t b, size_t e) {
+  capnp_eval_alias_t a;
+  size_t k, last;
+  char *path = NULL;
+  size_t plen = 0, pcap = 0;
+  int plain = 1;
+  memset(&a, 0, sizeof(a));
+  if (b + 1 < e && sc->tok[b].kind == TK_IDENT && tok_punct(sc, b + 1, '=')) {
+    last = b;
+    k = b + 2;
+  } else {
+    last = e - 1;
+    k = b;
+  }
+  if (k >= e || last < b || sc->tok[last].kind != TK_IDENT)
+    return 0;
+  if (tok_word(sc, k, "import") && k + 1 < e &&
+      sc->tok[k + 1].kind == TK_STR) {
+    a.import_name = tok_dup(sc, k + 1);
+    if (!a.import_name)
+      return -1;
+    if (memchr(a.import_name, '\\', sc->tok[k + 1].len))
+      plain = 0;
+    k += 2;
+    if (k == e && last != b) {
+      free((char *)a.import_name);
+      return 0;
+    }
+  }
+  while (plain && k < e) {
+    int dot = tok_punct(sc, k, '.');
+    size_t at = dot ? k + 1 : k;
+    if ((!dot && (path || a.import_name)) || at >= e ||
+        sc->tok[at].kind != TK_IDENT ||
+        cmd_append(&path, &plen, &pcap, "%s%.*s", dot ? "." : "",
+                   (int)sc->tok[at].len, sc->text + sc->tok[at].off)) {
+      plain = 0;
+      break;
+    }
+    k = at + 1;
+  }
+  if (plain && !path)
+    path = (char *)calloc(1, 1);
+  if (!plain) {
+    free(path);
+    path = NULL;
+  }
+  a.file = sc->file;
+  a.scope = strdup(scope);
+  a.name = tok_dup(sc, last);
+  a.path = path;
+  if (!a.scope || !a.name || (plain && !path)) {
+    free((char *)a.scope);
+    free((char *)a.name);
+    free((char *)a.import_name);
+    free(path);
+    return -1;
+  }
+  if (aliases.n == aliases.cap) {
+    size_t ncap = aliases.cap ? aliases.cap * 2 : 16;
+    capnp_eval_alias_t *na =
+        (capnp_eval_alias_t *)realloc(aliases.a, ncap * sizeof(*na));
+    if (!na) {
+      free((char *)a.scope);
+      free((char *)a.name);
+      free((char *)a.import_name);
+      free(path);
+      return -1;
+    }
+    aliases.a = na;
+    aliases.cap = ncap;
+  }
+  aliases.a[aliases.n++] = a;
+  return 0;
+}
+
+/* Reads one brace block from token *pi. @scope is NULL inside a block
+ * that is not a named struct, interface or enum, whose aliases an eval
+ * path cannot name. */
+static int scan_block(scan_t *sc, size_t *pi, const char *scope, int depth) {
+  size_t i = *pi;
+  while (i < sc->ntok) {
+    size_t j = i;
+    int par = 0;
+    const tok_t *name = NULL;
+    if (tok_punct(sc, i, '}')) {
+      *pi = i + 1;
+      return 0;
+    }
+    if ((tok_word(sc, i, "struct") || tok_word(sc, i, "interface") ||
+         tok_word(sc, i, "enum")) &&
+        i + 1 < sc->ntok && sc->tok[i + 1].kind == TK_IDENT)
+      name = &sc->tok[i + 1];
+    while (j < sc->ntok &&
+           !(par == 0 && (tok_punct(sc, j, ';') || tok_punct(sc, j, '{') ||
+                          tok_punct(sc, j, '}')))) {
+      if (tok_punct(sc, j, '(') || tok_punct(sc, j, '['))
+        par++;
+      else if (par > 0 && (tok_punct(sc, j, ')') || tok_punct(sc, j, ']')))
+        par--;
+      j++;
+    }
+    if (j >= sc->ntok)
+      break;
+    if (tok_punct(sc, j, ';')) {
+      if (scope && tok_word(sc, i, "using") && add_using(sc, scope, i + 1, j))
+        return -1;
+      i = j + 1;
+    } else if (tok_punct(sc, j, '}')) {
+      i = j;
+    } else {
+      char *inner = NULL;
+      size_t ilen = 0, icap = 0;
+      int rc;
+      if (depth >= SCAN_MAX_DEPTH)
+        break;
+      if (scope && name &&
+          cmd_append(&inner, &ilen, &icap, "%s%s%.*s", scope,
+                     scope[0] ? "." : "", (int)name->len,
+                     sc->text + name->off))
+        return -1;
+      i = j + 1;
+      rc = scan_block(sc, &i, inner, depth + 1);
+      free(inner);
+      if (rc)
+        return rc;
+    }
+  }
+  *pi = sc->ntok;
+  return 0;
+}
+
+/* Adds the aliases declared in the file at @path, whose node id is
+ * @file. A file that cannot be read adds none. */
+static int scan_aliases(const char *path, uint64_t file) {
   FILE *f = fopen(path, "rb");
-  size_t len = 0, i;
+  scan_t sc;
+  size_t len = 0, i = 0;
   char *text;
-  int hit = 0;
+  int rc;
   if (!f)
     return 0;
   text = read_all(f, &len);
   fclose(f);
   if (!text)
-    return 0;
-  for (i = 0; !hit && i + 5 + n < len; i++) {
-    size_t j = i + 5;
-    if (memcmp(text + i, "using", 5) != 0 ||
-        (i > 0 && (isalnum((unsigned char)text[i - 1]) || text[i - 1] == '_')))
-      continue;
-    if (!isspace((unsigned char)text[j]))
-      continue;
-    while (j < len && isspace((unsigned char)text[j]))
-      j++;
-    if (j + n > len || memcmp(text + j, name, n) != 0)
-      continue;
-    j += n;
-    if (j < len && (isalnum((unsigned char)text[j]) || text[j] == '_'))
-      continue;
-    while (j < len && isspace((unsigned char)text[j]))
-      j++;
-    hit = j < len && text[j] == '=';
+    return -1;
+  memset(&sc, 0, sizeof(sc));
+  sc.text = text;
+  sc.file = file;
+  sc.tok = lex_schema(text, len, &sc.ntok);
+  if (!sc.tok) {
+    free(text);
+    return -1;
   }
+  do {
+    rc = scan_block(&sc, &i, "", 0);
+  } while (rc == 0 && i < sc.ntok);
+  free(sc.tok);
   free(text);
-  return hit;
+  return rc;
+}
+
+static int main_alias(uint64_t file, const char *name, size_t n) {
+  size_t i;
+  for (i = 0; i < aliases.n; i++) {
+    const capnp_eval_alias_t *a = &aliases.a[i];
+    if (a->file == file && !a->scope[0] && strlen(a->name) == n &&
+        memcmp(a->name, name, n) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+/* The include directory of the `capnp` on PATH, which compile_files
+ * passes when no -I is given. */
+static char *std_include_dir(void) {
+  const char *p = getenv("PATH");
+  while (p && *p) {
+    size_t n = strcspn(p, ":");
+    char *exe = NULL, *slash;
+    size_t len = 0, cap = 0;
+    if (n > 0 && cmd_append(&exe, &len, &cap, "%.*s/capnp", (int)n, p) == 0 &&
+        access(exe, X_OK) == 0) {
+      slash = strrchr(exe, '/');
+      *slash = 0;
+      slash = strrchr(exe, '/');
+      if (slash)
+        *slash = 0;
+      else
+        strcpy(exe, ".");
+      len = strlen(exe);
+      if (cmd_append(&exe, &len, &cap, "/include") == 0)
+        return exe;
+    }
+    free(exe);
+    p += n;
+    if (*p == ':')
+      p++;
+  }
+  return NULL;
+}
+
+/* File path of `import "<name>"` in the file at @from, as the compiler
+ * finds it: relative to that file, or for "/x" under each import
+ * directory. NULL when there is none. */
+static char *import_file(const char *from, const char *name,
+                         const char **import_dirs, int nimports) {
+  char *out = NULL;
+  size_t len = 0, cap = 0;
+  if (name[0] == '/') {
+    int i;
+    char *std = nimports == 0 ? std_include_dir() : NULL;
+    for (i = 0; i < (nimports ? nimports : (std ? 1 : 0)); i++) {
+      len = 0;
+      if (cmd_append(&out, &len, &cap, "%s%s",
+                     nimports ? import_dirs[i] : std, name))
+        break;
+      if (access(out, R_OK) == 0) {
+        free(std);
+        return out;
+      }
+    }
+    free(std);
+    free(out);
+    return NULL;
+  }
+  {
+    const char *slash = strrchr(from, '/');
+    int dir = slash ? (int)(slash - from + 1) : 0;
+    if (cmd_append(&out, &len, &cap, "%s%.*s%s",
+                   !dir && name[0] == '-' ? "./" : "", dir, from, name) ||
+        access(out, R_OK) != 0) {
+      free(out);
+      return NULL;
+    }
+  }
+  return out;
+}
+
+#define CLOSURE_MAX_FILES 64
+
+/* Loads the aliases of every requested file. paths[i] is the source of
+ * requested file i. */
+static int load_aliases(capnp_dyn_t *dyn, char *const *paths, int npaths) {
+  uint32_t i;
+  uint64_t id;
+  uint32_t nimp;
+  free_aliases();
+  for (i = 0; (int)i < npaths &&
+              capnp_dyn_requested_file(dyn, i, &id, &nimp) == 0;
+       i++) {
+    if (scan_aliases(paths[i], id))
+      return -1;
+  }
+  capnp_dyn_eval_aliases(aliases.a, aliases.n);
+  return 0;
+}
+
+/* An import reaches nodes the request of the main file leaves out, so
+ * an eval path that starts at an alias compiles the main file again
+ * with each file it imports, directly or not, until no more are found.
+ * When that compile fails, the request of the main file stays. */
+static int compile_imports(const char *schema_path, const char **import_dirs,
+                           int nimports, capnp_dyn_t **dyn) {
+  char *paths[CLOSURE_MAX_FILES];
+  char *real[CLOSURE_MAX_FILES];
+  int np = 1, done = 0, k, rc = 0;
+  paths[0] = strdup(schema_path);
+  real[0] = realpath(schema_path, NULL);
+  if (!paths[0]) {
+    free(real[0]);
+    return -1;
+  }
+  while (!done) {
+    int before = np, i;
+    uint64_t id;
+    uint32_t nimp, j;
+    capnp_dyn_t *next = NULL;
+    for (i = 0; i < before; i++) {
+      if (capnp_dyn_requested_file(*dyn, (uint32_t)i, &id, &nimp))
+        break;
+      for (j = 0; j < nimp && np < CLOSURE_MAX_FILES; j++) {
+        const char *nm;
+        size_t nl;
+        char *name, *file, *rp;
+        int seen = 0;
+        if (capnp_dyn_requested_import(*dyn, (uint32_t)i, j, &nm, &nl) ||
+            !(name = strndup(nm, nl)))
+          continue;
+        file = memchr(nm, 0, nl) ? NULL
+                                 : import_file(paths[i], name, import_dirs,
+                                               nimports);
+        free(name);
+        if (!file)
+          continue;
+        rp = realpath(file, NULL);
+        for (k = 0; k < np && !seen; k++)
+          seen = rp && real[k] && strcmp(rp, real[k]) == 0;
+        if (seen || !rp) {
+          free(rp);
+          free(file);
+          continue;
+        }
+        paths[np] = file;
+        real[np++] = rp;
+      }
+    }
+    if (np == before)
+      break;
+    if (compile_files(schema_path, (const char *const *)paths + 1, np - 1, 1,
+                      import_dirs, nimports, &next) ||
+        capnp_dyn_requested_file(next, (uint32_t)np - 1, &id, &nimp) ||
+        capnp_dyn_requested_file(next, (uint32_t)np, &id, &nimp) == 0) {
+      capnp_dyn_free(next);
+      for (k = before; k < np; k++) {
+        free(paths[k]);
+        free(real[k]);
+      }
+      np = before;
+      break;
+    }
+    capnp_dyn_free(*dyn);
+    *dyn = next;
+    done = np >= CLOSURE_MAX_FILES;
+  }
+  if (load_aliases(*dyn, paths, np))
+    rc = -1;
+  for (k = 0; k < np; k++) {
+    free(paths[k]);
+    free(real[k]);
+  }
+  return rc;
+}
+
+/* Aliases an eval path may go through. */
+static int prepare_eval_aliases(const char *schema_path,
+                                const char **import_dirs, int nimports,
+                                capnp_dyn_t **dyn) {
+  char *path = (char *)schema_path;
+  size_t i;
+  if (load_aliases(*dyn, &path, 1))
+    return -1;
+  for (i = 0; i < aliases.n; i++) {
+    if (aliases.a[i].import_name)
+      return compile_imports(schema_path, import_dirs, nimports, dyn);
+  }
+  return 0;
 }
 
 /* The compiler looks up the first name of an expression or a root type
@@ -1668,8 +2126,13 @@ static int file_has_alias(const char *path, const char *name, size_t n) {
 static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
                          const char *expr, int as_type) {
   size_t n = lead_ident(expr);
-  if (n == 0 || capnp_dyn_main_scope_has(dyn, expr, n) ||
-      file_has_alias(schema_path, expr, n))
+  uint64_t main_id = 0;
+  uint32_t nimp = 0;
+  char *path = (char *)schema_path;
+  if (n == 0 || capnp_dyn_main_scope_has(dyn, expr, n))
+    return 1;
+  if (capnp_dyn_requested_file(dyn, 0, &main_id, &nimp) == 0 &&
+      load_aliases(dyn, &path, 1) == 0 && main_alias(main_id, expr, n))
     return 1;
   if (as_type)
     fprintf(stderr, "capnp-eval: %s: 1-%zu: Not defined: %.*s\n", expr, n,
@@ -1863,7 +2326,8 @@ int main(int argc, char **argv) {
       fprintf(stderr, "capnp-eval: capnp compile failed\n");
       return 1;
     }
-    if (!name_in_scope(dyn, schema_path, expr, 0)) {
+    if (!name_in_scope(dyn, schema_path, expr, 0) ||
+        prepare_eval_aliases(schema_path, import_dirs, nimports, &dyn)) {
       capnp_dyn_free(dyn);
       return 1;
     }

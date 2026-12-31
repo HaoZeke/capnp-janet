@@ -13716,6 +13716,183 @@ static int eval_child(capnp_dyn_t *d, uint64_t scope, const char *name,
   return -1;
 }
 
+static _Thread_local const capnp_eval_alias_t *eval_alias_tab;
+static _Thread_local size_t eval_alias_n;
+/* Lookups left for the aliases of one eval path. The compiler has
+ * resolved every alias, so only a file the request does not hold makes
+ * a lookup fail. */
+static _Thread_local uint32_t eval_alias_steps;
+
+#define EVAL_MAX_ALIAS 32
+#define EVAL_ALIAS_STEPS 4096u
+
+void capnp_dyn_eval_aliases(const capnp_eval_alias_t *a, size_t n) {
+  eval_alias_tab = a;
+  eval_alias_n = a ? n : 0;
+}
+
+static int requested_file_ptr(capnp_dyn_t *d, uint32_t i, capnp_ptr_t *file) {
+  capnp_ptr_t root, files;
+  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
+      capnp_getp(&root, 1, &files) != CAPNP_OK ||
+      files.kind != CAPNP_PK_LIST || i >= capnp_list_len(&files) ||
+      capnp_list_get_struct(&files, i, file) != CAPNP_OK ||
+      file->kind != CAPNP_PK_STRUCT)
+    return -1;
+  return 0;
+}
+
+static int requested_import_ptr(capnp_dyn_t *d, uint32_t i, uint32_t j,
+                                capnp_ptr_t *imp) {
+  capnp_ptr_t file, imports;
+  if (requested_file_ptr(d, i, &file) ||
+      capnp_getp(&file, 1, &imports) != CAPNP_OK ||
+      imports.kind != CAPNP_PK_LIST || j >= capnp_list_len(&imports) ||
+      capnp_list_get_struct(&imports, j, imp) != CAPNP_OK ||
+      imp->kind != CAPNP_PK_STRUCT)
+    return -1;
+  return 0;
+}
+
+int capnp_dyn_requested_file(capnp_dyn_t *d, uint32_t i, uint64_t *id,
+                             uint32_t *nimports) {
+  capnp_ptr_t file, imports;
+  if (!d)
+    return -1;
+  dyn_call_begin(d);
+  if (requested_file_ptr(d, i, &file))
+    return -1;
+  *id = capnp_get_u64(&file, 0, 0);
+  *nimports = capnp_getp(&file, 1, &imports) == CAPNP_OK &&
+                      imports.kind == CAPNP_PK_LIST
+                  ? capnp_list_len(&imports)
+                  : 0;
+  return 0;
+}
+
+int capnp_dyn_requested_import(capnp_dyn_t *d, uint32_t i, uint32_t j,
+                               const char **name, size_t *len) {
+  capnp_ptr_t imp;
+  if (!d)
+    return -1;
+  dyn_call_begin(d);
+  if (requested_import_ptr(d, i, j, &imp) ||
+      capnp_get_text(&imp, 0, name, len) != CAPNP_OK || !*name)
+    return -1;
+  return 0;
+}
+
+static int eval_import_id(capnp_dyn_t *d, uint64_t file, const char *name,
+                          uint64_t *id) {
+  capnp_ptr_t f, imp;
+  uint32_t i, j;
+  for (i = 0; requested_file_ptr(d, i, &f) == 0; i++) {
+    if (capnp_get_u64(&f, 0, 0) != file)
+      continue;
+    for (j = 0; requested_import_ptr(d, i, j, &imp) == 0; j++) {
+      const char *nm = NULL;
+      size_t nl = 0;
+      if (capnp_get_text(&imp, 0, &nm, &nl) == CAPNP_OK && nm &&
+          strlen(name) == nl && memcmp(name, nm, nl) == 0) {
+        *id = capnp_get_u64(&imp, 0, 0);
+        return 0;
+      }
+    }
+    return -1;
+  }
+  return -1;
+}
+
+/* Next name of a dotted alias path into part. */
+static int eval_alias_part(const char **pp, char *part, size_t cap) {
+  const char *p = *pp;
+  size_t n;
+  if (*p == '.')
+    p++;
+  n = strcspn(p, ".");
+  if (n == 0 || n >= cap)
+    return -1;
+  memcpy(part, p, n);
+  part[n] = 0;
+  *pp = p + n;
+  return 0;
+}
+
+static int eval_alias_scope(capnp_dyn_t *d, const capnp_eval_alias_t *a,
+                            uint64_t *id) {
+  const char *p = a->scope ? a->scope : "";
+  uint64_t s = a->file;
+  char part[160];
+  while (*p) {
+    if (eval_alias_part(&p, part, sizeof(part)) || eval_child(d, s, part, &s))
+      return -1;
+  }
+  *id = s;
+  return 0;
+}
+
+static int eval_lookup(capnp_dyn_t *d, uint64_t scope, const char *name,
+                       uint64_t *out, int hops);
+
+/* Compiler resolution of an alias target declared in @scope. */
+static int eval_alias_target(capnp_dyn_t *d, const capnp_eval_alias_t *a,
+                             uint64_t scope, uint64_t *out, int hops) {
+  const char *p = a->path;
+  uint64_t cur = scope, got;
+  char part[160];
+  int relative = 1;
+  if (!p)
+    return -1;
+  if (a->import_name) {
+    if (eval_import_id(d, a->file, a->import_name, &cur))
+      return -1;
+    relative = 0;
+  } else if (*p == '.') {
+    cur = a->file;
+    relative = 0;
+  }
+  while (*p) {
+    if (eval_alias_part(&p, part, sizeof(part)))
+      return -1;
+    while (eval_lookup(d, cur, part, &got, hops)) {
+      capnp_ptr_t node;
+      if (!relative || eval_node(d, cur, &node))
+        return -1;
+      cur = capnp_get_u64(&node, 16, 0);
+      if (cur == 0)
+        return -1;
+    }
+    cur = got;
+    relative = 0;
+  }
+  if (relative)
+    return -1;
+  *out = cur;
+  return 0;
+}
+
+/* eval_child, then the `using` declarations of @scope. */
+static int eval_lookup(capnp_dyn_t *d, uint64_t scope, const char *name,
+                       uint64_t *out, int hops) {
+  size_t i;
+  if (eval_child(d, scope, name, out) == 0)
+    return 0;
+  if (hops >= EVAL_MAX_ALIAS)
+    return -1;
+  for (i = 0; i < eval_alias_n; i++) {
+    const capnp_eval_alias_t *a = &eval_alias_tab[i];
+    uint64_t s;
+    if (eval_alias_steps == 0)
+      return -1;
+    eval_alias_steps--;
+    if (!a->name || strcmp(a->name, name) != 0 ||
+        eval_alias_scope(d, a, &s) || s != scope)
+      continue;
+    return eval_alias_target(d, a, s, out, hops + 1);
+  }
+  return -1;
+}
+
 static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
   capnp_ptr_t root, files, file;
   if (capnp_root(&d->msg, &root) != CAPNP_OK ||
@@ -13765,9 +13942,10 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
   }
   if (eval_file_id(d, &scope))
     goto out;
+  eval_alias_steps = EVAL_ALIAS_STEPS;
   for (; pos < nparts; pos++) {
     uint64_t child;
-    if (eval_child(d, scope, parts[pos].name, &child))
+    if (eval_lookup(d, scope, parts[pos].name, &child, 0))
       break;
     scope = child;
     if (parts[pos].nsubs > 0) {
