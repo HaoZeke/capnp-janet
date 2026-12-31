@@ -91,6 +91,7 @@ schema-parity/ann-farzcomp.bin	ok
 schema-parity/ann-nest20.bin	ok
 schema-parity/ann-nest21.bin	ok
 schema-parity/ann-void.bin	ok
+schema-parity/blob-positions.bin	ok
 schema-parity/brand-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
 schema-parity/brand-depth-32.bin	ok
 schema-parity/brand-fzero.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.

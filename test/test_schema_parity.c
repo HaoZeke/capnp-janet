@@ -8,6 +8,7 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
 int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
                          uint64_t traversal_words, char *err, size_t err_len);
 #include <capnp-janet/capnp_pointer.h>
+#include <capnp-janet/capnp_transport.h>
 #include "wire_words.h"
 
 #include <stdint.h>
@@ -1956,7 +1957,7 @@ static void check_void_charge(const char *dir) {
  * FlatArrayMessageReader loads every node. In g1, g2 and wide a group
  * loads before its scope, so the scope is copied again at its own size
  * and 12 more words stay charged than in mid. */
-static void check_group_grow_charge(const char *dir) {
+static void check_exact_limits(const char *dir) {
   static const struct {
     const char *bin;
     uint64_t words;
@@ -1965,6 +1966,9 @@ static void check_group_grow_charge(const char *dir) {
       {"group-write-outer-g2.bin", 97},
       {"group-write-wide.bin", 96},
       {"group-write-outer-mid.bin", 85},
+      /* Text and Data in a doc comment, consts, defaults and
+       * annotations, and a List(Text) default. */
+      {"blob-positions.bin", 1097},
   };
   char path[512], label[96], err[512];
   size_t i;
@@ -1973,7 +1977,7 @@ static void check_group_grow_charge(const char *dir) {
     size_t n = 0;
     capnp_dyn_t *d = NULL;
     int rc;
-    snprintf(label, sizeof(label), "grow-charge %s", rows[i].bin);
+    snprintf(label, sizeof(label), "exact-limit %s", rows[i].bin);
     join_path(path, sizeof(path), dir, rows[i].bin);
     if (read_file(path, &buf, &n)) {
       fail(label, "unreadable");
@@ -1992,6 +1996,69 @@ static void check_group_grow_charge(const char *dir) {
       fail(label, rc == CAPNP_OK ? "loads below the limit" : err);
     free(buf);
   }
+}
+
+/* blob-positions.bin with a third segment of 8388609 zero words that no
+ * pointer reaches. 1.6.1 SchemaLoader loads it from a
+ * FlatArrayMessageReader, which charges only the words it reads.
+ * InputStreamMessageReader refuses it before any read: "expected
+ * totalWords <= options.traversalLimitInWords [8390039 <= 8388608];
+ * Message is too large." capnp_read_frame_alloc is that stream check. */
+static void check_unreached_segment(const char *dir) {
+  const char *label = "unreached-segment";
+  const uint32_t extra = 8388609u;
+  char path[512], err[512];
+  uint8_t *req = NULL, *big, *got = NULL;
+  size_t n = 0, tb, body, len, got_len = 0;
+  uint32_t nseg, i, total = 0;
+  capnp_dyn_t *d = NULL;
+  FILE *f;
+  int rc;
+  join_path(path, sizeof(path), dir, "blob-positions.bin");
+  if (read_file(path, &req, &n) || n < 8) {
+    fail(label, "unreadable");
+    free(req);
+    return;
+  }
+  nseg = capnp_load_le32(req) + 1u;
+  tb = (4u + 4u * (size_t)nseg + 7u) & ~(size_t)7u;
+  for (i = 0; i < nseg && 8u + 4u * i <= n; i++)
+    total += capnp_load_le32(req + 4u + 4u * i);
+  body = (size_t)total * 8u;
+  if (nseg != 2 || tb + body != n) {
+    fail(label, "fixture is not 2 segments");
+    free(req);
+    return;
+  }
+  /* 3 segment sizes after the count fill the table to 16 bytes. */
+  len = 16u + body + (size_t)extra * 8u;
+  big = (uint8_t *)calloc(len, 1);
+  if (!big) {
+    fail(label, "no memory");
+    free(req);
+    return;
+  }
+  capnp_store_le32(big, 2u);
+  memcpy(big + 4, req + 4, 8);
+  capnp_store_le32(big + 12, extra);
+  memcpy(big + 16, req + tb, body);
+  free(req);
+  rc = capnp_dyn_init_ex(&d, big, len, err, sizeof(err));
+  capnp_dyn_free(d);
+  if (rc != CAPNP_OK)
+    fail(label, err[0] ? err : "no load");
+  f = tmpfile();
+  if (!f || fwrite(big, 1, 16, f) != 16 || fflush(f) || fseek(f, 0, SEEK_SET)) {
+    fail(label, "tmpfile");
+  } else {
+    rc = capnp_read_frame_alloc(fileno(f), &got, &got_len);
+    free(got);
+    if (rc != CAPNP_ERR_BOUNDS)
+      fail(label, "frame read accepts more than the traversal limit");
+  }
+  if (f)
+    fclose(f);
+  free(big);
 }
 
 /* 8388600 zero-size enumerants, which 1.6.1 rejects at the second for a
@@ -2044,8 +2111,9 @@ int main(int argc, char **argv) {
   check_comp_slack(dir);
   check_zcomp_words(dir);
   check_brand_rss(dir);
-  check_group_grow_charge(dir);
+  check_exact_limits(dir);
   check_enum_zero_size(dir);
+  check_unreached_segment(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;
