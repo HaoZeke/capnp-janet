@@ -59,7 +59,8 @@ def main():
     for nm, case, out in zip(names, cases, outs):
         trav, nest, hx = case[:3]
         path = case[3] if len(case) > 3 else ""
-        canon, is_canon = out.split("\t")
+        canon, is_canon, spent = out.split("\t")
+        words, big = spent.split(":") if spent != "-" else ("-1", "0")
         if canon.startswith("N:"):
             sys.exit("gen-canonical-oracle: path %s does not read: %s" % (path, canon))
         print("/* %s */" % nm.replace("*/", "* /"))
@@ -68,8 +69,8 @@ def main():
                 print("/* %s */" % col[2:].replace("*/", "* /").rstrip())
         crc, cbytes = ("CAPNP_OK", canon) if not canon.startswith("E:") else (code(canon), "")
         irc, ival = ("CAPNP_OK", is_canon) if not is_canon.startswith("E:") else (code(is_canon), "0")
-        print('{%sull, %s, "%s", "%s",\n %s, "%s",\n %s, %s},'
-              % (trav, nest, hx, path, crc, cbytes, irc, ival))
+        print('{%sull, %s, "%s", "%s",\n %s, "%s",\n %s, %s, %sll, %s},'
+              % (trav, nest, hx, path, crc, cbytes, irc, ival, words, big))
 
 
 main()

@@ -142,3 +142,7 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_canonicalize_struct
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_message_is_canonical_ex

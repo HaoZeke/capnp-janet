@@ -488,6 +488,14 @@ page.
   =depth_limit=. A read that C++ throws on returns its error code.
   The check keeps 1 heap record per open nesting level, so its C stack
   use does not depend on =depth_limit=.
+- =capnp_message_is_canonical_ex= :: =int capnp_message_is_canonical_ex(const capnp_message_t *m, int *out, capnp_canonical_fault_t *fault)=.
+  The same check. When =fault= is not =NULL=, =fault->word= is the word
+  of segment 0 where the check stopped: the pointer word whose read
+  failed or whose target is not canonical, the read head when the
+  root's objects do not end at the end of segment 0, or the segment
+  size when =*out= is 1. =fault->traversal_left= is =m->traversal_left=
+  less the words the check read, which is the limit a C++ reader has
+  left after =isCanonical=. =m= is not changed.
 
 * Pointer words
 

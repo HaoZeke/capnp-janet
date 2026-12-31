@@ -714,6 +714,7 @@ typedef struct {
   size_t n;
   size_t cap;
   size_t root_head;
+  size_t stop; /* capnp_canonical_fault_t.word */
   ic_frame inl[IC_INLINE_FRAMES];
 } ic_walk;
 
@@ -796,9 +797,10 @@ static int ic_nonnull(capnp_message_t *m, uint32_t seg, size_t at,
 
 /* The start of StructReader::isCanonical: the struct's place, its data
  * and pointer truncation flags, and the read head past its sections.
- * Its pointers are walked after this returns. */
-static int ic_struct_open(const capnp_ptr_t *s, size_t *head, int *ok,
-                          int *dtrunc, int *ptrunc) {
+ * Its pointers are walked after this returns. A failed read of the last
+ * pointer sets *stop to that word. */
+static int ic_struct_open(const capnp_ptr_t *s, size_t *head, size_t *stop,
+                          int *ok, int *dtrunc, int *ptrunc) {
   int rc;
   *ok = 0;
   if (s->word != *head || s->data_bits != 0)
@@ -809,8 +811,10 @@ static int ic_struct_open(const capnp_ptr_t *s, size_t *head, int *ok,
   if (s->pwords != 0) {
     size_t last = s->word + s->dwords + (size_t)s->pwords - 1u;
     rc = ic_nonnull(s->msg, s->seg, last, ptrunc);
-    if (rc)
+    if (rc) {
+      *stop = last;
       return rc;
+    }
   }
   *head += (size_t)s->dwords + s->pwords;
   *ok = 1;
@@ -898,6 +902,7 @@ static int ic_slot(ic_walk *w, const capnp_ptr_t *holder, uint32_t idx,
   capnp_ptr_t o;
   uint64_t wd = seg_load(holder->msg, holder->seg, at);
   int rc;
+  w->stop = at;
   if (wd == 0) {
     *ok = 1;
     return CAPNP_OK;
@@ -918,7 +923,7 @@ static int ic_slot(ic_walk *w, const capnp_ptr_t *holder, uint32_t idx,
       *ok = o.seg == 0 && o.word == at;
       return CAPNP_OK;
     }
-    rc = ic_struct_open(&o, ic_head(w, h), ok, &dt, &pt);
+    rc = ic_struct_open(&o, ic_head(w, h), &w->stop, ok, &dt, &pt);
     if (rc || !*ok)
       return rc;
     if (!(f = ic_push(w)))
@@ -963,6 +968,7 @@ static int ic_run(ic_walk *w, int *ok) {
       }
       if (f->type == IC_STRUCT) {
         if (!f->dt) {
+          w->stop = f->at;
           *ok = 0;
           return CAPNP_OK;
         }
@@ -992,10 +998,11 @@ static int ic_run(ic_walk *w, int *ok) {
         int self = (int)(w->n - 1);
         p = f->p;
         i = f->next++;
+        w->stop = at;
         rc = capnp_list_get_struct(&p, i, &el);
         if (rc)
           return rc;
-        rc = ic_struct_open(&el, ic_head(w, f->head), ok, &dt, &pt);
+        rc = ic_struct_open(&el, ic_head(w, f->head), &w->stop, ok, &dt, &pt);
         if (rc || !*ok)
           return rc;
         if (!(f = ic_push(w)))
@@ -1011,6 +1018,7 @@ static int ic_run(ic_walk *w, int *ok) {
       }
       *ic_head(w, f->head) = f->own;
       if (!(f->dt && f->pt)) {
+        w->stop = f->at;
         *ok = 0;
         return CAPNP_OK;
       }
@@ -1021,7 +1029,8 @@ static int ic_run(ic_walk *w, int *ok) {
   return CAPNP_OK;
 }
 
-int capnp_message_is_canonical(const capnp_message_t *m, int *out) {
+int capnp_message_is_canonical_ex(const capnp_message_t *m, int *out,
+                                  capnp_canonical_fault_t *fault) {
   capnp_message_t mut;
   capnp_ptr_t holder;
   ic_walk w;
@@ -1030,6 +1039,10 @@ int capnp_message_is_canonical(const capnp_message_t *m, int *out) {
   if (!m || !out)
     return CAPNP_ERR_ARG;
   *out = 0;
+  if (fault) {
+    fault->word = 0;
+    fault->traversal_left = m->traversal_left;
+  }
   /* ReaderArena::tryGetSegment is null for an empty segment, so an
    * empty segment 0 is not canonical and an empty segment 1 is no
    * second segment. Later segments are not looked at. */
@@ -1055,15 +1068,27 @@ int capnp_message_is_canonical(const capnp_message_t *m, int *out) {
   w.n = 0;
   w.cap = IC_INLINE_FRAMES;
   w.root_head = 1;
+  w.stop = 0;
   rc = ic_slot(&w, &holder, 0, 0, 0, -1, &ok);
-  if (!rc && ok)
+  if (!rc && ok) {
     rc = ic_run(&w, &ok);
+    if (!rc && ok)
+      w.stop = w.root_head;
+  }
   if (w.fr != w.inl)
     free(w.fr);
+  if (fault) {
+    fault->word = w.stop;
+    fault->traversal_left = mut.traversal_left;
+  }
   if (rc)
     return rc;
   *out = ok && w.root_head == mut.segs[0].words;
   return CAPNP_OK;
+}
+
+int capnp_message_is_canonical(const capnp_message_t *m, int *out) {
+  return capnp_message_is_canonical_ex(m, out, NULL);
 }
 
 int capnp_copy_ptr_segment(const capnp_ptr_t *src, int keep_size,

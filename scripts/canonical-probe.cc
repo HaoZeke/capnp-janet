@@ -8,6 +8,11 @@
  * throws holds `E:` and the exception description. Each column reads a
  * fresh message, so the two share no traversal budget.
  *
+ * A third column holds `<words>:<0|1>`: the smallest traversal limit at
+ * which isCanonical() does not throw, which is the number of words it
+ * reads, and its result, both at the case's nesting limit. It is `-`
+ * when isCanonical() throws at a limit of 8 Mi words.
+ *
  * A path picks the struct the first column canonicalizes. It is a list
  * of steps joined by `/`: `pK` reads pointer K of the current struct as
  * an AnyStruct, and `lK.I` reads pointer K as a List(AnyStruct) and
@@ -39,6 +44,20 @@ static std::string hex(kj::ArrayPtr<const kj::byte> b) {
     s += digits[c & 15];
   }
   return s;
+}
+
+static int is_canonical(kj::ArrayPtr<const capnp::word> words, uint64_t trav,
+                        int nest) {
+  int is = -1;
+  auto ex = kj::runCatchingExceptions([&]() {
+    capnp::ReaderOptions opts;
+    opts.traversalLimitInWords = trav;
+    opts.nestingLimit = nest;
+    capnp::FlatArrayMessageReader r(words, opts);
+    is = r.isCanonical() ? 1 : 0;
+  });
+  (void)ex;
+  return is;
 }
 
 int main() {
@@ -91,7 +110,20 @@ int main() {
       is = r.isCanonical() ? "1" : "0";
     });
     KJ_IF_MAYBE(e, is_ex) { is = described(*e); }
-    std::cout << canon << "\t" << is << "\n";
+    std::string spent = "-";
+    int big = is_canonical(words, 8388608, opts.nestingLimit);
+    if (big >= 0) {
+      uint64_t lo = 0, hi = 8388608;
+      while (lo < hi) {
+        uint64_t mid = lo + (hi - lo) / 2;
+        if (is_canonical(words, mid, opts.nestingLimit) < 0)
+          lo = mid + 1;
+        else
+          hi = mid;
+      }
+      spent = std::to_string(lo) + ":" + std::to_string(big);
+    }
+    std::cout << canon << "\t" << is << "\t" << spent << "\n";
   }
   return 0;
 }

@@ -127,6 +127,10 @@ struct oracle_row {
   const char *canon;
   int is_rc;
   int is_canon;
+  /* Words isCanonical reads at 8 Mi words and the row's nesting limit,
+   * and its result there. -1 when it throws there. */
+  long long is_words;
+  int is_big;
 };
 
 static const struct oracle_row oracle[] = {
@@ -225,6 +229,74 @@ static void test_oracle(void) {
     CHECK_EQ_U32(rc, o->is_rc, msg);
     if (rc == CAPNP_OK)
       CHECK_EQ_U32(yes, o->is_canon, msg);
+    {
+      capnp_canonical_fault_t f;
+      int yes2 = -1;
+      CHECK_EQ_U32(capnp_message_is_canonical_ex(&m, &yes2, &f), rc, msg);
+      CHECK_EQ_U32(yes2, yes, msg);
+      if (rc == CAPNP_OK && yes)
+        CHECK_EQ_U64(f.word, m.segs[0].words, msg);
+      CHECK(f.traversal_left <= o->trav, msg);
+      if (o->is_words >= 0) {
+        m.traversal_left = 8388608u;
+        CHECK_EQ_U32(capnp_message_is_canonical_ex(&m, &yes2, &f), CAPNP_OK,
+                     msg);
+        CHECK_EQ_U32(yes2, o->is_big, msg);
+        CHECK_EQ_U64(f.traversal_left, 8388608u - (uint64_t)o->is_words, msg);
+        CHECK_EQ_U64(m.traversal_left, 8388608u, msg);
+      }
+    }
+    capnp_message_free(&m);
+    free(in);
+  }
+}
+
+/* The word capnp_message_is_canonical_ex stops at, for oracle rows
+ * whose layout names it. C++ reports no position, so these words follow
+ * from the layouts. */
+static void test_is_canonical_stop_word(void) {
+  static const struct {
+    const char *name;
+    const char *in;
+    int rc;
+    int yes;
+    size_t word;
+  } rows[] = {
+      /* pointer 0 at word 1 targets word 4, read head is at word 3 */
+      {"two child structs out of order",
+       "000000000500000000000000000002000800000001000000000000000100000005"
+       "000000000000000600000000000000",
+       CAPNP_OK, 0, 1},
+      /* the root's objects end at word 2 of 3 */
+      {"word after the message",
+       "0000000003000000000000000100000001000000000000000000000000000000",
+       CAPNP_OK, 0, 2},
+      /* the root struct keeps a zero data word */
+      {"trailing zero data word",
+       "0000000003000000000000000200000001000000000000000000000000000000",
+       CAPNP_OK, 0, 0},
+      /* the last pointer, at word 1, is a far pointer to segment 5 */
+      {"last pointer far to missing segment",
+       "000000000200000000000000000001000200000005000000", CAPNP_ERR_KIND, 0,
+       1},
+      {"child struct in preorder",
+       "0000000003000000000000000000010000000000010000000500000000000000",
+       CAPNP_OK, 1, 3},
+  };
+  size_t r;
+  for (r = 0; r < sizeof rows / sizeof rows[0]; r++) {
+    size_t n = 0;
+    uint8_t *in = unhex(rows[r].in, &n);
+    capnp_message_t m = {0};
+    capnp_canonical_fault_t f;
+    int yes = -1;
+    CHECK(in && capnp_message_from_flat(&m, in, n) == CAPNP_OK, rows[r].name);
+    CHECK_EQ_U32(capnp_message_is_canonical_ex(&m, &yes, &f), rows[r].rc,
+                 rows[r].name);
+    CHECK_EQ_U32(yes, rows[r].yes, rows[r].name);
+    CHECK_EQ_U64(f.word, rows[r].word, rows[r].name);
+    CHECK_EQ_U32(capnp_message_is_canonical_ex(&m, &yes, NULL), rows[r].rc,
+                 rows[r].name);
     capnp_message_free(&m);
     free(in);
   }
@@ -262,6 +334,7 @@ struct deep_run {
   capnp_message_t *m;
   int rc[4];
   int yes[4];
+  capnp_canonical_fault_t fault;
 };
 
 static void *deep_check(void *arg) {
@@ -280,6 +353,9 @@ static void *deep_check(void *arg) {
     d->yes[i] = -1;
     d->rc[i] = capnp_message_is_canonical(d->m, &d->yes[i]);
   }
+  d->m->traversal_left = 8388608u;
+  d->m->depth_limit = DEEP_LINKS + 1;
+  capnp_message_is_canonical_ex(d->m, &d->yes[0], &d->fault);
   return NULL;
 }
 
@@ -314,6 +390,9 @@ static void test_is_canonical_deep_small_stack(void) {
   CHECK_EQ_U32(d.rc[1], CAPNP_ERR_DEPTH, "deep chain nesting limit");
   CHECK(d.rc[2] == CAPNP_OK && d.yes[2] == 1, "deep chain traversal");
   CHECK_EQ_U32(d.rc[3], CAPNP_ERR_TRAVERSAL, "deep chain traversal limit");
+  CHECK_EQ_U64(d.fault.word, DEEP_LINKS + 2u, "deep chain stop word");
+  CHECK_EQ_U64(d.fault.traversal_left, 8388608u - (DEEP_LINKS + 2u),
+               "deep chain words read");
   capnp_message_free(&m);
   free(buf);
 }
@@ -323,6 +402,7 @@ int main(void) {
   test_addressbook_canonical_readable();
   test_oracle();
   test_canonical_output_is_canonical();
+  test_is_canonical_stop_word();
   test_is_canonical_deep_small_stack();
   return harness_finish();
 }

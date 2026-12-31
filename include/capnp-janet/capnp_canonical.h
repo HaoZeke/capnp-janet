@@ -39,6 +39,27 @@ CAPNP_JANET_EXPORT int capnp_canonicalize_struct(const capnp_ptr_t *s, uint8_t *
  */
 CAPNP_JANET_EXPORT int capnp_message_is_canonical(const capnp_message_t *m, int *out);
 
+/* Where capnp_message_is_canonical_ex stopped. */
+typedef struct capnp_canonical_fault {
+  /* Word of segment 0. On an error, the pointer word whose read failed.
+   * When *out is 0, the pointer word whose target is not canonical, or
+   * the read head when the root's objects end before or after the end
+   * of segment 0. When *out is 1, the segment size. 0 when segment 0 is
+   * empty or segment 1 holds words. */
+  size_t word;
+  /* m->traversal_left less the words the check read. This is the limit
+   * a C++ reader has left after MessageReader::isCanonical. */
+  uint64_t traversal_left;
+} capnp_canonical_fault_t;
+
+/*
+ * capnp_message_is_canonical, and when fault is not NULL, where the check
+ * stopped. The return code and *out are the same as for
+ * capnp_message_is_canonical. m is not changed.
+ */
+CAPNP_JANET_EXPORT int capnp_message_is_canonical_ex(const capnp_message_t *m, int *out,
+                                                     capnp_canonical_fault_t *fault);
+
 /* Stream-framed single-segment form of the canonical message (for roundtrip). */
 CAPNP_JANET_EXPORT int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out,
                               size_t *out_len);

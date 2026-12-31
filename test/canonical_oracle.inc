@@ -3,2501 +3,2501 @@
 /* null root */
 {8388608ull, 64, "00000000010000000000000000000000", "",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 1ll, 1},
 /* zero-size struct at offset -1 */
 {8388608ull, 64, "0000000001000000fcffffff00000000", "",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 1ll, 1},
 /* zero-size struct at offset 1 */
 {8388608ull, 64, "000000000200000004000000000000000000000000000000", "",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* one nonzero data word */
 {8388608ull, 64, "000000000200000000000000010000000100000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 2ll, 1},
 /* trailing zero data word */
 {8388608ull, 64, "0000000003000000000000000200000001000000000000000000000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* trailing null pointer */
 {8388608ull, 64, "0000000003000000000000000100010001000000000000000000000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* struct gap before body */
 {8388608ull, 64, "0000000003000000040000000100000000000000000000000100000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 2ll, 0},
 /* word after the message */
 {8388608ull, 64, "0000000003000000000000000100000001000000000000000000000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 2ll, 0},
 /* child struct in preorder */
 {8388608ull, 64, "0000000003000000000000000000010000000000010000000500000000000000", "",
  CAPNP_OK, "000000000000010000000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* two child structs in preorder */
 {8388608ull, 64, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "",
  CAPNP_OK, "00000000000002000400000001000000040000000100000005000000000000000600000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs out of order */
 {8388608ull, 64, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "",
  CAPNP_OK, "00000000000002000400000001000000040000000100000006000000000000000500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* last pointer far to missing segment */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 64, "000000000200000000000000000001000200000005000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer far to empty segment */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 64, "0100000002000000000000000000000000000000000001000200000001000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer far pad out of bounds */
 /* expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "000000000200000000000000000001004a00000000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* last pointer far pad is far */
 /* Unexpected FAR pointer. */
 /* far pointer not followed? */
 {8388608ull, 64, "0000000003000000000000000000010012000000000000001200000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer double far pad not far */
 /* expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer. */
 /* expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer. */
 {8388608ull, 64, "00000000040000000000000000000100160000000000000004000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer double far to missing segment */
 /* expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment. */
 /* expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment. */
 {8388608ull, 64, "00000000040000000000000000000100160000000000000002000000040000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer double far tag is unknown OTHER */
 /* Unknown pointer type. */
 /* expected ptr->isCapability(); unknown pointer type */
 {8388608ull, 64, "00000000040000000000000000000100160000000000000002000000000000000700000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer far, traversal 1 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 64, "0000000003000000000000000000010012000000000000000000000001000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 3ll, 0},
 /* last pointer far, traversal 2 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {2ull, 64, "0000000003000000000000000000010012000000000000000000000001000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 3ll, 0},
 /* last pointer far, traversal 3 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {3ull, 64, "0000000003000000000000000000010012000000000000000000000001000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* last pointer far, traversal 4 */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {4ull, 64, "0000000003000000000000000000010012000000000000000000000001000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* last pointer unknown OTHER kind */
 /* Unknown pointer type. */
 /* expected ptr->isCapability(); unknown pointer type */
 {8388608ull, 64, "000000000200000000000000000001000700000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* last pointer capability */
 /* Cannot create a canonical message with a capability */
 {8388608ull, 64, "000000000200000000000000000001000300000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 2ll, 0},
 /* first pointer unknown OTHER kind, last null */
 /* Unknown pointer type. */
 {8388608ull, 64, "0000000003000000000000000000020007000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* root far pointer */
 {8388608ull, 64, "01000000010000000200000000000000020000000100000000000000010000000100000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* second segment empty */
 {8388608ull, 64, "0100000002000000000000000000000000000000010000000100000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 2ll, 1},
 /* second segment one word */
 {8388608ull, 64, "01000000020000000100000000000000000000000100000001000000000000000000000000000000", "",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* empty first segment */
 /* expected segment != nullptr && segment->checkObject(segment->getStartPtr(), ONE * WORDS); Message did not contain a root pointer. */
 {8388608ull, 64, "0000000000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* byte list padded with zero */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "0000000002000000010000001a0000000102030000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 2ll, 1},
 /* byte list padding nonzero */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "0000000002000000010000001a000000010203ff00000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 2ll, 0},
 /* bit list padding nonzero */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "000000000200000001000000190000000d00000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 2ll, 0},
 /* void list root */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "0000000001000000fdffffff28000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 6ll, 0},
 /* composite list root */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "0000000003000000010000000f00000004000000010000000900000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* empty composite list with nonzero element size */
 {8388608ull, 64, "0000000003000000000000000000010001000000070000000000000001000000", "",
  CAPNP_OK, "000000000000010001000000070000000000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* composite element trailing zero */
 {8388608ull, 64, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "",
  CAPNP_OK, "00000000000001000100000017000000080000000100000001000000000000000000000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite elements of zero size */
 {8388608ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "",
  CAPNP_OK, "000000000000010001000000070000000c00000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* pointer list element out of order */
 {8388608ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "",
  CAPNP_OK, "000000000000010001000000160000000400000001000000040000000100000002000000000000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* nesting limit 1 with child struct */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 1, "0000000003000000000000000000010000000000010000000500000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* nesting limit 0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 0, "000000000200000000000000010000000100000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* traversal limit 0 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {0ull, 64, "000000000200000000000000010000000100000000000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 2ll, 1},
 /* traversal limit 1 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 64, "000000000200000000000000010000000100000000000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 2ll, 1},
 /* NaN payload kept */
 {8388608ull, 64, "00000000020000000000000001000000010000000000f87f", "",
  CAPNP_OK, "0000000001000000010000000000f87f",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 2ll, 1},
 /* sampled, canonicalize BOUNDS, isCanonical 0 */
 /* expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {17ull, 64, "000000000f0000004210000000000000000000000000000000000000000016000000000000b80000000000000000000000000000000000000000000000000000090000008b000000e0bfffff0500020046d27a4bffe9cbbe000000000000000094bd01b28745320965e8929eeed442f500d40000000000009035f733d7130921", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical 0 */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "00000000070000003200000000000000230100000000f0ff000000000000f87f000000000000000100000000000000000000000000000000e8ffffff9c500200", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical 0 */
 /* expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "0000000001000000feffffff00000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:BOUNDS */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "0000000001000000fcffffff00001000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:BOUNDS */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "0000000003000000000000000000010001000000470000000000000000d60000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:BOUNDS */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "000000000400000004004e000100010000000200000000000000cd00000000000000400000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:OTHER */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected ptr->isCapability(); unknown pointer type */
 {8388608ull, 64, "0000000009000000000000000100020000000000000000ca040000000500400003020000020000004c3a03aa65c67d7e44621dd9f7d2cd3c0000ce000000000072c02260ad6822c10000000000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:OTHER */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected ptr->isCapability(); unknown pointer type */
 {8388608ull, 64, "000000000a00000000000000000001000000000005000200ba00000000000000000000000000cb00230100000000f0fffcc43964eb48fe410000000000200000050004000700000007000000100000000000000000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {15ull, 64, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8388608ull, 64, "00000000050000000000000000000300fcffffff00000000050000008800001001000000078000004400000000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV */
 /* expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {17ull, 64, "000000000a0000000000000001000200000000003e0000000500000007000000050000022d0000001400001000000000af000000000000000000000000000000000000000000000022ddb59b40a26b8d0000b50000000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0 */
 /* Cannot create a canonical message with a capability */
 {8388608ull, 64, "00000000060000002a00000000000000753dcd12b34ca05c0000000000000000aebfccd1633305660300000002000000ecffffff03000100", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0 */
 /* Cannot create a canonical message with a capability */
 {8388608ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0 */
 /* Cannot create a canonical message with a capability */
 {8388608ull, 64, "0000000006000000000000000100020000d5000000000008040000000200000003000000000000002eb7235dd742ea4f0000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 6ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 0, "01000000030000000100000000000000000000000000810000000000010000006b000000000000000000000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 0, "010000000100000002000000000000000a00000001000080ce00000006000090f8ffffff01000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 0, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 1 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8ull, 2, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 2, "0000000004000000000000000100010060bf6111ebd197ea01000000070000000800000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 2, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 0, "0000000003000000000000000100010000000000000016000300000002000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8ull, 0, "000000000400000000000000020000004a55e80d2ce70453757e17ba85f4a3aa0000000000000000", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 0, "0000000006000000000000000000020004000000010000000400000002000000efd3279d64149b4500009e00020010000000000000000026", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical E:SEG */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {10ull, 1, "000000000200000000000000000001000a00000000003d00", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical E:SEG */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 1, "00000000060000000000000002000100010000000000f87f0fa9255a560f5381020000000200000000000000000000d0e13b7c00ac1416e0", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical E:SEG */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 1, "000000000a0000000000000004000100010000000000f87f0000fe000000000089cea2328516063d4ba979b6deaee88d0200000001000200000000000000005f000000000000000001000000140000004200a07f0100c07f", "",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical 0 */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 4, "0000000006000000050000001f0000001a5e45d5e67931570c00000001000000000000000000000000000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize KIND, isCanonical 0 */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "0000000006000000010000008b0000000000000000b00000739aa5bb4ef882b6f4ca82ec03d28ba86e0000000000000074388fd4c37d6e33", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 6ll, 0},
 /* sampled, canonicalize KIND, isCanonical 0 */
 /* expected ref->kind() == WirePointer::STRUCT [2 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "000000000300000002000000000000005800000000000000f8ffffff00000100", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize KIND, isCanonical 1 */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 64, "0000000001000000fdffbfff00000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 1ll, 1},
 /* sampled, canonicalize KIND, isCanonical 1 */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {37ull, 5, "00000000010000000100000088000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 18ll, 1},
 /* sampled, canonicalize KIND, isCanonical 1 */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 {8388608ull, 1, "0000000003000000010000004a000000b8a91877499c5d710000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* sampled, canonicalize KIND, isCanonical E:BOUNDS */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "00000000010000000180e50002e80000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:BOUNDS */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {55ull, 64, "0000000004000000e10000004a0000000fea68927a54530ac37656c7c6f6527a0000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:BOUNDS */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 64, "0000000003000000010000000fb10000040c0000000001000100000002000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:DEPTH */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 1, "0000000009000000010000001700000004000000010001000300000000000000000000000100010002000000000000000100000017000000040000000100010001000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:DEPTH */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "0000000009000000010000001700000004000000010001000300000000000000000000000100010002000000000000000100000017000000040000000100010001000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:DEPTH */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 2, "0000000009000000010000001700000004000000010001000300000000000000000000000100010002000000000000000100000017000000040000000100010001000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:OTHER */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [31489 <= 1]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "0000000003000000010000000f00000004000000017b00000000000002020000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:OTHER */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [1081344 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "000000000200000001000000070000000000420000000100", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:OTHER */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [6147 <= 3]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "0000000006000000050000001f00000000000000000000000c00000000080100000000000000000000000000000000000000100015000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:TRAV */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8388608ull, 64, "0000000001000000010000f388000008", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:TRAV */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {2ull, 64, "0000000001000000fdffffff00000001", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 2097153ll, 0},
 /* sampled, canonicalize KIND, isCanonical E:TRAV */
 /* expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {34ull, 64, "000000000b0000000100000000000300000000000000000004000000010003000000000000000000000000000000f900090000001700000000000000000000000000000000000000040000000100010000000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 24577ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0 */
 /* Unknown pointer type. */
 {8388608ull, 64, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0 */
 /* expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer. */
 {40ull, 64, "01000000010000000200000000000000060000000100000000000000010000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0 */
 /* Unknown pointer type. */
 {8388608ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER */
 /* expected actualSize <= wordCount [4 <= 0]; Struct list pointer's elements overran size. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER */
 /* expected actualSize <= wordCount [24579 <= 3]; Struct list pointer's elements overran size. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [24579 <= 3]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "00000000070000000000000000000200fcffffff00000000010000001f0000000c0000000100002000006b0000000000706d8bd3c74e72cbd2ed02058aaa0095", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER */
 /* expected actualSize <= wordCount [17408 <= 0]; Struct list pointer's elements overran size. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [17408 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "000000000600000000000000010003007c000000000000000000000000000000050000000700000005000000040000004400000000040000", "",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical 0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 64, "0000000001000000feffffff00000400", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize SEG, isCanonical 0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 64, "000000000200000002000000010080000000000000003c00", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize SEG, isCanonical 0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 64, "00000000030000000200040002000000000000000000007910d6dc6093c2abcc", "",
  CAPNP_ERR_KIND, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {10ull, 64, "000000000500000000000000000001000200000000000100010000000f00000004000000018000000000006700000000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 64, "000000000300000000000000010001002e4f831f83d51f83feffffff00080000", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "",
  CAPNP_ERR_KIND, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 0 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {0ull, 64, "0100000005000000010000000000000000000000010002000000000000004800050000000200002000000000010000003d193c5f326cb9c30000000000000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 0 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 64, "0000000002000000fcffffff000000006477ac36b3a5512c", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 0 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {5ull, 64, "01000000060000000100000000000000000000000500000000010000006100000000000000000000ffffffffffffffff00000000000000002c3cc1f01db96e060000000000000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 1 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 2, "0000000001000000fcffffff00000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 1ll, 1},
 /* sampled, canonicalize TRAV, isCanonical 1 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {5ull, 64, "0000000005000000000000000000010001000000170000000400000002000000000000000000000000000000c6000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize TRAV, isCanonical 1 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 3, "0000000001000000fcffffff00000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 1ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:BOUNDS */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {1ull, 64, "0000000001000000fcffffff00004000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:BOUNDS */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {1ull, 64, "0000000001000000fcfffffb00000001", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:BOUNDS */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {1ull, 5, "0000000001000000fcfffdff40000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {1ull, 0, "0000000002000000fcffffff000000003663b1b9be8881b0", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {1ull, 0, "000000000300000000000000020000000000000000000000d4450d5fa9fb5763", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {1ull, 0, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:OTHER */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4096 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {3ull, 64, "0000000003000000000000000000010001000000070000000400000000000010", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:OTHER */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [10245 <= 5]; INLINE_COMPOSITE list's elements overrun its word count. */
 {11ull, 64, "000000000b00000000000000020002000000000000e10000448743c11b533a43fcffffff00000000010000002f0000001400000001080000b98c926caa0063c4000000000000000000000000000000b28dcc2c97f458955dffffffffffffffff", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:OTHER */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [2 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {3ull, 64, "0000000003000000000000000000010001000000070000000800000001000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 64, "0000000004000000000000000200000076000000000000000000000000650000fdd583a9f30bab13", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 3ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {0ull, 64, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {1ull, 64, "00000000050000000000000002000100d93f02f7fa03ddde0100c07f0004000000000000000001000100000006000000", "",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 0 */
 {8388608ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "",
  CAPNP_OK, "00000000000002000500000008000000000000000000030008000000010000000000000000000000fcffffff000000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0 */
 {8388608ull, 64, "00000000040000000000000003000000695088824c6b32b900000000000000000000000000000000", "",
  CAPNP_OK, "0000000001000000695088824c6b32b9",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0 */
 {35ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "",
  CAPNP_OK, "00000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 1 */
 {8388608ull, 64, "0000000004000000000000000300000000000000000000000241d492eb9d23279d677d76aae98ecb", "",
  CAPNP_OK, "000000000300000000000000000000000241d492eb9d23279d677d76aae98ecb",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 4ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1 */
 {6ull, 64, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "",
  CAPNP_OK, "0000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1 */
 {8388608ull, 64, "0000000003000000000000000200000000000000000000000046000000000000", "",
  CAPNP_OK, "000000000200000000000000000000000046000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "",
  CAPNP_OK, "0000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "",
  CAPNP_OK, "0000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "",
  CAPNP_OK, "0000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {6ull, 64, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "",
  CAPNP_OK, "0000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8ull, 64, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "",
  CAPNP_OK, "0000000002000100000000000100807f00000081000000000100000028000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {15ull, 64, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "",
  CAPNP_OK, "000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 16ll, 1},
 /* built tree in 4-word segments */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "",
  CAPNP_OK, "0000000001000300020000000000000009000000320000000800000001000300350000002700000068656c6c6f000000010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a000000000000000000000005000000120000000000000000000000353600000000000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "",
  CAPNP_OK, "0000000001000300030000000000000009000000320000000800000001000300650000002700000068656c6c6f000000020000000000000009000000320000000800000001000300350000002700000068656c6c6f000000010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a000000000000000000000005000000120000003500000000000000353600000000000008000000010001000700000000000000090000000a000000000000000000000005000000120000003500000000000000353600000000000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments */
 {8388608ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "",
  CAPNP_OK, "0000000000000200050000001e0000000d00000047000000000000000000000000000000000000000000000000000000080000000200020000000000000000000100000000000000000000000000000010000000010003000000000000000000010000000000000000000000000000003000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* trailing null pointer, struct at p0 */
 {8388608ull, 64, "0000000003000000000000000100010001000000000000000000000000000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* trailing null pointer, struct at p0, fewest traversal words */
 {4ull, 64, "0000000003000000000000000100010001000000000000000000000000000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* trailing null pointer, struct at p0, least nesting */
 {8388608ull, 1, "0000000003000000000000000100010001000000000000000000000000000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* child struct in preorder, struct at p0 */
 {8388608ull, 64, "0000000003000000000000000000010000000000010000000500000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* child struct in preorder, struct at p0, fewest traversal words */
 {4ull, 64, "0000000003000000000000000000010000000000010000000500000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* child struct in preorder, struct at p0, least nesting */
 {8388608ull, 2, "0000000003000000000000000000010000000000010000000500000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* two child structs in preorder, struct at p0 */
 {8388608ull, 64, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs in preorder, struct at p0, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs in preorder, struct at p0, least nesting */
 {8388608ull, 2, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs in preorder, struct at p1 */
 {8388608ull, 64, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "p1",
  CAPNP_OK, "00000000010000000600000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs in preorder, struct at p1, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "p1",
  CAPNP_OK, "00000000010000000600000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs in preorder, struct at p1, least nesting */
 {8388608ull, 2, "000000000500000000000000000002000400000001000000040000000100000005000000000000000600000000000000", "p1",
  CAPNP_OK, "00000000010000000600000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* two child structs out of order, struct at p0 */
 {8388608ull, 64, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "p0",
  CAPNP_OK, "00000000010000000600000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* two child structs out of order, struct at p0, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "p0",
  CAPNP_OK, "00000000010000000600000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* two child structs out of order, struct at p0, least nesting */
 {8388608ull, 2, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "p0",
  CAPNP_OK, "00000000010000000600000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* two child structs out of order, struct at p1 */
 {8388608ull, 64, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "p1",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* two child structs out of order, struct at p1, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "p1",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* two child structs out of order, struct at p1, least nesting */
 {8388608ull, 2, "000000000500000000000000000002000800000001000000000000000100000005000000000000000600000000000000", "p1",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* first pointer unknown OTHER kind, last null, struct at p1 */
 {8388608ull, 64, "0000000003000000000000000000020007000000000000000000000000000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* first pointer unknown OTHER kind, last null, struct at p1, fewest traversal words */
 {4ull, 64, "0000000003000000000000000000020007000000000000000000000000000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* first pointer unknown OTHER kind, last null, struct at p1, least nesting */
 {8388608ull, 1, "0000000003000000000000000000020007000000000000000000000000000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* composite element trailing zero, struct at l0.0 */
 {8388608ull, 64, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "l0.0",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite element trailing zero, struct at l0.0, fewest traversal words */
 {6ull, 64, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "l0.0",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite element trailing zero, struct at l0.0, least nesting */
 {8388608ull, 3, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "l0.0",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite element trailing zero, struct at l0.1 */
 {8388608ull, 64, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite element trailing zero, struct at l0.1, fewest traversal words */
 {6ull, 64, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite element trailing zero, struct at l0.1, least nesting */
 {8388608ull, 3, "000000000500000000000000000001000100000017000000080000000100000001000000000000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* composite elements of zero size, struct at l0.0 */
 {8388608ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.0, fewest traversal words */
 {7ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.0, least nesting */
 {8388608ull, 3, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.1 */
 {8388608ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.1, fewest traversal words */
 {7ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.1, least nesting */
 {8388608ull, 3, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.2 */
 {8388608ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.2, fewest traversal words */
 {7ull, 64, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* composite elements of zero size, struct at l0.2, least nesting */
 {8388608ull, 3, "0000000003000000000000000000010001000000070000000c00000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* pointer list element out of order, struct at l0.0 */
 {8388608ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0",
  CAPNP_OK, "000000000000010000000000010000000200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0, fewest traversal words */
 {6ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0",
  CAPNP_OK, "000000000000010000000000010000000200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {5ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0, least nesting */
 {8388608ull, 4, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0",
  CAPNP_OK, "000000000000010000000000010000000200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0/p0 */
 {8388608ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0/p0",
  CAPNP_OK, "00000000010000000200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0/p0, fewest traversal words */
 {6ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0/p0",
  CAPNP_OK, "00000000010000000200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.0/p0, least nesting */
 {8388608ull, 4, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.0/p0",
  CAPNP_OK, "00000000010000000200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1 */
 {8388608ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1",
  CAPNP_OK, "000000000000010000000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1, fewest traversal words */
 {6ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1",
  CAPNP_OK, "000000000000010000000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {5ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1, least nesting */
 {8388608ull, 4, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1",
  CAPNP_OK, "000000000000010000000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1/p0 */
 {8388608ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1/p0",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1/p0, fewest traversal words */
 {6ull, 64, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1/p0",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* pointer list element out of order, struct at l0.1/p0, least nesting */
 {8388608ull, 4, "0000000006000000000000000000010001000000160000000800000001000000000000000100000001000000000000000200000000000000", "l0.1/p0",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* nesting limit 1 with child struct, struct at p0, fewest traversal words */
 {4ull, 64, "0000000003000000000000000000010000000000010000000500000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* nesting limit 1 with child struct, struct at p0, least nesting */
 {8388608ull, 2, "0000000003000000000000000000010000000000010000000500000000000000", "p0",
  CAPNP_OK, "00000000010000000500000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 3ll, 1},
 /* sampled, canonicalize BOUNDS, isCanonical E:OTHER, struct at p0 */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 /* expected ptr->isCapability(); unknown pointer type */
 {8388608ull, 64, "000000000a00000000000000000001000000000005000200ba00000000000000000000000000cb00230100000000f0fffcc43964eb48fe410000000000200000050004000700000007000000100000000000000000000000", "p0",
  CAPNP_ERR_BOUNDS, "",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at l0.0, fewest traversal words */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {17ull, 64, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at l0.0, least nesting */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 3, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at l0.1, fewest traversal words */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {17ull, 64, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at l0.1, least nesting */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 3, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at l0.2, fewest traversal words */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {17ull, 64, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at l0.2, least nesting */
 /* expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema. */
 {8388608ull, 3, "0000000008000000000000000300020000000000000000000100c07f00000000000000000000cd000500000007000000050000000700010024000000000000000000000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at p0 */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8388608ull, 64, "00000000050000000000000000000300fcffffff00000000050000008800001001000000078000004400000000000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {5ull, 64, "00000000050000000000000000000300fcffffff00000000050000008800001001000000078000004400000000000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize BOUNDS, isCanonical E:TRAV, struct at p0, least nesting */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8388608ull, 2, "00000000050000000000000000000300fcffffff00000000050000008800001001000000078000004400000000000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.0 */
 {8388608ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.0",
  CAPNP_OK, "0000000001000000b200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.0, fewest traversal words */
 {5ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.0",
  CAPNP_OK, "0000000001000000b200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.0, least nesting */
 {8388608ull, 3, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.0",
  CAPNP_OK, "0000000001000000b200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.1 */
 {8388608ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.1",
  CAPNP_OK, "00000000010000006300000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.1, fewest traversal words */
 {5ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.1",
  CAPNP_OK, "00000000010000006300000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.1, least nesting */
 {8388608ull, 3, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.1",
  CAPNP_OK, "00000000010000006300000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.2 */
 {8388608ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.2",
  CAPNP_OK, "00000000010000007b00000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.2, fewest traversal words */
 {5ull, 64, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.2",
  CAPNP_OK, "00000000010000007b00000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at l1.2, least nesting */
 {8388608ull, 3, "000000000400000000000000000002000300000001000000010000002a000000b2637bebd27c127e", "l1.2",
  CAPNP_OK, "00000000010000007b00000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at p0 */
 {8388608ull, 64, "0000000006000000000000000100020000d5000000000008040000000200000003000000000000002eb7235dd742ea4f0000000000000000", "p0",
  CAPNP_OK, "00000000010000002eb7235dd742ea4f",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 6ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at p0, fewest traversal words */
 {7ull, 64, "0000000006000000000000000100020000d5000000000008040000000200000003000000000000002eb7235dd742ea4f0000000000000000", "p0",
  CAPNP_OK, "00000000010000002eb7235dd742ea4f",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 6ll, 0},
 /* sampled, canonicalize CAP, isCanonical 0, struct at p0, least nesting */
 {8388608ull, 2, "0000000006000000000000000100020000d5000000000008040000000200000003000000000000002eb7235dd742ea4f0000000000000000", "p0",
  CAPNP_OK, "00000000010000002eb7235dd742ea4f",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 6ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l0.0, fewest traversal words */
 {6ull, 64, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l0.0, least nesting */
 {8388608ull, 3, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l0.1, fewest traversal words */
 {6ull, 64, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l0.1, least nesting */
 {8388608ull, 3, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l0.2, fewest traversal words */
 {6ull, 64, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l0.2",
  CAPNP_OK, "00000000010000003300000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l0.2, least nesting */
 {8388608ull, 3, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l0.2",
  CAPNP_OK, "00000000010000003300000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l1.0, fewest traversal words */
 {7ull, 64, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l1.0",
  CAPNP_OK, "0000000001000000b000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 0, struct at l1.0, least nesting */
 {8388608ull, 3, "010000000700000001000000000000000000000000000200050000002b0000002e000000000000000000000033000000000000000000002b0200000001000000010000000a000000b000000000000000", "l1.0",
  CAPNP_OK, "0000000001000000b000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {6ull, 64, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l0.0",
  CAPNP_OK, "00000000010000006a79000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.0, least nesting */
 {8388608ull, 3, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l0.0",
  CAPNP_OK, "00000000010000006a79000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {6ull, 64, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l0.1",
  CAPNP_OK, "0000000001000000f8f0000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.1, least nesting */
 {8388608ull, 3, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l0.1",
  CAPNP_OK, "0000000001000000f8f0000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {6ull, 64, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l0.2",
  CAPNP_OK, "00000000010000000586000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.2, least nesting */
 {8388608ull, 3, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l0.2",
  CAPNP_OK, "00000000010000000586000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {7ull, 64, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.0, least nesting */
 {8388608ull, 3, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {7ull, 64, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.1, least nesting */
 {8388608ull, 3, "00000000060000000000000000000200050000002b00000009000000070000006a79f8f00586961400e80000000000000800000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.0, fewest traversal words */
 {7ull, 64, "0000000004000000000000000100010060bf6111ebd197ea01000000070000000800000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.0, least nesting */
 {8388608ull, 3, "0000000004000000000000000100010060bf6111ebd197ea01000000070000000800000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.1, fewest traversal words */
 {7ull, 64, "0000000004000000000000000100010060bf6111ebd197ea01000000070000000800000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.1, least nesting */
 {8388608ull, 3, "0000000004000000000000000100010060bf6111ebd197ea01000000070000000800000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l0.0",
  CAPNP_OK, "0000000001000000d6ab000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.0, least nesting */
 {8388608ull, 3, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l0.0",
  CAPNP_OK, "0000000001000000d6ab000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l0.1",
  CAPNP_OK, "0000000001000000a84c000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.1, least nesting */
 {8388608ull, 3, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l0.1",
  CAPNP_OK, "0000000001000000a84c000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l0.2",
  CAPNP_OK, "000000000100000036bc000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l0.2, least nesting */
 {8388608ull, 3, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l0.2",
  CAPNP_OK, "000000000100000036bc000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {24ull, 64, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.0, least nesting */
 {8388608ull, 3, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {24ull, 64, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.1, least nesting */
 {8388608ull, 3, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {24ull, 64, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l1.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical 1, struct at l1.2, least nesting */
 {8388608ull, 3, "0000000009000000000000000200020000000c00000000000100c07f00000000050000004b0000000d00000007000000d6aba84c36bc3ea1000000008f00000000000000000000004400000000000000", "l1.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 26ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH, struct at p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {5ull, 64, "0000000006000000000000000000020004000000010000000400000002000000efd3279d64149b4500009e00020010000000000000000026", "p0",
  CAPNP_OK, "0000000001000000efd3279d64149b45",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH, struct at p0, least nesting */
 {8388608ull, 2, "0000000006000000000000000000020004000000010000000400000002000000efd3279d64149b4500009e00020010000000000000000026", "p0",
  CAPNP_OK, "0000000001000000efd3279d64149b45",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH, struct at p1, fewest traversal words */
 {6ull, 64, "0000000006000000000000000000020004000000010000000400000002000000efd3279d64149b4500009e00020010000000000000000026", "p1",
  CAPNP_OK, "000000000200000000009e00020010000000000000000026",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize DEPTH, isCanonical E:DEPTH, struct at p1, least nesting */
 {8388608ull, 2, "0000000006000000000000000000020004000000010000000400000002000000efd3279d64149b4500009e00020010000000000000000026", "p1",
  CAPNP_OK, "000000000200000000009e00020010000000000000000026",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l0.0 */
 {8388608ull, 64, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "l0.0",
  CAPNP_OK, "00000000010000002cd6447b00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l0.0, fewest traversal words */
 {5ull, 64, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "l0.0",
  CAPNP_OK, "00000000010000002cd6447b00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l0.0, least nesting */
 {8388608ull, 3, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "l0.0",
  CAPNP_OK, "00000000010000002cd6447b00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l0.1 */
 {8388608ull, 64, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "l0.1",
  CAPNP_OK, "000000000100000085281d6e00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l0.1, fewest traversal words */
 {5ull, 64, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "l0.1",
  CAPNP_OK, "000000000100000085281d6e00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l0.1, least nesting */
 {8388608ull, 3, "010000000400000001000000000000000000000000000200050000001400000007000000030000002cd6447b85281d6e0000000000000000", "l0.1",
  CAPNP_OK, "000000000100000085281d6e00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.0 */
 {8388608ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.0, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.0, least nesting */
 {8388608ull, 3, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.1 */
 {8388608ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.1, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.1, least nesting */
 {8388608ull, 3, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.2 */
 {8388608ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.2, fewest traversal words */
 {5ull, 64, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical 0, struct at l1.2, least nesting */
 {8388608ull, 3, "000000000500000000000000000002000700000012000000050000002a00000000000000000000000000000000000000", "l1.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 3ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0 */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0, fewest traversal words */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {5ull, 64, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 1, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p1 */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p1, fewest traversal words */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {5ull, 64, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p1, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 1, "000000000500000000000000000003000000000000000000000000000000000001000000070000000400000004000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0 */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [24579 <= 3]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "00000000070000000000000000000200fcffffff00000000010000001f0000000c0000000100002000006b0000000000706d8bd3c74e72cbd2ed02058aaa0095", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {4ull, 64, "00000000070000000000000000000200fcffffff00000000010000001f0000000c0000000100002000006b0000000000706d8bd3c74e72cbd2ed02058aaa0095", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0, least nesting */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [24579 <= 3]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 2, "00000000070000000000000000000200fcffffff00000000010000001f0000000c0000000100002000006b0000000000706d8bd3c74e72cbd2ed02058aaa0095", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0 */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [17408 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 64, "000000000600000000000000010003007c000000000000000000000000000000050000000700000005000000040000004400000000040000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0, fewest traversal words */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [17408 <= 0]; INLINE_COMPOSITE list's elements overrun its word count. */
 {6ull, 64, "000000000600000000000000010003007c000000000000000000000000000000050000000700000005000000040000004400000000040000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize OTHER, isCanonical E:OTHER, struct at p0, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 1, "000000000600000000000000010003007c000000000000000000000000000000050000000700000005000000040000004400000000040000", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.0, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.0, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.1 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.1, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.1, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.2 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.2, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l0.2, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.0, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {9ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.0, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.0/p0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.0/p0, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {9ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.0/p0, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.1 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.1, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {9ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.1, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.1/p0 */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 5, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.1/p0, fewest traversal words */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {9ull, 64, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize SEG, isCanonical E:SEG, struct at l1.1/p0, least nesting */
 /* expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment. */
 {8388608ull, 3, "000000001000000000000000010003000000000000910000090000004a0000004a000000000000007a000000008400000000000000000000000000000000000000000000000000000000000000000000f5ffffff16000000884974dd9e88f1e388d8d7441a6b398e000000000000000000000000000000000000000000e50000ecffffff01000300", "l1.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_KIND, 0},
+ CAPNP_ERR_KIND, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 0, struct at p1, fewest traversal words */
 {6ull, 64, "0100000005000000010000000000000000000000010002000000000000004800050000000200002000000000010000003d193c5f326cb9c30000000000000000", "p1",
  CAPNP_OK, "00000000010000003d193c5f326cb9c3",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 0, struct at p1, least nesting */
 {8388608ull, 2, "0100000005000000010000000000000000000000010002000000000000004800050000000200002000000000010000003d193c5f326cb9c30000000000000000", "p1",
  CAPNP_OK, "00000000010000003d193c5f326cb9c3",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* sampled, canonicalize TRAV, isCanonical 1, struct at l0.0, fewest traversal words */
 {6ull, 64, "0000000005000000000000000000010001000000170000000400000002000000000000000000000000000000c6000000", "l0.0",
  CAPNP_OK, "0000000002000000000000000000000000000000c6000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize TRAV, isCanonical 1, struct at l0.0, least nesting */
 {8388608ull, 3, "0000000005000000000000000000010001000000170000000400000002000000000000000000000000000000c6000000", "l0.0",
  CAPNP_OK, "0000000002000000000000000000000000000000c6000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0",
  CAPNP_OK, "0000000000000100010000001b0000000000000004000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0, least nesting */
 {8388608ull, 4, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0",
  CAPNP_OK, "0000000000000100010000001b0000000000000004000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0/l0.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0/l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0/l0.0, least nesting */
 {8388608ull, 5, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0/l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0/l0.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0/l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0/l0.1, least nesting */
 {8388608ull, 5, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0/l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0/l0.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0/l0.2",
  CAPNP_OK, "00000000010000000400000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.0/l0.2, least nesting */
 {8388608ull, 5, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.0/l0.2",
  CAPNP_OK, "00000000010000000400000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.1",
  CAPNP_OK, "00000000000001000100000006000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.1, least nesting */
 {8388608ull, 4, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.1",
  CAPNP_OK, "00000000000001000100000006000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.2, least nesting */
 {8388608ull, 3, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.2/p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8ull, 64, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.2/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:DEPTH, struct at l0.2/p0, least nesting */
 {8388608ull, 3, "000000000a0000000000000000000100010000002e000000110000001b0000001100000006000000000000000000000008000000010000000900000007000000000000000400000000000000d50000000400000000000000", "l0.2/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 11ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:OTHER, struct at p0 */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [10245 <= 5]; INLINE_COMPOSITE list's elements overrun its word count. */
 {11ull, 64, "000000000b00000000000000020002000000000000e10000448743c11b533a43fcffffff00000000010000002f0000001400000001080000b98c926caa0063c4000000000000000000000000000000b28dcc2c97f458955dffffffffffffffff", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:OTHER, struct at p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {6ull, 64, "000000000b00000000000000020002000000000000e10000448743c11b533a43fcffffff00000000010000002f0000001400000001080000b98c926caa0063c4000000000000000000000000000000b28dcc2c97f458955dffffffffffffffff", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:OTHER, struct at p0, least nesting */
 /* expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [10245 <= 5]; INLINE_COMPOSITE list's elements overrun its word count. */
 {8388608ull, 2, "000000000b00000000000000020002000000000000e10000448743c11b533a43fcffffff00000000010000002f0000001400000001080000b98c926caa0063c4000000000000000000000000000000b28dcc2c97f458955dffffffffffffffff", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_BOUNDS, 0},
+ CAPNP_ERR_BOUNDS, 0, -1ll, 0},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0, fewest traversal words */
 {10ull, 64, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0",
  CAPNP_OK, "0000000000000100010000004b000000000000000000000000000000000000000000000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0, least nesting */
 {8388608ull, 4, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0",
  CAPNP_OK, "0000000000000100010000004b000000000000000000000000000000000000000000000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0/l0.0, fewest traversal words */
 {10ull, 64, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0/l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0/l0.0, least nesting */
 {8388608ull, 5, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0/l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0/l0.1, fewest traversal words */
 {10ull, 64, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0/l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0/l0.1, least nesting */
 {8388608ull, 5, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0/l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0/l0.2, fewest traversal words */
 {10ull, 64, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0/l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at l0.0/l0.2, least nesting */
 {8388608ull, 5, "00000000090000000000000003000100c70000000000000036000000000000000000000000007600010000000e000000010000004b000000000000000000000000000000000000000000000000000000", "l0.0/l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 9ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at p0, fewest traversal words */
 {6ull, 64, "00000000050000000000000002000100d93f02f7fa03ddde0100c07f0004000000000000000001000100000006000000", "p0",
  CAPNP_OK, "00000000000001000100000006000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at p0, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100d93f02f7fa03ddde0100c07f0004000000000000000001000100000006000000", "p0",
  CAPNP_OK, "00000000000001000100000006000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize TRAV, isCanonical E:TRAV, struct at p0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 2, "00000000050000000000000002000100d93f02f7fa03ddde0100c07f0004000000000000000001000100000006000000", "p0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l0.0 */
 {8388608ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l0.0, fewest traversal words */
 {5ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l0.0, least nesting */
 {8388608ull, 3, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1 */
 {8388608ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1",
  CAPNP_OK, "000000000000030008000000010000000000000000000000fcffffff000000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1, fewest traversal words */
 {8ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1",
  CAPNP_OK, "000000000000030008000000010000000000000000000000fcffffff000000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {7ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1, least nesting */
 {8388608ull, 3, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1",
  CAPNP_OK, "000000000000030008000000010000000000000000000000fcffffff000000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 2, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p0 */
 {8388608ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p0",
  CAPNP_OK, "00000000010000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p0, fewest traversal words */
 {8ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p0",
  CAPNP_OK, "00000000010000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p0, least nesting */
 {8388608ull, 3, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p0",
  CAPNP_OK, "00000000010000009252086c9b10a519",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p1 */
 {8388608ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p1, fewest traversal words */
 {7ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p1, least nesting */
 {8388608ull, 2, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p2 */
 {8388608ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p2, fewest traversal words */
 {7ull, 64, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p1/p2, least nesting */
 {8388608ull, 3, "000000000700000000000000000002000500001008000000000000000000030008000000010000000000000000000000fcf7ffff000000009252086c9b10a519", "p1/p2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 4ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p0 */
 {35ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {4ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at p0, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 1, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.0 */
 {35ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.0",
  CAPNP_OK, "00000000010000002000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.0, fewest traversal words */
 {6ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.0",
  CAPNP_OK, "00000000010000002000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.0, least nesting */
 {8388608ull, 3, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.0",
  CAPNP_OK, "00000000010000002000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.1 */
 {35ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.1",
  CAPNP_OK, "0000000001000000e200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.1, fewest traversal words */
 {6ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.1",
  CAPNP_OK, "0000000001000000e200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.1, least nesting */
 {8388608ull, 3, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.1",
  CAPNP_OK, "0000000001000000e200000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.2 */
 {35ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.2",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.2, fewest traversal words */
 {6ull, 64, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.2",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 0, struct at l1.2, least nesting */
 {8388608ull, 3, "000000000500000000000000000002000000000000000000010000004a00000020e201765d537fa1fb00000000000092", "l1.2",
  CAPNP_OK, "00000000010000000100000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 5ll, 0},
 /* sampled, canonicalize bytes, isCanonical 1, struct at l0.0 */
 {6ull, 64, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1, struct at l0.0, least nesting */
 {8388608ull, 3, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1, struct at l0.1 */
 {6ull, 64, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1, struct at l0.1, least nesting */
 {8388608ull, 3, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1, struct at l0.2 */
 {6ull, 64, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "l0.2",
  CAPNP_OK, "000000000100000009443e5d00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical 1, struct at l0.2, least nesting */
 {8388608ull, 3, "00000000050000000000000000000100010000002c000000000000000000000009443e5ddc7b59600000000000000000", "l0.2",
  CAPNP_OK, "000000000100000009443e5d00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 5ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {13ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0",
  CAPNP_OK, "0000000000000100000000000200020087cae94adfc1691d000000006500000000000000000000000100000001000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {12ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, least nesting */
 {8388608ull, 5, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0",
  CAPNP_OK, "0000000000000100000000000200020087cae94adfc1691d000000006500000000000000000000000100000001000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0/p0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {13ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0/p0",
  CAPNP_OK, "000000000200020087cae94adfc1691d000000006500000000000000000000000100000001000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0, least nesting */
 {8388608ull, 5, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0/p0",
  CAPNP_OK, "000000000200020087cae94adfc1691d000000006500000000000000000000000100000001000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0/p0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0/p0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0/p0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0/p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {13ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.0/p0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1/p0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1/p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {9ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1/p0, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {12ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2",
  CAPNP_OK, "00000000000001000000000000000100010000002b00000002403717270932d05500000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {11ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2, least nesting */
 {8388608ull, 5, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2",
  CAPNP_OK, "00000000000001000000000000000100010000002b00000002403717270932d05500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {12ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0",
  CAPNP_OK, "0000000000000100010000002b00000002403717270932d05500000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {11ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0, least nesting */
 {8388608ull, 5, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0",
  CAPNP_OK, "0000000000000100010000002b00000002403717270932d05500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 4, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0/l0.0, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {12ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0/l0.0",
  CAPNP_OK, "00000000010000000240000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0/l0.0, least nesting */
 {8388608ull, 6, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0/l0.0",
  CAPNP_OK, "00000000010000000240000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0/l0.1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {12ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0/l0.1",
  CAPNP_OK, "00000000010000003717000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0/l0.1, least nesting */
 {8388608ull, 6, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0/l0.1",
  CAPNP_OK, "00000000010000003717000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0/l0.2, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {12ull, 64, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0/l0.2",
  CAPNP_OK, "00000000010000002709000000000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.2/p0/l0.2, least nesting */
 {8388608ull, 6, "00000000100000000000000000000100010000002f00000014000000000001001000000002000200000000000000000018000000000001000000000000000000000000000000000087cae94adfc1691d000000006500000000000000000000000100000001000000010000002b00000002403717270932d05500000000000000058d42ca65d564f1", "l0.2/p0/l0.2",
  CAPNP_OK, "00000000010000002709000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 15ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, fewest traversal words */
 {17ull, 64, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.0",
  CAPNP_OK, "00000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, least nesting */
 {8388608ull, 4, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.0",
  CAPNP_OK, "00000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0, fewest traversal words */
 {17ull, 64, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/p0, least nesting */
 {8388608ull, 4, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.0/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.1",
  CAPNP_OK, "0000000003000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb139",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1, fewest traversal words */
 {17ull, 64, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.1",
  CAPNP_OK, "0000000003000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb139",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1/p0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.1/p0, fewest traversal words */
 {17ull, 64, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "l0.1/p0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at p1 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at p1, fewest traversal words */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {8ull, 64, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_TRAVERSAL, 0},
+ CAPNP_ERR_TRAVERSAL, 0, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at p1, least nesting */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 2, "00000000100000000000000003000300000000000100807f000000000000000051c65eba57e0d35c0900000047000000fcffffff00000000250000000500000008000000030001000000350000000000200000b600000000c5a24ddf9c48db62fcffffff00000000dedca15b790e24f1928e3a35b8a75c169fb995cba1ccb1390000000000000000", "p1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0 */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, fewest traversal words */
 {7ull, 64, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0",
  CAPNP_OK, "000000000000010001000000120000000000000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {6ull, 64, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, least nesting */
 {8388608ull, 4, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0",
  CAPNP_OK, "000000000000010001000000120000000000000000000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions. */
 {8388608ull, 3, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_ERR_DEPTH, 0},
+ CAPNP_ERR_DEPTH, 0, -1ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/l0.0, fewest traversal words */
 {7ull, 64, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0/l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/l0.0, least nesting */
 {8388608ull, 5, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0/l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/l0.1, fewest traversal words */
 {7ull, 64, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0/l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:DEPTH, struct at l0.0/l0.1, least nesting */
 {8388608ull, 5, "00000000060000000000000001000100db9a0a1357d5cddb010000000f000000040000000000010001000000120000000000000000000000", "l0.0/l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 6ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.0, fewest traversal words */
 {9ull, 64, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.0, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.1, fewest traversal words */
 {9ull, 64, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.1, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.2, fewest traversal words */
 {9ull, 64, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.2, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100000000c0000000000100c07f0000000001000000070000000c00000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 8ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.0, fewest traversal words */
 {10ull, 64, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.0, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.1, fewest traversal words */
 {10ull, 64, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.1, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.2, fewest traversal words */
 {10ull, 64, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.2, least nesting */
 {8388608ull, 3, "00000000050000000000000002000100000000000100807f000000810000000001000000280000000000000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 9ll, 0},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.0, fewest traversal words */
 {17ull, 64, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.0, least nesting */
 {8388608ull, 3, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.1, fewest traversal words */
 {17ull, 64, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.1, least nesting */
 {8388608ull, 3, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.2, fewest traversal words */
 {17ull, 64, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* sampled, canonicalize bytes, isCanonical E:TRAV, struct at l0.2, least nesting */
 {8388608ull, 3, "0000000007000000000000000500010000000000000000bd000000002a0000000000000086000000000000000000ce4000000000420000000100000048000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 1},
+ CAPNP_OK, 1, 16ll, 1},
 /* built tree in 4-word segments, struct at l0.0 */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l0.0",
  CAPNP_OK, "00000000010000006800000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l0.1 */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l0.1",
  CAPNP_OK, "00000000010000006500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l0.2 */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l0.2",
  CAPNP_OK, "00000000010000006c00000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1 */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000000000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1, fewest traversal words */
 {27ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000000000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {26ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1, least nesting */
 {8388608ull, 4, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000000000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.0, fewest traversal words */
 {23ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000000000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {22ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.0, least nesting */
 {8388608ull, 5, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000000000000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 4, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.1, fewest traversal words */
 {23ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {22ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.1, least nesting */
 {8388608ull, 5, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at p1/l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 4, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "p1/l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.0 */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.0, fewest traversal words */
 {17ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {16ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.0, least nesting */
 {8388608ull, 4, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.1 */
 {8388608ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.1, fewest traversal words */
 {17ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {16ull, 64, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.1, least nesting */
 {8388608ull, 4, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 4-word segments, struct at l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "08000000010000000500000002000000060000000200000008000000040000000800000004000000020000000100000000000000010003000200000000000000020000000200000002000000030000000200000007000000010000003200000068656c6c6f000000000000000200030001000000000000000000000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000012000000060000000000000000000000010000000a00000000000000000000000100000012000000353600000000000001000000370000000800000001000200070000000000000002000000080000000000000000000000000000000000000012000000080000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l0.0 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l0.0",
  CAPNP_OK, "00000000010000006800000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l0.1 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l0.1",
  CAPNP_OK, "00000000010000006500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l0.2 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l0.2",
  CAPNP_OK, "00000000010000006c00000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1",
  CAPNP_OK, "0000000001000300020000000000000009000000320000000800000001000300350000002700000068656c6c6f000000010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a000000000000000000000005000000120000003500000000000000353600000000000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1, fewest traversal words */
 {38ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1",
  CAPNP_OK, "0000000001000300020000000000000009000000320000000800000001000300350000002700000068656c6c6f000000010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a000000000000000000000005000000120000003500000000000000353600000000000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {37ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1, least nesting */
 {8388608ull, 5, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1",
  CAPNP_OK, "0000000001000300020000000000000009000000320000000800000001000300350000002700000068656c6c6f000000010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a000000000000000000000005000000120000003500000000000000353600000000000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 4, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1, fewest traversal words */
 {28ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {27ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1, least nesting */
 {8388608ull, 5, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 4, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.0, fewest traversal words */
 {26ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {25ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.0, least nesting */
 {8388608ull, 6, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 5, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.1, fewest traversal words */
 {26ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {25ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.1, least nesting */
 {8388608ull, 6, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/p1/l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 5, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/p1/l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.0, fewest traversal words */
 {21ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {20ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.0, least nesting */
 {8388608ull, 5, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 4, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.1, fewest traversal words */
 {21ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {20ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.1, least nesting */
 {8388608ull, 5, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p1/l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 4, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p1/l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.0 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.0, fewest traversal words */
 {17ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {16ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.0, least nesting */
 {8388608ull, 4, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.1 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.1, fewest traversal words */
 {17ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {16ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.1, least nesting */
 {8388608ull, 4, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 3, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built tree in 1 segment with trailing zero words, struct at p3 */
 {8388608ull, 64, "01000000260000000a000000000000000000000002000400030000000000000000000000000000000d000000320000000c000000020003000200000001000000000000000000000068656c6c6f0000000200000000000000000000000000000009000000320000000800000002000300410000003700000068656c6c6f0000000100000000000000000000000000000009000000320000000000000000000000050000003700000068656c6c6f00000008000000010002000700000000000000110000000a00000000000000000000000000000000000000090000001200000000000000000000003500000000000000353600000000000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000010000003700000008000000010002000700000000000000110000000a000000000000000000000000000000000000000900000012000000000000000000000035000000000000003536000000000000", "p3",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l0.0 */
 {8388608ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l0.0",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l0.1 */
 {8388608ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l0.1",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l0.2 */
 {8388608ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l0.2",
  CAPNP_OK, "fcffffff00000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0 */
 {8388608ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0",
  CAPNP_OK, "00000000020002000000000000000000010000000000000000000000000000000000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0, fewest traversal words */
 {34ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0",
  CAPNP_OK, "00000000020002000000000000000000010000000000000000000000000000000000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {33ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0, least nesting */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0",
  CAPNP_OK, "00000000020002000000000000000000010000000000000000000000000000000000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 5, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1, fewest traversal words */
 {33ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {32ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1, least nesting */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 5, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.0, fewest traversal words */
 {29ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {28ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.0, least nesting */
 {8388608ull, 7, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.1, fewest traversal words */
 {29ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {28ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.1, least nesting */
 {8388608ull, 7, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.0/p1/l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.0/p1/l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1 */
 {8388608ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1",
  CAPNP_OK, "00000000020002000000000000000000010000000000000000000000000000000000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1, fewest traversal words */
 {34ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1",
  CAPNP_OK, "00000000020002000000000000000000010000000000000000000000000000000000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {33ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1, least nesting */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1",
  CAPNP_OK, "00000000020002000000000000000000010000000000000000000000000000000000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 5, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1, fewest traversal words */
 {33ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {32ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1, least nesting */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1",
  CAPNP_OK, "0000000001000300010000000000000009000000320000000000000000000000050000002700000068656c6c6f00000008000000010001000700000000000000090000000a0000000000000000000000050000001200000035000000000000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 5, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.0, fewest traversal words */
 {29ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.0, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {28ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.0",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.0, least nesting */
 {8388608ull, 7, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.0",
  CAPNP_OK, "00000000010001000700000000000000010000000a0000003500000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.0, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.0",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.1, fewest traversal words */
 {29ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.1, 1 traversal word short */
 /* Exceeded message traversal limit.  See capnp::ReaderOptions. */
 {28ull, 64, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.1",
  CAPNP_ERR_TRAVERSAL, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.1, least nesting */
 {8388608ull, 7, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.1",
  CAPNP_OK, "000000000000010001000000120000003536000000000000",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
 /* built struct list with nested trees in 3-word segments, struct at l1.1/p1/l2.1, 1 nesting level short */
 /* expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested. */
 {8388608ull, 6, "0c00000003000000040000000a00000005000000020000000800000002000000020000000500000002000000080000000200000002000000000000000000020002000000010000000200000002000000010000001e000000000000000000000000000000000000000000000000000000010000004700000008000000020002000000000000000000010000000000000000000000000000000200000003000000000000000000000001000000000000000000000000000000020000000800000000000000010003000100000000000000020000000400000000000000000000000200000005000000010000003200000068656c6c6f00000001000000370000000800000001000200070000000000000002000000060000000000000000000000000000000000000002000000070000000000000000000000010000000a0000003500000000000000010000001200000035360000000000000000000001000300010000000000000002000000090000000000000000000000020000000a000000010000003200000068656c6c6f000000010000003700000008000000010002000700000000000000020000000b00000000000000000000000000000000000000020000000c0000000000000000000000010000000a000000350000000000000001000000120000003536000000000000", "l1.1/p1/l2.1",
  CAPNP_ERR_DEPTH, "",
- CAPNP_OK, 0},
+ CAPNP_OK, 0, 0ll, 0},
