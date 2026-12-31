@@ -242,12 +242,6 @@ CAPNP_JANET_HIDDEN int capnp_dyn_node_uses(
 CAPNP_JANET_HIDDEN int capnp_dyn_requested_file(capnp_dyn_t *d, uint32_t i,
                                                 uint64_t *id,
                                                 uint32_t *nimports);
-/* Name of import @j of requested file @i, as written after `import`. The
- * text lives as long as @d. */
-CAPNP_JANET_HIDDEN int capnp_dyn_requested_import(capnp_dyn_t *d, uint32_t i,
-                                                  uint32_t j,
-                                                  const char **name,
-                                                  size_t *len);
 /* The kj description and code location of the first error the last
  * decode_*_recover call went on after, or "" when there was none. */
 CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_desc(void);

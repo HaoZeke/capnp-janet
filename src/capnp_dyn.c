@@ -14818,18 +14818,6 @@ int capnp_dyn_requested_file(capnp_dyn_t *d, uint32_t i, uint64_t *id,
   return 0;
 }
 
-int capnp_dyn_requested_import(capnp_dyn_t *d, uint32_t i, uint32_t j,
-                               const char **name, size_t *len) {
-  capnp_ptr_t imp;
-  if (!d)
-    return -1;
-  dyn_call_begin(d);
-  if (requested_import_ptr(d, i, j, &imp) ||
-      capnp_get_text(&imp, 0, name, len) != CAPNP_OK || !*name)
-    return -1;
-  return 0;
-}
-
 static int eval_import_id(capnp_dyn_t *d, uint64_t file, const char *name,
                           uint64_t *id) {
   capnp_ptr_t f, imp;
