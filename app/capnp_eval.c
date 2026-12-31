@@ -123,7 +123,8 @@ static int cmd_append(char **buf, size_t *len, size_t *cap, const char *fmt, ...
 }
 
 /* The limit capnpc-c++ and capnpc-capnp read a request from `capnp compile`
- * with. `capnp` itself loads the schema it compiles with no limit. */
+ * with. `capnp` itself loads the schema it compiles with no limit, so the
+ * load also walks schema values past the nesting limit of 64. */
 #define REQUEST_TRAVERSAL_WORDS (1ull << 30)
 
 static int has_quote(const char *s) {
@@ -200,7 +201,7 @@ static int compile_files(const char *schema_path, const char *const *extra,
     return -1;
   }
   if (capnp_dyn_init_limit(out_dyn, (const uint8_t *)req, req_len,
-                           REQUEST_TRAVERSAL_WORDS, why,
+                           REQUEST_TRAVERSAL_WORDS, 1, why,
                            sizeof(why)) != CAPNP_OK) {
     if (!quiet)
       fprintf(stderr, "capnp-eval: %s\n",

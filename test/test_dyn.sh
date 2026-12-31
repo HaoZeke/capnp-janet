@@ -704,4 +704,42 @@ if command -v python3 >/dev/null; then
     "error:too many generic type bindings for JSON; typeName = g:S262"
 fi
 
+# A value nested k source levels in an annotation, a field annotation, a
+# field default and a const. 1.6.1 reads the request with the default
+# ReaderOptions and loads it into SchemaLoader: the first k of each pair
+# loads, and the second fails the nesting limit of 64. `capnp encode`
+# compiles in-process with no limit, and capnp-eval encodes the deeper one
+# with the same bytes.
+nested() {
+  local v="(x = 1)" i
+  for ((i = 1; i < $1; i++)); do v="(n = $v)"; done
+  printf '%s' "$v"
+}
+for p in ann:59 fieldann:58 default:59 const:60; do
+  site=${p%%:*}
+  for k in ${p##*:} $((${p##*:} + 1)); do
+    v=$(nested "$k")
+    {
+      printf '@0xd4c4b1d9b1c0a2f0;\nstruct N {\n  n @0 :N;\n  x @1 :Int32;\n}\n'
+      printf 'annotation deep(*) :N;\n'
+      case $site in
+        ann) printf 'struct T $deep(%s) {\n  f @0 :N;\n}\n' "$v" ;;
+        fieldann) printf 'struct T {\n  f @0 :N $deep(%s);\n}\n' "$v" ;;
+        default) printf 'struct T {\n  f @0 :N = %s;\n}\n' "$v" ;;
+        const) printf 'struct T {\n  f @0 :N;\n}\nconst c :N = %s;\n' "$v" ;;
+      esac
+    } >"$TMP/nest.capnp"
+    capnp compile -o- "$TMP/nest.capnp" >"$TMP/nest.bin"
+    if ((k == ${p##*:})); then
+      "$BIN" json-trip "$TMP/nest.bin" T '{"f":{"x":2}}' '{"f": {"x": 2}}'
+    else
+      "$BIN" json-trip "$TMP/nest.bin" T '{}' \
+        "load-error:expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested."
+      echo '(f = (x = 2))' | capnp encode "$TMP/nest.capnp" T >"$TMP/nest.ref"
+      echo '(f = (x = 2))' | "$CLI" encode "$TMP/nest.capnp" T >"$TMP/nest.out"
+      cmp "$TMP/nest.ref" "$TMP/nest.out"
+    fi
+  done
+done
+
 echo "ok dyn"

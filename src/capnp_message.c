@@ -925,6 +925,8 @@ struct pad_fr {
 struct pad_boost {
   uint16_t which;
   int depth;
+  /* Nonzero gives a Value the depth of a Type or a Brand. */
+  int values;
 };
 
 struct pad_stk {
@@ -1238,14 +1240,15 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                  depth, 1, role);
 }
 /* Pointer pindex of a frame in role. *deep is 1 when that pointer holds a
- * Type, a Brand or a Value. The return is the role of the child.
+ * Type or a Brand, or a Value when values is nonzero. The return is the
+ * role of the child.
  * Node: 2 annotations, 3 fields, enumerants, methods, or the const and
  * annotation type, 4 superclasses or the const value. Field: 1
  * annotations, 2 type, 3 default value. Method: 1 annotations, 2 param
  * brand, 3 result brand. Superclass: 0 brand. Annotation: 0 value,
  * 1 brand. Enumerant: 1 annotations. */
 static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
-                         int *deep) {
+                         int values, int *deep) {
   *deep = 0;
   switch (role) {
   case PAD_ROLE_NODE:
@@ -1264,7 +1267,7 @@ static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
     }
     if (pindex == 4 && which == 3)
       return PAD_ROLE_SUPERS;
-    *deep = pindex == 4 && which == 4;
+    *deep = values && pindex == 4 && which == 4;
     return 0;
   case PAD_ROLE_FIELDS:
   case PAD_ROLE_METHODS:
@@ -1272,14 +1275,15 @@ static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
     if (pindex == 1)
       return PAD_ROLE_ANNS;
     if ((pindex == 2 && role != PAD_ROLE_ENUMS) ||
-        (pindex == 3 && role != PAD_ROLE_ENUMS))
+        (pindex == 3 && role == PAD_ROLE_METHODS) ||
+        (pindex == 3 && role == PAD_ROLE_FIELDS && values))
       *deep = 1;
     return 0;
   case PAD_ROLE_SUPERS:
     *deep = pindex == 0;
     return 0;
   case PAD_ROLE_ANNS:
-    *deep = pindex <= 1;
+    *deep = pindex == 1 || (values && pindex == 0);
     return 0;
   default:
     return 0;
@@ -1539,7 +1543,8 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
       int use = f->depth, at = st.sp - 1, deep = 0;
       uint8_t child = 0;
       if (boost && f->role) {
-        child = pad_child(f->role, f->pindex, boost->which, &deep);
+        child = pad_child(f->role, f->pindex, boost->which, boost->values,
+                          &deep);
         if (deep && use < boost->depth)
           use = boost->depth;
       }
@@ -1571,12 +1576,13 @@ capnp_struct_pads(const capnp_ptr_t *node) {
 }
 
 CAPNP_OPT_SIZE __attribute__((noinline)) int
-capnp_struct_pads_node(const capnp_ptr_t *node, int depth) {
+capnp_struct_pads_node(const capnp_ptr_t *node, int depth, int values) {
   struct pad_boost b;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return pads_walk(node, NULL);
   b.which = capnp_get_u16(node, 12, 0);
   b.depth = depth;
+  b.values = values;
   return pads_walk(node, &b);
 }
 

@@ -1,4 +1,8 @@
 # Open differences from load-161.tsv: <path>\t<capnp_dyn_init_ex description>.
+# load-161.tsv reads each request with a nesting limit of 1 << 30. This
+# library reads a schema value with the default limit of 64, as 1.6.1
+# does with the default ReaderOptions, so the whole request fails.
+schema-parity/ann-nest21.bin	expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
 # 1.6.1 checks the type and brand of a slot before its offset. This
 # library checks the offset of every slot first.
 schema-crafted/brand-field-enum-eight-list-offset.bin	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 0; dataSizeInBits = 0; pointerCount = 1

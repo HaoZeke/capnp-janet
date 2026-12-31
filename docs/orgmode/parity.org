@@ -4,7 +4,10 @@
 This table compares the library with Cap'n Proto 1.6.1.
 Nesting limits and the text lexer follow it.
 Schema load walks types and brands as a 1.6.1 =SchemaLoader= does over a request read with no nesting limit.
-Field defaults, annotation values and constants are walked to the schema depth on load and read back with no nesting limit, so a value nested 60 levels deep loads as in 1.6.1.
+Through =capnp_dyn_init= and =capnp_dyn_init_ex=, field defaults, annotation values and constants keep the nesting limit of 64 on load, as a 1.6.1 =SchemaLoader= over a request read with the default =ReaderOptions=.
+A field default or a struct annotation value nested 60 source levels, a field annotation value nested 59 and a constant nested 61 fail the load with =nestingLimit > 0=, and 1 level less loads.
+=capnp-eval= walks these values to the schema depth on load, as =capnp= does with the schema it compiles, so it encodes and evaluates them as 1.6.1 does.
+A loaded default or constant reads back with no nesting limit.
 =capnp-eval= reads the request it compiles with the 1 Gi word traversal limit that capnpc-c++ uses.
 Through =capnp_dyn_init= the load and each later call have the 8 Mi word limit, as a 1.6.1 =SchemaLoader= over a default reader.
 =test/fixtures/load-161-gaps.tsv= pins the 2 crafted requests that still load or fail with another description than 1.6.1.

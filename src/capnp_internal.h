@@ -127,10 +127,15 @@ CAPNP_JANET_HIDDEN int capnp_builder_init_list(const capnp_bptr_t *body,
                                                capnp_bptr_t *start);
 
 /* capnp_dyn_init_ex reading the request with a traversal limit of
- * traversal_words instead of CAPNP_DEFAULT_TRAVERSAL_WORDS. */
+ * traversal_words instead of CAPNP_DEFAULT_TRAVERSAL_WORDS. A nonzero
+ * deep_values walks default, const and annotation values to the depth of
+ * a type, as `capnp` does with the schema it compiles in-process. Zero
+ * keeps the reader nesting limit of 64 for them, as a plugin that reads
+ * the request with the default ReaderOptions does. */
 CAPNP_JANET_HIDDEN int capnp_dyn_init_limit(capnp_dyn_t **out,
                                             const uint8_t *request, size_t len,
-                                            uint64_t traversal_words, char *err,
+                                            uint64_t traversal_words,
+                                            int deep_values, char *err,
                                             size_t err_len);
 
 /* Nesting allowed when a `capnp_dyn_t` encodes text or JSON, or parses
@@ -337,6 +342,9 @@ struct capnp_load_st {
   uint64_t hold;
   int held;
   int copy_on;
+  /* Nonzero walks default, const and annotation values on load to the
+   * depth of a type. Zero keeps the reader nesting limit for them. */
+  int deep_values;
   uint32_t load_i;
   uint32_t early;
   uint32_t nph;
@@ -404,8 +412,11 @@ CAPNP_JANET_HIDDEN int capnp_list_follow_elem(const capnp_ptr_t *list,
  * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
 /* Same walk over a schema Node. Every Type and Brand under the node is
- * walked to `depth`. Every other pointer keeps the node's reader depth. */
-CAPNP_JANET_HIDDEN int capnp_struct_pads_node(const capnp_ptr_t *node, int depth);
+ * walked to `depth`, and every default, const and annotation value too
+ * when `values` is nonzero. Every other pointer keeps the node's reader
+ * depth. */
+CAPNP_JANET_HIDDEN int capnp_struct_pads_node(const capnp_ptr_t *node, int depth,
+                                              int values);
 /* Distinct pointer words reachable from the root of m, without charging
  * the traversal limit. Data, Text and other primitive bodies count 0.
  * 0 when the message is empty or memory runs out. */

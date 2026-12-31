@@ -59,8 +59,10 @@ enum {
 /* List levels of 1 type, and the nest of 1 type parsed from text.
  * A Wrap chain is not bounded here.
  * JSON_MAX_DEPTH stays 64.
- * A value inside a schema node is walked to the schema depth, as 1.6.1
- * SchemaLoader does with a nesting limit of 1 << 30.
+ * A value inside a schema node keeps the reader limit of 64 on load, as
+ * 1.6.1 SchemaLoader over a request read with the default ReaderOptions
+ * does, so ann-nest21 reports nestingLimit > 0. capnp-eval walks it to
+ * the schema depth, as `capnp` does with the schema it compiles.
  * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
 /* JsonCodec's default maxNestingDepth. */
@@ -4584,10 +4586,11 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
     if (node.kind == CAPNP_PK_STRUCT) {
       /* Every Type and Brand is walked to a depth of 1 for each word of the
        * message, as a SchemaLoader over a request read with no nesting limit
-       * loads it. A value keeps the reader limit of 64. */
+       * loads it. A value keeps the reader limit of 64 unless deep_values. */
       capnp_amp_clear(&d->msg);
       capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
-      if (capnp_struct_pads_node(&node, schema_deep(d)) ||
+      if (capnp_struct_pads_node(&node, schema_deep(d),
+                                 d->load.deep_values) ||
           capnp_amp_over(node.msg)) {
         fault_text(&w);
         rejected = 1;
@@ -4858,8 +4861,8 @@ done:
 /* copy_on is the copy's second charge of a composite list. Zero leaves
  * that charge out, so a body at the traversal limit stays loaded. */
 static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
-                    uint64_t limit, int copy_on, int strict, char *err,
-                    size_t errn) {
+                    uint64_t limit, int deep_values, int copy_on, int strict,
+                    char *err, size_t errn) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
   int rc;
@@ -4878,6 +4881,7 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     return rc == CAPNP_ERR_ALLOC ? rc : CAPNP_ERR_FRAMING;
   }
   d->msg.traversal_left = limit;
+  d->load.deep_values = deep_values ? 1 : 0;
   d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
   if (capnp_root(&d->msg, &root) != CAPNP_OK) {
@@ -4938,8 +4942,8 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
  * of it reports the description. Tests read every node's check this way. */
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on) {
-  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, copy_on, 0,
-                  NULL, 0);
+  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 0, copy_on,
+                  0, NULL, 0);
 }
 
 static void dyn_call_begin(const capnp_dyn_t *d) {
@@ -4948,19 +4952,21 @@ static void dyn_call_begin(const capnp_dyn_t *d) {
 
 __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
                                        size_t len) {
-  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 1, 1, NULL,
-                  0);
+  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 0, 1, 1,
+                  NULL, 0);
 }
 
 int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
-                         uint64_t traversal_words, char *err, size_t err_len) {
-  return dyn_init(out, request, len, traversal_words, 1, 1, err, err_len);
+                         uint64_t traversal_words, int deep_values, char *err,
+                         size_t err_len) {
+  return dyn_init(out, request, len, traversal_words, deep_values, 1, 1, err,
+                  err_len);
 }
 
 int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request, size_t len,
                       char *err, size_t err_len) {
-  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 1, 1, err,
-                  err_len);
+  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 0, 1, 1,
+                  err, err_len);
 }
 
 static void dyn_set_err(capnp_dyn_t *d, const char *msg) {

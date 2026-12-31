@@ -6,7 +6,8 @@
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on);
 int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
-                         uint64_t traversal_words, char *err, size_t err_len);
+                         uint64_t traversal_words, int deep_values, char *err,
+                         size_t err_len);
 #include <capnp-janet/capnp_pointer.h>
 #include <capnp-janet/capnp_transport.h>
 #include "wire_words.h"
@@ -661,7 +662,10 @@ static void check_super(const char *dir) {
       {"super-farzcomp8388584.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-dfarzcomp8388583.bin", "BadIface", "()", 1, NULL, NULL},
       {"ann-nest20.bin", "BadIface", "()", 1, NULL, NULL},
-      {"ann-nest21.bin", "BadIface", "()", 1, NULL, NULL},
+      /* SchemaLoader 1.6.1 over this request read with the default
+       * ReaderOptions. */
+      {"ann-nest21.bin", "BadIface", "()", 2, "nestingLimit > 0",
+       "too deeply-nested"},
       {"super-self.bin", "BadIface", "()", 2, "nestingLimit > 0",
        "too deeply-nested"},
       {"super-self.bin", "Later", "(x = 1)", 0, NULL, NULL},
@@ -1982,7 +1986,7 @@ static void check_init_limit(const char *dir) {
   }
   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     capnp_dyn_t *d = NULL;
-    int rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, err, sizeof(err));
+    int rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, 0, err, sizeof(err));
     snprintf(label, sizeof(label), "init-limit %llu",
              (unsigned long long)rows[i].words);
     if (rc != rows[i].rc || (rc == CAPNP_OK) != (d != NULL))
@@ -2026,12 +2030,13 @@ static void check_exact_limits(const char *dir) {
       fail(label, "unreadable");
       continue;
     }
-    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, err, sizeof(err));
+    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, 0, err, sizeof(err));
     capnp_dyn_free(d);
     d = NULL;
     if (rc != CAPNP_OK)
       fail(label, err[0] ? err : "no load at the limit");
-    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words - 1, err, sizeof(err));
+    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words - 1, 0, err,
+                              sizeof(err));
     capnp_dyn_free(d);
     if (rc != CAPNP_ERR_SCHEMA ||
         strcmp(err, "Exceeded message traversal limit.  See "
