@@ -1,4 +1,4 @@
-/* This probes FlatArrayMessageReader in Cap'n Proto 1.4.0.
+/* This probes FlatArrayMessageReader in Cap'n Proto 1.6.1.
  * It covers byte lengths 0 through 7, a zero root word, and a typed root.
  */
 #include <capnp/message.h>

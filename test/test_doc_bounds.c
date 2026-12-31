@@ -1,7 +1,7 @@
 /* Documented limits: framing, scalar stores, host length, JSON depth,
  * and canonical traversal by pointer shape. The canonical bytes and
  * traversal results were produced by scripts/gen-canon-charge.sh
- * against Cap'n Proto 1.4.0.
+ * against Cap'n Proto 1.6.1.
  */
 #include "harness.h"
 

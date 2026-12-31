@@ -191,7 +191,7 @@ CAPNP_JANET_HIDDEN int capnp_rpc_abort_typed(struct capnp_rpc_conn *c,
                                              uint16_t type,
                                              const char *reason);
 
-/* Why the last pointer read failed. Schema loading prints the 1.4.0
+/* Why the last pointer read failed. Schema loading prints the 1.6.1
  * text from this. Cleared at the start of each resolve. */
 enum {
   CAPNP_FAULT_NONE = 0,

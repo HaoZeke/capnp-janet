@@ -1,10 +1,10 @@
-#+title: Cap'n Proto 1.4.0 parity
+#+title: Cap'n Proto 1.6.1 parity
 #+options: toc:2 num:nil
 
-This table compares the library with Cap'n Proto 1.4.0.
-Nesting limits and the text lexer follow Cap'n Proto 1.6.1, with 1 exception.
+This table compares the library with Cap'n Proto 1.6.1.
+Nesting limits and the text lexer follow it, with 1 exception.
 128 flattened =Wrap(T)= structs fail to load, and 1.6.1 loads them.
-The Groups row names the byte counts that differ from 1.4.0.
+The Groups row names the byte counts that changed from 1.4.0 to 1.6.1.
 "Supported" means
 a test in this repository exercises the behavior. "Partial" means the
 test covers the part named in the coverage column.
@@ -40,25 +40,25 @@ RPC: https://capnproto.org/rpc
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Little-endian words | supported | Host byte order is converted at the load and store helpers. The big-endian job builds Cap'n Proto 1.4.0 and runs the user-mode cases on s390x. =clear_zero= and =schema_parity= then run under an s390x kernel | =wire=, =.github/workflows/big-endian.yml= |
+| Little-endian words | supported | Host byte order is converted at the load and store helpers. The big-endian job builds Cap'n Proto 1.6.1 and runs the user-mode cases on s390x. =clear_zero= and =schema_parity= then run under an s390x kernel | =wire=, =.github/workflows/big-endian.yml= |
 | Struct and list pointers | supported | Sizes and null. Inline composite tags too | =wire=, =list_evolution= |
 | Far pointers | supported | Single-word far landing pad | =multiseg=, =examples/wire_tour.c= (=example_wire_tour=) |
 | Double-far pointers | supported | 2-word pad when the object plus 1 word exceeds =max_seg_words= | =multiseg=, =orphan= |
 | Capability pointers | supported | =capnp_builder_set_cap= and cap-table indexes on RPC payloads | =rpc_client=, =rpc_cpp14= |
 | Stream framing | supported | Segment table plus padding. =capnp_read_frame= rejects 512 or more segments. =capnp_message_from_flat= accepts a larger table | =segment_table=, =transport=, =flat_root= |
 | Multi-segment messages | supported | Builder and reader. =capnp_message_copy_flat= too | =multiseg= |
-| Packing | supported | Gives the same bytes as C++ 1.4.0 =capnp convert binary:packed=. The =0xFF= run is included | =packed= |
+| Packing | supported | Gives the same bytes as C++ 1.6.1 =capnp convert binary:packed=. The =0xFF= run is included | =packed= |
 | Canonical form | partial | When both calls return, the bytes match. A zero-size struct uses offset -1. The rows are under Canonical bytes. | =canonical= and =differential=. The limit rows are =doc_bounds= |
 | Schema evolution, structs | supported | Reads past the data or pointer section return the default | =addressbook=, =robust= |
 | List upgrade and downgrade | partial | 1-byte through 8-byte lists and pointer lists upgrade. Void upgrades to an empty struct. =List(Void)= upgrades to an empty struct. Composite field =@0= downgrades to a primitive or to text. Bit-list element =i= starts at byte =i/8=. =capnp_get_struct_list= returns =CAPNP_ERR_KIND= for a bit list. Other width pairs return the default or =CAPNP_ERR_KIND=. The wire page has the call table. | =list_evolution= |
 | Traversal limit | supported | Default 8 Mi words. The counter decreases across reads on 1 message | =robust=, =flat_root=, =rpc_traversal= |
 | Depth limit | supported | Default 64. A cycle returns =CAPNP_ERR_DEPTH=. A struct list element consumes 1 nesting level, as =ListReader::getStructElement= does. The rows are under Depth and far pointers. | =robust=, =clear_zero=, =list_depth= |
 | Empty struct | supported | Builder writes =0xFFFFFFFC= | =example_wire_tour=, =canonical= |
-| Scalar builder offsets | supported | A store past the struct data section writes the bytes while that address stays inside the segment. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes too. An offset outside the segment returns =CAPNP_ERR_BOUNDS= | =doc_bounds= |
+| Scalar builder offsets | supported | A store past the struct data section writes the bytes while that address stays inside the segment. C++ 1.6.1 =StructBuilder::setDataField= writes those bytes too. An offset outside the segment returns =CAPNP_ERR_BOUNDS= | =doc_bounds= |
 
 ** Canonical bytes
 
-When =capnp_canonicalize= returns 0 and C++ 1.4.0
+When =capnp_canonicalize= returns 0 and C++ 1.6.1
 =AnyStruct::canonicalize= returns, the bytes match. A zero-size struct
 uses offset -1. =capnp_canonicalize= of a struct root follows
 =StructReader::totalSize=. =capnp_root= charges the root pointer twice
@@ -81,7 +81,7 @@ These root lists are =MessageBuilder::setRoot= of an =AnyPointer= copy.
 | zero-size composite | 8388605 | 0 | =0100000007000000f4ffff0100000000= | writes those bytes |
 | zero-size composite | 8388606 | =CAPNP_ERR_TRAVERSAL= | none | throws =Exceeded message traversal limit= |
 
-The bytes are =01000000f0ffff03=. C++ 1.4.0 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root =List(Void)= of length 8388607 returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=. =AnyStruct::canonicalize= throws that schema mismatch. The bytes are =0100000007000000f4ffff0100000000=. =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root zero-size composite of 8388606 elements returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=.
+The bytes are =01000000f0ffff03=. C++ 1.6.1 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root =List(Void)= of length 8388607 returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=. =AnyStruct::canonicalize= throws that schema mismatch. The bytes are =0100000007000000f4ffff0100000000=. =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root zero-size composite of 8388606 elements returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=.
 
 A near list on a struct with 0 data words and 1 pointer follows the
 element type. This table sets =traversal_left= to 48 and C++
@@ -104,7 +104,7 @@ element type. This table sets =traversal_left= to 48 and C++
 Length 46 returns 0 from =capnp_canonicalize=. The bytes are =00000000000001000100000070010000=. A =List(Byte)= of 360 elements returns 0. A =List(Byte)= of 368 elements returns =CAPNP_ERR_TRAVERSAL=.
 
 At =traversal_left= 48, a near zero-size composite returns these bytes
-from both =capnp_canonicalize= and C++ 1.4.0 =AnyStruct::canonicalize=.
+from both =capnp_canonicalize= and C++ 1.6.1 =AnyStruct::canonicalize=.
 
 | Elements | =capnp_canonicalize= | Bytes |
 |----------+----------------------+-------|
@@ -112,11 +112,11 @@ from both =capnp_canonicalize= and C++ 1.4.0 =AnyStruct::canonicalize=.
 | 45 | 0 | =00000000000001000100000007000000b400000000000000= |
 
 A near zero-size composite of 45 elements returns 0 from =capnp_canonicalize=.
-C++ 1.4.0 =AnyStruct::canonicalize= returns those bytes.
+C++ 1.6.1 =AnyStruct::canonicalize= returns those bytes.
 
 At the default limit of 8388608 words, a near list on that struct returns 0 from =capnp_canonicalize=.
 The struct has 0 data words and 1 pointer.
-C++ 1.4.0 =AnyStruct::canonicalize= returns the same bytes.
+C++ 1.6.1 =AnyStruct::canonicalize= returns the same bytes.
 
 | Shape | Length | Bytes |
 |-------+--------+-------|
@@ -128,11 +128,11 @@ C++ 1.4.0 =AnyStruct::canonicalize= returns the same bytes.
 The input =000000000100010000000000000000000100000007000000f0ffff0100000000=
 is a near zero-size composite of 8388604 elements with 1 trailing zero
 data word. =capnp_canonicalize= returns 0. The bytes are
-=00000000000001000100000007000000f0ffff0100000000=. C++ 1.4.0
+=00000000000001000100000007000000f0ffff0100000000=. C++ 1.6.1
 =AnyStruct::canonicalize= returns those bytes.
 
 A struct with 1 data word and 1 pointer carries a near =List(Void)=.
-Lengths 8388604, 8388605, and 8388606 return 0. C++ 1.4.0
+Lengths 8388604, 8388605, and 8388606 return 0. C++ 1.6.1
 =AnyStruct::canonicalize= returns the bytes. Length 8388607 returns
 =CAPNP_ERR_TRAVERSAL=, and C++ throws =Exceeded message traversal limit=.
 
@@ -148,7 +148,7 @@ composite uses the element count. A body measured in words uses the word
 count for every element size. =totalSize= charges the 2-word landing pad
 inside =followFars=. The unread size is the struct body plus the list
 body. =copyPointer= charges the pad again. A result of 0 in the table is the
-byte string C++ 1.4.0 =AnyStruct::canonicalize= returns. A traversal
+byte string C++ 1.6.1 =AnyStruct::canonicalize= returns. A traversal
 result is =CAPNP_ERR_TRAVERSAL= here and =Exceeded message traversal
 limit= in C++.
 
@@ -164,7 +164,7 @@ limit= in C++.
 Length 8388603 returns =CAPNP_ERR_TRAVERSAL=. A double-far zero-size composite of 8388602 elements returns =CAPNP_ERR_TRAVERSAL=. A double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL=.
 
 With =traversal_left= set to 48, a double-far body of 42 words returns 0
-and C++ 1.4.0 =AnyStruct::canonicalize= returns 0. A body of 43 or 44
+and C++ 1.6.1 =AnyStruct::canonicalize= returns 0. A body of 43 or 44
 words returns =CAPNP_ERR_TRAVERSAL=, and C++ throws =Exceeded message
 traversal limit=.
 
@@ -207,7 +207,7 @@ A single far whose target segment is missing or has 0 words returns
 =capnp_canonicalize_framed=, and =capnp_message_set_root_flat=.
 =followFars= throws =expected segment != nullptr=. A double far whose
 content segment is missing or has 0 words returns the same code.
-=followFars= throws =expected newSegment != nullptr=. The 1.4.0 oracle
+=followFars= throws =expected newSegment != nullptr=. The 1.6.1 oracle
 classifies both texts as 2.
 
 | Case | =depth_limit= | Result | Oracle |
@@ -222,13 +222,13 @@ at 0 returns =CAPNP_ERR_DEPTH=. A non-canonical copy of a data-only
 composite still succeeds. A non-canonical copy returns =CAPNP_ERR_DEPTH=
 when the element holds a non-null struct or list pointer.
 That list's nesting is already 0. A nested composite at =depth_limit= 3 returns 0
-from =capnp_message_set_root_flat=. Cap'n Proto 1.4.0 =setRoot= returns
+from =capnp_message_set_root_flat=. Cap'n Proto 1.6.1 =setRoot= returns
 0 there too. A capability word returns 2 (=CAPNP_ERR_KIND=) from
-=capnp_message_set_root_flat=. Cap'n Proto 1.4.0 =setRoot= reports an
+=capnp_message_set_root_flat=. Cap'n Proto 1.6.1 =setRoot= reports an
 invalid capability pointer. A canonical copy returns 3 (=CAPNP_ERR_DEPTH=).
 The struct holds a capability at nesting 0.
 The nesting check runs before the capability kind.
-Cap'n Proto 1.4.0 =AnyStruct::canonicalize= throws =Message is too deeply-nested=.
+Cap'n Proto 1.6.1 =AnyStruct::canonicalize= throws =Message is too deeply-nested=.
 When nesting remains, that canonical copy returns 2 (=CAPNP_ERR_KIND=).
 A null pointer word copies.
 

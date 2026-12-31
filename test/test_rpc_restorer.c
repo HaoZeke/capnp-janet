@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* A Bootstrap carrying deprecatedObjectId is a Cap'n Proto 0.4 named
- * export. Cap'n Proto C++ 1.4.0 calls the vat restorer and returns that
+ * export. Cap'n Proto C++ 1.6.1 calls the vat restorer and returns that
  * capability; a call on it yields 7. With no restorer, or when the
  * callback declines, the reply is the exception C++ sends for a vat
  * that has a bootstrap interface and no restorer. */
@@ -414,7 +414,7 @@ static void expect_schema(const uint8_t *frame, size_t nframe) {
   free(golden);
 }
 
-/* Last byte is not NUL. C++ 1.4.0 returns the read failure and does not
+/* Last byte is not NUL. C++ 1.6.1 returns the read failure and does not
  * restore; the question stays answered. */
 static void expect_unterminated(const uint8_t *frame, size_t nframe) {
   uint8_t *bad, *golden = NULL;

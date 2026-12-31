@@ -2947,7 +2947,7 @@ static int send_unimplemented(capnp_rpc_conn_t *c, const capnp_ptr_t *orig)
     rc = CAPNP_ERR_ALLOC;
   /* rpc.c++ copies a message it has only read the root of. That read
    * leaves six words charged (the limit it aborts at, measured against
-   * a 1.4.0 peer), and nothing else the dispatch looked at. */
+   * a 1.6.1 peer), and nothing else the dispatch looked at. */
   if (rc == CAPNP_OK && orig->msg != NULL)
     orig->msg->traversal_left = CAPNP_DEFAULT_TRAVERSAL_WORDS - 6;
   if (rc == CAPNP_OK)

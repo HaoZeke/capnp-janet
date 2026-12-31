@@ -27,7 +27,7 @@ Canonical bytes match for either order.
 - [Architecture](https://capnp-janet.rgoswami.me/architecture.html): C layers, zero-copy, and .jimage packs.
 - [Guide](https://capnp-janet.rgoswami.me/guide.html): builders, lists, unions, and the RPC how-to.
 - [Reference](https://capnp-janet.rgoswami.me/reference.html): C and Janet entry points.
-- [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.4.0 features, plus the 1.6.1 nesting and lexer limits.
+- [Parity](https://capnp-janet.rgoswami.me/parity.html): Cap'n Proto 1.6.1 features, nesting limits and lexer limits.
 - [Contributing](https://capnp-janet.rgoswami.me/contributing.html): layout, tests, and releases.
 - [Wire](https://capnp-janet.rgoswami.me/wire.html): packed form, canonical form, and list evolution.
 - [Citing and badges](https://capnp-janet.rgoswami.me/citing.html): citation metadata and self-hosted badges.
@@ -74,7 +74,7 @@ pixi install && pixi run configure && pixi run build && pixi run test
 `examples/hello.c` writes a struct and reads it back.
 
 Zero a `capnp_message_t`, or call `capnp_message_init`, before parsing or
-freeing it. JSON `\u` escapes decode 1 unit at a time, as in C++ 1.4.0.
+freeing it. JSON `\u` escapes decode 1 unit at a time, as in C++ 1.6.1.
 Each surrogate, paired or lone, is stored as its own 3-byte sequence
 (CESU-8).
 

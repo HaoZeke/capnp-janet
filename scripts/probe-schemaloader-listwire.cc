@@ -1,4 +1,4 @@
-/* SchemaLoader probes against Cap'n Proto 1.4.0. C++17. */
+/* SchemaLoader probes against Cap'n Proto 1.6.1. C++17. */
 #include <capnp/message.h>
 #include <capnp/schema-loader.h>
 #include <capnp/schema.capnp.h>

@@ -45,7 +45,7 @@ With nesting left, a byte address that overflows =size_t= returns
 
 A single far whose target segment is missing or has 0 words returns
 =CAPNP_ERR_KIND=. A double far whose content segment is missing or has 0
-words returns the same code. The C++ 1.4.0 exception text is on the
+words returns the same code. The C++ 1.6.1 exception text is on the
 [[file:parity.org][parity]] page.
 
 | Case | =depth_limit= | Result |
@@ -272,7 +272,7 @@ writes that pad when the object plus 1 word exceeds =max_seg_words=.
 =force_single= grows the last segment in place. Wire segment
 ids are 0-based. Setters store the bits they are given. A byte inside
 the segment and past the data section returns =CAPNP_OK= and writes
-those bytes. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes
+those bytes. C++ 1.6.1 =StructBuilder::setDataField= writes those bytes
 too. A byte outside the segment returns =CAPNP_ERR_BOUNDS=. The segment rule covers
 =capnp_builder_set_u8=, =capnp_builder_set_u16=, =capnp_builder_set_u32=,
 =capnp_builder_set_u64=, =capnp_builder_set_f32=, =capnp_builder_set_f64=,

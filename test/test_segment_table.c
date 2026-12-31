@@ -1,5 +1,5 @@
 /* SchemaLoader reads a request through capnp_message_from_flat. The
- * segment table is one malloc, as in Cap'n Proto 1.4.0. Nine segments
+ * segment table is one malloc, as in Cap'n Proto 1.6.1. Nine segments
  * make that malloc 144 bytes, a 160-byte chunk. uordblks+hblkhd then
  * peaks at 7104. A second allocation of the table peaks at 7264. */
 #define _GNU_SOURCE

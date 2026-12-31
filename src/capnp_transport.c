@@ -21,7 +21,7 @@
 
 /* A pipe needs write(), which has no MSG_NOSIGNAL equivalent.
  *
- * kj 1.4.0 does not mask SIGPIPE around a write.
+ * kj 1.6.1 does not mask SIGPIPE around a write.
  * UnixEventPort::ignoreSigpipe() installs signal(SIGPIPE, SIG_IGN)
  * once (src/kj/async-unix.c++:218-231). The write paths then call
  * ::writev or ::sendmsg with a zero flags word (src/kj/io.c++:450,

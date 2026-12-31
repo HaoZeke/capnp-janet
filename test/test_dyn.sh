@@ -169,7 +169,7 @@ capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<'EOF'
 EOF
 "$BIN" grow "$TMP/request.bin" "$TMP/grow.bin"
 
-# A repeated text field keeps the last value, matching C++ 1.4.0.
+# A repeated text field keeps the last value, matching C++ 1.6.1.
 capnp encode "$SCHEMA" Conform >"$TMP/duptxt-ref.bin" <<'EOF'
 (tiny = 1, tiny = 2)
 EOF
@@ -182,7 +182,7 @@ cmp "$TMP/duptxt-ref.bin" "$TMP/duptxt-our.bin"
 cmp "$TMP/duptxt-ref.can" "$TMP/duptxt-our.can"
 capnp decode "$SCHEMA" Conform <"$TMP/duptxt-our.bin" | grep -q 'tiny = 2'
 "$BIN" reject "$TMP/request.bin" Conform text '(nope = 1)' nope
-# A repeated JSON name keeps the last value, matching capnp 1.4.0.
+# A repeated JSON name keeps the last value, matching capnp 1.6.1.
 # Unknown names stay ignored, so a repeated unknown name is not an error.
 printf '%s\n' '{"nope":1,"nope":2}' >"$TMP/dup-unk.json"
 "$BIN" json-decode "$TMP/request.bin" "$TMP/dup-unk.json" "$TMP/dup-unk.bin"
@@ -198,7 +198,7 @@ printf '%s\n' '{"vText":"a","vText":"bb"}' | "$CLI" convert -I"$INC" json:binary
 "$BIN" canon "$TMP/dupt-our.bin" "$TMP/dupt-our.can"
 cmp "$TMP/dupt-ref.can" "$TMP/dupt-our.can"
 # An empty list between two text values must survive a tail reclaim.
-# Binary, canonical, text, and JSON match capnp 1.4.0, which accepts a
+# Binary, canonical, text, and JSON match capnp 1.6.1, which accepts a
 # zero-word list aimed at the segment end.
 empty_list() {
   local json="$1" name="$2"
@@ -221,7 +221,7 @@ grep -q '"lI32": \[\]' "$TMP/elist-our.json"
 empty_list '{"vText":"hello world!!!!!","lText":[],"vText":"a"}' elist-text
 empty_list '{"lI64":[1,2,3,4],"lI64":[]}' elist-i64
 # JsonCodec decodes each \u unit alone, so surrogates, paired or lone,
-# are stored as CESU-8. Bytes match C++ 1.4.0.
+# are stored as CESU-8. Bytes match C++ 1.6.1.
 for v in '\uD83D\uDE00' '\uD83D' '\uDE00x' 'A\u00e9\uD83D\uDE00'; do
   printf '{"vText":"%s"}\n' "$v" | capnp convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/surr-ref.bin"
   printf '{"vText":"%s"}\n' "$v" | "$CLI" convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/surr-our.bin"
@@ -233,7 +233,7 @@ printf '%s\n' '{"uNote":"first","uNote":"second"}' | "$CLI" convert -I"$INC" jso
 "$BIN" canon "$TMP/dupu-our.bin" "$TMP/dupu-our.can"
 cmp "$TMP/dupu-ref.can" "$TMP/dupu-our.can"
 # Switching arms selects the last one and leaves the previous arm
-# reachable. Raw and canonical bytes match C++ 1.4.0.
+# reachable. Raw and canonical bytes match C++ 1.6.1.
 printf '%s\n' '{"uNote":"first","uCount":9}' | capnp convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/dupa-ref.bin"
 printf '%s\n' '{"uNote":"first","uCount":9}' | "$CLI" convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/dupa-our.bin"
 cmp "$TMP/dupa-ref.bin" "$TMP/dupa-our.bin"

@@ -248,7 +248,7 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "traversal_left"),
     (
         "docs/orgmode/parity.org",
-        "The bytes are =01000000f0ffff03=. C++ 1.4.0 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes.",
+        "The bytes are =01000000f0ffff03=. C++ 1.6.1 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes.",
     ),
     (
         "docs/orgmode/parity.org",

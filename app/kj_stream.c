@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * kj::BufferedInputStreamWrapper and capnp::_::PackedInputStream from
- * kj/io.c++ and capnp/serialize-packed.c++ (1.4.0), step for step, so a
+ * kj/io.c++ and capnp/serialize-packed.c++ (1.6.1), step for step, so a
  * truncated or corrupt stream ends where `capnp convert` ends it.
  */
 #include "kj_stream.h"

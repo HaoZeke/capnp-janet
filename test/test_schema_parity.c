@@ -296,7 +296,7 @@ static void check_validate(const char *dir) {
   capnp_dyn_free(d);
 }
 
-/* WideParent: one data word, value 7. Cap'n Proto C++ 1.4.0. */
+/* WideParent: one data word, value 7. Cap'n Proto C++ 1.6.1. */
 static const uint8_t k_word7[] = {
     0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -458,7 +458,7 @@ static void check_validate_keep(const char *dir) {
 }
 
 /* Outcomes from scripts/probe-schemaloader-superclass.cc on Cap'n Proto
- * 1.4.0. A kept interface is not a struct, so decode reports unknown
+ * 1.6.1. A kept interface is not a struct, so decode reports unknown
  * type. kind 0 decodes, 1 is that unknown type, 2 must carry both
  * substrings plus the loader's "no schema node loaded" prefix. */
 static int has_both(const char *err, const char *a, const char *b) {
@@ -705,7 +705,7 @@ static void check_scope(const char *dir) {
 }
 
 /* Replace one word. More than one match is a different message than the
- * one measured against Cap'n Proto C++ 1.4.0. */
+ * one measured against Cap'n Proto C++ 1.6.1. */
 static int patch_exact(uint8_t *b, size_t n, uint64_t from, uint64_t to) {
   size_t i;
   int hits = 0;
@@ -1011,7 +1011,7 @@ static void expect_node(const char *label, const uint8_t *buf, size_t n,
   expect_node_copy(label, buf, n, mode, a, b, 1);
 }
 
-/* Live 1.4.0 SchemaLoader::load on these bases. es < 0 is a struct
+/* Live 1.6.1 SchemaLoader::load on these bases. es < 0 is a struct
  * pointer (empty, then one data word). Element size 7 is the struct
  * list's own size, so only a struct slot and the nodes list include it. */
 static void kind_outcome(int slot, int es, int count, int *mode, const char **a,
@@ -1554,7 +1554,7 @@ static uint8_t *pack_body(uint64_t *seg0, uint32_t n0, int at, int mode, int es,
   return out;
 }
 
-/* Cap'n Proto C++ 1.4.0 SchemaLoader::load on ann-farvoid.bin, with the
+/* Cap'n Proto C++ 1.6.1 SchemaLoader::load on ann-farvoid.bin, with the
  * annotation value replaced by a far or double-far list. The first body
  * length it omits is 8388577 words for a far list and 8388576 words for
  * a double-far list. Byte, pointer, u64, and bit lists share that length.
@@ -1796,7 +1796,7 @@ static uint8_t *pack_zcomp(uint64_t *seg0, uint32_t n0, int at, int mode,
   return out;
 }
 
-/* SchemaLoader::load on 1.4.0 rejects a zero-size composite annotation
+/* SchemaLoader::load on 1.6.1 rejects a zero-size composite annotation
  * at these element counts, and loads the count one below. Each extra
  * claimed word moves the drop down by two. Near starts at 8388589, far
  * at 8388587, double-far at 8388585. */

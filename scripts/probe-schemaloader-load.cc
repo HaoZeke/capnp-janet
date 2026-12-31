@@ -1,10 +1,10 @@
-/* SchemaLoader::load oracle against Cap'n Proto 1.4.0.
+/* SchemaLoader::load oracle against Cap'n Proto 1.6.1.
  *
  * The load reader reaches each node and calls SchemaLoader::load.
  * A printed name comes from a second message, or from the schema
  * object load returned, which is the copy.
  *
- * pkg-config must be 1.4.0.
+ * pkg-config must be 1.6.1.
  *
  *   `c++ -std=c++14 probe-schemaloader-load.cc $(pkg-config --cflags --libs capnp)`
  *   `./probe-schemaloader-load rows  test/fixtures/schema-parity`

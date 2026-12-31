@@ -578,7 +578,7 @@ static void test_orphan_free_zeroes(void) {
 }
 
 /* A composite list of zero-size structs is a tag word and no element
- * body. C++ 1.4.0 encodes that, and set_list_struct already does too. */
+ * body. C++ 1.6.1 encodes that, and set_list_struct already does too. */
 static void test_zero_size_struct_list_orphan(void) {
   capnp_builder_t b, direct;
   capnp_bptr_t root, body, slot, first, droot, dbody, dfirst;

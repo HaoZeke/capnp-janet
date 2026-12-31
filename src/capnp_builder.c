@@ -3581,7 +3581,7 @@ int capnp_builder_new_orphan_list(capnp_builder_t *b, int esize, uint32_t count,
     return CAPNP_ERR_ARG;
   if (list_nwords(esize, count, &n))
     return CAPNP_ERR_KIND;
-  /* C++ 1.4.0 rejects an element count above 2^29-1 when the orphan is
+  /* C++ 1.6.1 rejects an element count above 2^29-1 when the orphan is
    * created, for every element size, not when it is adopted. */
   if (count > CAPNP_BUILDER_MAX_SEGMENT_WORDS)
     return CAPNP_ERR_BOUNDS;
@@ -3626,7 +3626,7 @@ int capnp_builder_new_orphan_struct_list(capnp_builder_t *b, uint32_t count,
   if (!b || !o)
     return CAPNP_ERR_ARG;
   /* The tag stores the element count in a 30-bit field, and
-   * capnp_wp_make_struct keeps only those bits. C++ 1.4.0 rejects an
+   * capnp_wp_make_struct keeps only those bits. C++ 1.6.1 rejects an
    * element count above 2^29-1 before writing the tag. A larger count
    * would be truncated (2^30 becomes zero) and still adopt. */
   if (count > CAPNP_BUILDER_MAX_SEGMENT_WORDS)

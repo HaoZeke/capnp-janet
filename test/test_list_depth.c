@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Nesting against Cap'n Proto 1.4.0. scripts/gen-list-depth.sh prints
+ * Nesting against Cap'n Proto 1.6.1. scripts/gen-list-depth.sh prints
  * the rows, and test/list_depth_oracle.inc is that output. canonicalize
  * is AnyStruct::canonicalize for a struct root and setRoot of an
  * AnyPointer for a list root. copy is capnp_message_set_root_flat.
@@ -800,7 +800,7 @@ static void build_shapes(void) {
 static const struct shape *find_shape(const char *name);
 
 /* Unknown segment. tryGetSegment returns nullptr for a missing id and
- * for a zero-word segment. The 1.4.0 text classifies as CAPNP_ERR_KIND
+ * for a zero-word segment. The 1.6.1 text classifies as CAPNP_ERR_KIND
  * at every depth. */
 static void test_far_seg(void) {
   static const char *names[] = {

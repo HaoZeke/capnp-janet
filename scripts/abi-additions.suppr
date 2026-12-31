@@ -1,7 +1,7 @@
 # Functions added to the public C API since the abi-diff.sh base commit.
 # A changed function still fails the check. The deleted functions below
 # are the Provide, Accept, and Join helpers, removed so those messages
-# are answered with an Unimplemented echo as Cap'n Proto C++ 1.4.0 does.
+# are answered with an Unimplemented echo as Cap'n Proto C++ 1.6.1 does.
 
 [suppress_function]
   change_kind = added-function

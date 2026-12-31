@@ -607,7 +607,7 @@ static void test_u32_grow(void) {
         "byte size overflow");
 }
 
-/* Flat messages written by Cap'n Proto C++ 1.4.0. Text and Data report
+/* Flat messages written by Cap'n Proto C++ 1.6.1. Text and Data report
  * length 2 at nesting limits 0 and 1. A UInt32 list and a one-word struct
  * throw at limit 0 and read at limit 1. Text in a struct field does too. */
 static const uint8_t k_root_text[] = {
@@ -783,7 +783,7 @@ static void test_nest_chain_80(void) {
  * so 25 words are spent once a 20-word composite body is charged with
  * its tag. A following void list of 15 (near), 14 (far) or 13
  * (double-far) stays inside the limit. 16, 15 and 14 exceed it.
- * Cap'n Proto C++ 1.4.0 readListPointer, traversalLimitInWords 40.
+ * Cap'n Proto C++ 1.6.1 readListPointer, traversalLimitInWords 40.
  * A struct tag has the same limits. */
 static int read_tag_pair(int route, uint32_t n, int valid, int *first,
                          int *second) {
