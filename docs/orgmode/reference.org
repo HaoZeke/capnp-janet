@@ -634,6 +634,8 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 =SchemaLoader::load= loads it. A node that 1.6.1 rejects fails the whole
 request with =CAPNP_ERR_SCHEMA=, and =*out= stays =NULL=.
 =capnp_dyn_init_ex= also writes the 1.6.1 exception description.
+The load reads the request under the 8 Mi word traversal limit, and each
+later call starts again from the whole limit.
 Field getters return the logical value, with the
 schema default applied. =capnp_dyn_error= is an empty string after a
 successful decode. A JSON value of the wrong type or out of range names

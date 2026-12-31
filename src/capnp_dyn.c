@@ -238,8 +238,8 @@ struct capnp_dyn {
   dyn_gscope_t *gscopes;
   /* capnp_msg_ptr_words of the request. Bounds type and brand nesting. */
   uint64_t ptr_words;
-  /* Traversal counter at the end of init. Each public call starts from
-   * it, so schema reads in one call do not shorten the next. */
+  /* The request traversal limit. Each public call starts from it, so
+   * neither the load nor an earlier call shortens a later one. */
   uint64_t call_budget;
 };
 
@@ -3963,7 +3963,8 @@ done:
 /* copy_on is the copy's second charge of a composite list. Zero leaves
  * that charge out, so a body at the traversal limit stays loaded. */
 static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
-                    int copy_on, int strict, char *err, size_t errn) {
+                    uint64_t limit, int copy_on, int strict, char *err,
+                    size_t errn) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
   int rc;
@@ -3981,6 +3982,7 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     capnp_dyn_free(d);
     return rc == CAPNP_ERR_ALLOC ? rc : CAPNP_ERR_FRAMING;
   }
+  d->msg.traversal_left = limit;
   d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
   if (capnp_root(&d->msg, &root) != CAPNP_OK) {
@@ -4005,7 +4007,7 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     memset(&nodes, 0, sizeof(nodes));
     d->nodes_list = nodes;
     clear_load_ids(d);
-    d->call_budget = d->msg.traversal_left;
+    d->call_budget = limit;
     *out = d;
     return CAPNP_OK;
   }
@@ -4031,7 +4033,7 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     return CAPNP_ERR_ALLOC;
   }
   clear_load_ids(d);
-  d->call_budget = d->msg.traversal_left;
+  d->call_budget = limit;
   *out = d;
   return CAPNP_OK;
 }
@@ -4041,7 +4043,8 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
  * of it reports the description. Tests read every node's check this way. */
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on) {
-  return dyn_init(out, request, len, copy_on, 0, NULL, 0);
+  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, copy_on, 0,
+                  NULL, 0);
 }
 
 static void dyn_call_begin(const capnp_dyn_t *d) {
@@ -4050,12 +4053,19 @@ static void dyn_call_begin(const capnp_dyn_t *d) {
 
 __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
                                        size_t len) {
-  return dyn_init(out, request, len, 1, 1, NULL, 0);
+  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 1, 1, NULL,
+                  0);
+}
+
+int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                         uint64_t traversal_words, char *err, size_t err_len) {
+  return dyn_init(out, request, len, traversal_words, 1, 1, err, err_len);
 }
 
 int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request, size_t len,
                       char *err, size_t err_len) {
-  return dyn_init(out, request, len, 1, 1, err, err_len);
+  return dyn_init(out, request, len, CAPNP_DEFAULT_TRAVERSAL_WORDS, 1, 1, err,
+                  err_len);
 }
 
 static void dyn_set_err(capnp_dyn_t *d, const char *msg) {

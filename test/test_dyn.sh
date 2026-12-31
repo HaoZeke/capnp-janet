@@ -415,6 +415,34 @@ cmp "$TMP/onetag-ref.bin" "$TMP/onetag-our.bin"
 capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
 "$BIN" repeat "$TMP/bigconst.bin" big 400
 
+# The load of a 4500000 word const and one evaluation of it each read
+# about 4500000 words, under the 8 Mi word limit apart but over it
+# together. capnp evaluates it from the copy SchemaLoader made at load.
+head -c 36000000 /dev/zero >"$TMP/blob4.bin"
+{
+  echo '@0xe4a8c0ffee2600b5;'
+  echo 'struct Box { d @0 :Data; }'
+  echo 'const box :Box = (d = embed "blob4.bin");'
+} >"$TMP/blobconst.capnp"
+capnp compile -o- "$TMP/blobconst.capnp" >"$TMP/blobconst.bin"
+capnp eval -obinary "$TMP/blobconst.capnp" box >"$TMP/blobconst-ref.bin"
+"$BIN" repeat "$TMP/blobconst.bin" box 2 "$TMP/blobconst-our.bin"
+cmp "$TMP/blobconst-ref.bin" "$TMP/blobconst-our.bin"
+rm -f "$TMP/blob4.bin" "$TMP/blobconst"*
+
+# capnp-eval reads the request it compiled with the 1 Gi word limit of
+# capnpc-c++, so a 9437184 word request loads, as it does in capnp.
+head -c 75497472 /dev/zero >"$TMP/blob9.bin"
+{
+  echo '@0xe4a8c0ffee2600b6;'
+  echo 'struct Root { n @0 :UInt32; }'
+  echo 'const blob :Data = embed "blob9.bin";'
+} >"$TMP/bigreq.capnp"
+echo '(n = 7)' | capnp convert text:binary "$TMP/bigreq.capnp" Root >"$TMP/bigreq-ref.bin"
+echo '(n = 7)' | "$CLI" convert text:binary "$TMP/bigreq.capnp" Root >"$TMP/bigreq-our.bin"
+cmp "$TMP/bigreq-ref.bin" "$TMP/bigreq-our.bin"
+rm -f "$TMP/blob9.bin" "$TMP/bigreq"*
+
 # A failed allocation during a load gives CAPNP_ERR_ALLOC or the same
 # result as the load without it, never a load that drops a rejection.
 "$BIN" oom-load "$TMP/request.bin" "$TMP/parity_req.bin" \

@@ -847,8 +847,9 @@ static int cmd_grow(const char *req, const char *msg_path) {
 }
 
 /* Evaluates the same struct const count times on one loader. Every result
- * must equal the first. */
-static int cmd_repeat(const char *req, const char *expr, const char *count) {
+ * must equal the first, which is written to out when out is not NULL. */
+static int cmd_repeat(const char *req, const char *expr, const char *count,
+                      const char *out_path) {
   capnp_dyn_t *d = NULL;
   uint8_t *buf = NULL, *first = NULL;
   size_t len = 0, fn = 0;
@@ -878,6 +879,8 @@ static int cmd_repeat(const char *req, const char *expr, const char *count) {
     free(out);
   }
   rc = first ? 0 : 1;
+  if (first && out_path && write_file(out_path, first, fn))
+    rc = 1;
 done:
   free(first);
   capnp_dyn_free(d);
@@ -1154,7 +1157,9 @@ int main(int argc, char **argv) {
   if (argc == 4 && strcmp(argv[1], "disc") == 0)
     return cmd_disc(argv[2], argv[3]);
   if (argc == 5 && strcmp(argv[1], "repeat") == 0)
-    return cmd_repeat(argv[2], argv[3], argv[4]);
+    return cmd_repeat(argv[2], argv[3], argv[4], NULL);
+  if (argc == 6 && strcmp(argv[1], "repeat") == 0)
+    return cmd_repeat(argv[2], argv[3], argv[4], argv[5]);
   fprintf(stderr, "usage: test_dyn <mode> ...\n");
   return 2;
 }

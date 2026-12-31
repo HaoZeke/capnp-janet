@@ -119,6 +119,10 @@ static int cmd_append(char **buf, size_t *len, size_t *cap, const char *fmt, ...
   return 0;
 }
 
+/* The limit capnpc-c++ and capnpc-capnp read a request from `capnp compile`
+ * with. `capnp` itself loads the schema it compiles with no limit. */
+#define REQUEST_TRAVERSAL_WORDS (1ull << 30)
+
 static int has_quote(const char *s) {
   return strpbrk(s, "'\"\n") != NULL;
 }
@@ -187,8 +191,9 @@ static int compile_files(const char *schema_path, const char *const *extra,
     free(req);
     return -1;
   }
-  if (capnp_dyn_init_ex(out_dyn, (const uint8_t *)req, req_len, why,
-                        sizeof(why)) != CAPNP_OK) {
+  if (capnp_dyn_init_limit(out_dyn, (const uint8_t *)req, req_len,
+                           REQUEST_TRAVERSAL_WORDS, why,
+                           sizeof(why)) != CAPNP_OK) {
     if (!quiet)
       fprintf(stderr, "capnp-eval: %s\n",
               why[0] ? why : "the schema request cannot be loaded");

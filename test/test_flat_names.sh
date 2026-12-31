@@ -1169,18 +1169,17 @@ EOF
 match "$work/holdp.capnp" Hold '{"aaaaaaaaaaaaaav":1}'
 hold_bytes 256
 
-# At 17 steps the request is 18880144 bytes and the type reads pass the
-# 8 Mi word traversal limit of the request reader.
-# Cap'n Proto 1.6.1 capnp convert compiles in process with no reader and
-# writes 304 bytes. The library names the limit it reached.
+# At 17 steps the request is 18880144 bytes. The load and the type reads
+# of the decode each stay under the 8 Mi word traversal limit, and only
+# their sum passes it. Cap'n Proto 1.6.1 capnp convert writes 304 bytes.
 {
   head -n 9 "$work/holdp.capnp" | sed 's/:P14 /:P17 /'
   for i in $(seq 1 17); do
     echo "using P${i} = Pair(P$((i - 1)), P$((i - 1)));"
   done
 } >"$work/holdp17.capnp"
-reject "$work/holdp17.capnp" Hold '{"aaaaaaaaaaaaaaaaav":1}' \
-  "Exceeded message traversal limit.  See capnp::ReaderOptions.; fieldName = a"
+match "$work/holdp17.capnp" Hold '{"aaaaaaaaaaaaaaaaav":1}'
+hold_bytes 304
 rm -f "$work/req.bin"
 
 # 15 flattened Wrap structs fail allocation 76.
