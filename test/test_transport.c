@@ -1162,6 +1162,12 @@ static void *sigpipe_writer(void *arg) {
     close(fd);
     g_writer_writes++;
   }
+  /* When the waiter takes a process SIGPIPE during a write, the write
+   * puts one back on this thread, as capnp_transport.c describes. ASan
+   * unblocks SIGPIPE while a thread exits, and the disposition here is
+   * SIG_DFL, so a signal left pending on this thread kills the test.
+   * Every process SIGPIPE has been taken before g_writer_stop is set. */
+  drain_sigpipe();
   return NULL;
 }
 
