@@ -56,6 +56,21 @@ jobs:
           pixi run -e janet -- meson setup build-janet -Djanet=enabled
           pixi run -e janet -- meson compile -C build-janet
           test -f build-janet/capnp.so
+      - name: (native path) with one argument
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet native_load --print-errorlogs | tee /tmp/native-load.txt
+          grep -E 'native_load[[:space:]]+OK' /tmp/native-load.txt
+      - name: NaN payloads read from messages give Janet's NaN
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet float_nan --print-errorlogs | tee /tmp/float-nan.txt
+          grep -E 'float_nan[[:space:]]+OK' /tmp/float-nan.txt
+      - name: struct-list field calls match the two-call form
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet list_field --print-errorlogs | tee /tmp/list-field.txt
+          grep -E 'list_field[[:space:]]+OK' /tmp/list-field.txt
       - name: generated builders execute through the native module
         run: |
           CAPNP_JANET_BUILD="$PWD/build-janet" \
@@ -87,9 +102,10 @@ jobs:
       - name: rpc_janet and rpc_janet_host run
         run: |
           set -o pipefail
-          pixi run -e janet -- meson test -C build-janet rpc_janet rpc_janet_host --print-errorlogs | tee /tmp/janet-rpc.txt
+          pixi run -e janet -- meson test -C build-janet rpc_janet rpc_janet_host rpc_restore_gc --print-errorlogs | tee /tmp/janet-rpc.txt
           grep -E 'rpc_janet[[:space:]]+OK' /tmp/janet-rpc.txt
           grep -E 'rpc_janet_host[[:space:]]+OK' /tmp/janet-rpc.txt
+          grep -E 'rpc_restore_gc[[:space:]]+OK' /tmp/janet-rpc.txt
 
   packaging:
     name: downstream consumption

@@ -52,6 +52,90 @@ check "$PARITY" Parity.vEnum
 check "$PARITY" Parity.vStruct
 check "$PARITY" Parity.vData
 check "$PARITY" 'Parity.lI32[1]'
+# Each path starts at its own constant whatever the file declares after it.
+CONSTS="$ROOT/schema/eval-consts.capnp"
+for expr in first first.a first.inner first.inner.v first.inner.tags \
+  'first.inner.tags[1]' 'first.list[1].v' 'first.list[1].tags[0]' \
+  second.a second.inner.v 'second.list[0].v' big name \
+  Holder.third Holder.third.a Holder.third.inner.v 'Holder.third.list[0].v' \
+  Holder.count Holder.Deep.fourth.a Holder.Deep.fourth.inner.tags \
+  Holder.Deep.level last.a 'last.list[1].v' tail; do
+  check "$CONSTS" "$expr"
+done
+check "$CONSTS" first.inner -ojson --short
+check "$CONSTS" Holder.Deep.fourth -obinary
+# A top-level name wins over a nested constant with the same short name,
+# and two constants of one type each keep their own value.
+cat >"$TMP/shadow.capnp" <<'EOF'
+@0xd1c3a2b4e5f6071a;
+struct S { a @0 :Int32; }
+struct H { const c :S = (a = 9); const k :Int32 = 8; }
+const c :S = (a = 1);
+const d :S = (a = 2);
+const k :Int32 = 7;
+EOF
+for expr in c c.a d.a k H.c H.c.a H.k; do
+  check "$TMP/shadow.capnp" "$expr"
+done
+# A top-level struct wins over a nested struct with the same short name,
+# for eval paths and for the root type of convert.
+cat >"$TMP/shadow-struct.capnp" <<'EOF'
+@0xd1c3a2b4e5f6071c;
+struct H { struct S { x @0 :Int32 = 5; } }
+struct S { x @0 :Int32 = 7; y @1 :Text; }
+EOF
+for expr in S.x H.S.x; do
+  check "$TMP/shadow-struct.capnp" "$expr"
+done
+for type in S H.S; do
+  printf '(x = 3)' | capnp convert text:binary "$TMP/shadow-struct.capnp" "$type" >"$TMP/ref.bin"
+  printf '(x = 3)' | "$BIN" convert text:binary "$TMP/shadow-struct.capnp" "$type" >"$TMP/ours.bin"
+  cmp "$TMP/ref.bin" "$TMP/ours.bin"
+done
+printf '(x = 3, y = "t")' | capnp convert text:json "$TMP/shadow-struct.capnp" S >"$TMP/ref.txt"
+printf '(x = 3, y = "t")' | "$BIN" convert text:json "$TMP/shadow-struct.capnp" S >"$TMP/ours.txt"
+cmp "$TMP/ref.txt" "$TMP/ours.txt"
+# Scoped names, imported types and nested-only names keep resolving.
+cat >"$TMP/lib.capnp" <<'EOF'
+@0xd1c3a2b4e5f60720;
+struct Lib { v @0 :Int32 = 11; inner @1 :Inner; struct Inner { w @0 :Int32 = 12; } }
+enum Color { red @0; green @1; }
+EOF
+cat >"$TMP/main.capnp" <<'EOF'
+@0xd1c3a2b4e5f60721;
+using L = import "lib.capnp";
+struct M { l @0 :L.Lib; c @1 :L.Color = green; n @2 :Inner2; struct Inner2 { q @0 :Int32 = 15; } }
+struct Nest { const only :Int32 = 16; struct Leaf { z @0 :Int32 = 17; } }
+const m :M = (l = (v = 1, inner = (w = 2)), c = red, n = (q = 3));
+EOF
+for expr in m m.l.inner.w m.c M.c M.Inner2.q Nest.only Nest.Leaf.z; do
+  check "$TMP/main.capnp" "$expr"
+done
+for type in M M.Inner2 Nest.Leaf; do
+  printf '()' | capnp convert text:binary "$TMP/main.capnp" "$type" >"$TMP/ref.bin"
+  printf '()' | "$BIN" convert text:binary "$TMP/main.capnp" "$type" >"$TMP/ours.bin"
+  cmp "$TMP/ref.bin" "$TMP/ours.bin"
+done
+# capnp eval and convert reject a bare nested or imported name. capnp-eval
+# accepts it when no type or constant has that full name.
+lenient() {
+  local want="$1"
+  shift
+  [[ "$("$BIN" "$@" <"$TMP/in.txt")" == "$want" ]] || {
+    echo "capnp-eval $*: expected $want" >&2
+    exit 1
+  }
+}
+printf '()' >"$TMP/in.txt"
+lenient 15 eval "$TMP/main.capnp" Inner2.q
+lenient 16 eval "$TMP/main.capnp" only
+lenient 17 eval "$TMP/main.capnp" Leaf.z
+lenient 11 eval "$TMP/main.capnp" Lib.v
+lenient 12 eval "$TMP/main.capnp" Inner.w
+printf '(w = 4)' >"$TMP/in.txt"
+lenient '{"w": 4}' convert text:json "$TMP/main.capnp" Inner
+printf '(z = 4)' >"$TMP/in.txt"
+lenient '{"z": 4}' convert text:json "$TMP/main.capnp" Leaf
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary

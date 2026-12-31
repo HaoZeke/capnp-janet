@@ -12,7 +12,7 @@ decode them.
   author = {Goswami, Rohit},
   title = {{capnp-janet: native Cap'n Proto runtime and schema compiler plugin for Janet and C}},
   year = {2026},
-  version = {0.3.4},
+  version = {0.3.5},
   url = {https://capnp-janet.rgoswami.me},
   license = {MIT},
 }

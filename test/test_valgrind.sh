@@ -14,13 +14,21 @@ EOF
   done
   rm -f "$out/p"
   [[ -n "$cc" ]] || { echo "SKIP: no -m32 toolchain"; exit 77; }
-  for s in capnp_message capnp_builder capnp_packed capnp_canonical capnp_rpc capnp_transport capnp_dyn capnp_elem; do
+  for s in capnp_message capnp_builder capnp_packed capnp_canonical capnp_rpc capnp_transport capnp_dyn capnp_elem capnp_view; do
     "$cc" -m32 -std=c11 -Wall -Wextra -I"$ROOT/include" -DCAPNP_JANET_BUILDING -c "$ROOT/src/$s.c" -o "$out/$s.o"
     objs="$objs $out/$s.o"
   done
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/test" "$ROOT/test/test_clear_zero.c" $objs -o "$out/test_clear_zero"
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_list_depth.c" $objs -o "$out/test_list_depth"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_list_access_diff.c" $objs -o "$out/test_list_access_diff"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/test" "$ROOT/test/test_inline_redirect.c" "$ROOT/test/inline_redirect_peer.c" $objs -o "$out/test_inline_redirect"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_struct_list_view.c" $objs -o "$out/test_struct_list_view"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" "$ROOT/test/test_abi_layout.c" $objs -o "$out/test_abi_layout"
   "$out/test_clear_zero"
+  "$out/test_list_access_diff" "$ROOT/test/fixtures/list-access-diff/expected.txt"
+  "$out/test_inline_redirect"
+  "$out/test_struct_list_view" >/dev/null
+  "$out/test_abi_layout"
   exec "$out/test_list_depth"
 fi
 if ! command -v valgrind >/dev/null 2>&1; then
@@ -59,6 +67,7 @@ bins=(
   test_rpc_restorer
   test_transport
   test_abi_layout
+  test_struct_list_view
 )
 for b in "${bins[@]}"; do
   exe="$BUILD/$b"

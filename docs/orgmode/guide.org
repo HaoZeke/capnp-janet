@@ -78,6 +78,9 @@ target =list_evolution=) covers the upgrade shapes.
 A Janet list pointer implements =length=, indexing, and iteration. An
 index past the end returns nil. =capnp/struct-list-at= returns a mutable
 composite element and panics when the index is past the end.
+=capnp/list-get-field-u64= and =capnp/struct-list-set-u64=, and the
+other widths, read or write one field of element =index= in a single call
+with the same checks as the two-call form.
 
 * Text and Data
 

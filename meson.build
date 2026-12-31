@@ -45,6 +45,7 @@ lib_sources = files(
   'src/capnp_transport.c',
   'src/capnp_dyn.c',
   'src/capnp_elem.c',
+  'src/capnp_view.c',
 )
 
 # MSVC writes an import library only when something is dllexport, so a
@@ -90,6 +91,7 @@ install_headers(
   'include/capnp-janet/capnp_rpc.h',
   'include/capnp-janet/capnp_transport.h',
   'include/capnp-janet/capnp_dyn.h',
+  'include/capnp-janet/capnp_view.h',
   subdir: 'capnp-janet',
 )
 
@@ -136,6 +138,16 @@ if janet_dep.found()
   # Separate file: Janet imports capnp.so by name, and the installed
   # module must not contain the test cfuns.
   subdir('test/hooks')
+  test_rpc_restore_gc = executable(
+    'test_rpc_restore_gc',
+    ['test/test_rpc_restore_gc.c', capnp_janet_mod_src],
+    dependencies: [capnp_janet_dep, janet_dep],
+  )
+  test(
+    'rpc_restore_gc',
+    test_rpc_restore_gc,
+    args: [meson.project_source_root() / 'test/fixtures/rpc-bootstrap-named.bin'],
+  )
 endif
 
 test_inc = include_directories('test')
@@ -310,6 +322,32 @@ test_list_depth = executable(
   dependencies: [threads, libdl],
 )
 test('list_depth', test_list_depth)
+
+# Linked from the objects so the poisoned-message case can reach the
+# hidden capnp_poison_msg and capnp_poison_read.
+test_list_access_diff = executable(
+  'test_list_access_diff',
+  'test/test_list_access_diff.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, include_directories('src')],
+  c_args: capnp_janet_consumer_args,
+  dependencies: [threads],
+)
+test(
+  'list_access_diff',
+  test_list_access_diff,
+  args: [meson.project_source_root() / 'test/fixtures/list-access-diff/expected.txt'],
+)
+
+# Linked from the objects so the test can reach the poisoned message.
+test_struct_list_view = executable(
+  'test_struct_list_view',
+  'test/test_struct_list_view.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads, libdl],
+)
+test('struct_list_view', test_struct_list_view)
 
 # Documented programs. They exercise the public headers and exit non-zero
 # when a read-back disagrees with the value just written, or when the
@@ -516,6 +554,41 @@ if bash.found()
     },
   )
   test(
+    'list_field',
+    bash,
+    args: [meson.project_source_root() / 'test/test_list_field.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+    timeout: 300,
+  )
+  test(
+    'native_load',
+    bash,
+    args: [meson.project_source_root() / 'test/test_native_load.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+    timeout: 400,
+  )
+  test(
+    'float_nan',
+    bash,
+    args: [meson.project_source_root() / 'test/test_float_nan.sh'],
+    depends: [capnpc_janet] + janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'differential',
     bash,
     args: [meson.project_source_root() / 'test/test_differential.sh'],
@@ -667,6 +740,13 @@ test_abi_layout = executable(
   dependencies: capnp_janet_dep,
 )
 test('abi_layout', test_abi_layout)
+
+test_inline_redirect = executable(
+  'test_inline_redirect',
+  ['test/test_inline_redirect.c', 'test/inline_redirect_peer.c'],
+  dependencies: capnp_janet_dep,
+)
+test('inline_redirect', test_inline_redirect)
 
 # --- live-peer RPC interop: this vat against capnp-C++ ---------------
 #
@@ -834,6 +914,7 @@ if bash.found()
     test_rpc_restorer,
     test_transport,
     test_abi_layout,
+    test_struct_list_view,
   ]
   test(
     'valgrind_c',

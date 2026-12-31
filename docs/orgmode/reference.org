@@ -102,8 +102,8 @@ kind, bounds, depth, traversal, and builder failures.
 
 You zero a =capnp_message_t=, or you pass it through =capnp_message_init=,
 before the first parse or free. A zero =ready= field means the struct owns
-nothing. A later parse releases the previous buffer when =ready= holds
-the value =capnp_message_init= stores in =ready=.
+nothing. A later parse releases the previous buffer when the low 32 bits
+of =ready= hold the value =capnp_message_init= stores there.
 
 =capnp_message_from_flat= copies the framed bytes. The input may be freed
 after it returns. =capnp_message_view_flat= aliases the caller's buffer
@@ -225,6 +225,9 @@ The primitive readers are inline in =capnp_message.h=, so a release build
 loads each element in the caller. The library still exports each symbol.
 A source compiled with =CAPNP_JANET_BUILDING= calls those exported symbols.
 It compiles the inline bodies when it also defines =CAPNP_JANET_INLINE_READERS=.
+Only a call compiles the inline body. The name without a call, as a
+function pointer or called as =(capnp_list_get_u8)(...)=, is the exported
+function, with the same address in every file.
 
 - =capnp_list_get_u8= :: =uint8_t capnp_list_get_u8(const capnp_ptr_t *list, uint32_t index, uint8_t dflt)=.
 - =capnp_list_get_u16= :: =uint16_t capnp_list_get_u16(const capnp_ptr_t *list, uint32_t index, uint16_t dflt)=.
@@ -245,6 +248,16 @@ It compiles the inline bodies when it also defines =CAPNP_JANET_INLINE_READERS=.
   byte =i/8= when nesting remains. =capnp_get_bool= at offset 0 reads the
   low bit of that byte. Nesting and the bounds codes are under Limits and
   errors.
+
+The struct field readers (=capnp_get_u8= to =capnp_get_bool=),
+=capnp_list_get_struct= and =capnp_list_getp= are also inline in
+=capnp_message.h=, with the same =CAPNP_JANET_BUILDING= rule. A field read
+whose bytes sit inside the data section and the segment loads them in the
+caller. A composite element of a list whose span was checked when the list
+was read is filled in the caller. Every other case calls the exported
+symbol, so results, error codes and the poisoned-message flag stay the same.
+Helpers named =capnp_*_ok= and =capnp_*_at= in these headers serve the
+inline bodies and are not API.
 
 * Builder
 
@@ -341,6 +354,68 @@ the call. A Janet setter does that when you pass the optional default.
 Signed C setters are the unsigned setters with the two's-complement bit
 pattern. Float setters store the IEEE bits through the same path.
 
+=capnp_builder_set_u8= to =capnp_builder_set_bool= are inline in
+=capnp_builder.h=, with the =CAPNP_JANET_BUILDING= rule of the inline
+readers. A store that fits in the segment capacity is written in the
+caller. Every other case calls the exported symbol and returns its error
+code.
+
+* Struct-list views
+
+=capnp_view.h= declares views that check a struct list once, so a loop over
+its elements checks only the index, the field offset, and that the view
+is not stale. The per-element calls keep their own checks. The field
+accessors are inline in the header and the library exports each symbol,
+under the same rule as the primitive list readers.
+
+=capnp_struct_list_view_t= records the =ready= value of the message and
+the data pointer and word count of the list's segment. Each accessor
+compares those with the message before it reads a segment byte, and it
+reads only the =capnp_message_t= and its current segment table to do so.
+=capnp_message_free= leaves no segments. Every parse writes a stamp into
+the high 32 bits of =ready=, and =capnp_message_free= zeroes =ready=, so
+a view of an earlier parse is stale also when the new buffer has the
+same address and size. Stamps come from 1 shared 32-bit counter, which
+each thread takes in blocks of 4096, so most parses write no shared
+memory. The counter wraps after 2^20 blocks. A thread that exits drops
+the rest of its block, so 2^20 threads that each parse once also wrap
+it. A view never reads outside the current segment of the message,
+stale or not. Opening a view does not write to the
+message, so threads may open views on one parsed message and read
+through them without a lock. A message with =ready= 0 whose segment
+table the caller filled is checked by the segment pointer and word count
+alone.
+The =capnp_message_t= must outlive the view, and caller-owned segment
+bytes must stay valid while the message uses them.
+
+- =capnp_struct_list_view_open= :: =int capnp_struct_list_view_open(const capnp_ptr_t *list, capnp_struct_list_view_t *v)=.
+  Takes any handle =capnp_list_get_struct= takes. A handle that is not a
+  list returns =CAPNP_ERR_KIND=. A segment with no bytes, or a list with
+  an element outside its segment, returns =CAPNP_ERR_BOUNDS=. Lists read
+  through =capnp_root=, =capnp_getp= and =capnp_list_getp= always fit. A
+  list of 1 or more elements with =depth_left= 0 returns
+  =CAPNP_ERR_DEPTH=, the code =capnp_list_get_struct= returns for each of
+  them. A poisoned RPC params handle sets the poison flag. On failure the
+  view has 0 elements.
+- =capnp_struct_list_view_len= :: =uint32_t capnp_struct_list_view_len(const capnp_struct_list_view_t *v)=.
+  Element count, 0 after a failed open.
+- =capnp_struct_list_view_live= :: =int capnp_struct_list_view_live(const capnp_struct_list_view_t *v)=.
+  1 when the open succeeded and the view is not stale.
+- =capnp_struct_list_view_get= :: =int capnp_struct_list_view_get(const capnp_struct_list_view_t *v, uint32_t index, capnp_ptr_t *out)=.
+  The element =capnp_list_get_struct= returns, for pointer fields. A stale
+  or failed view returns =CAPNP_ERR_ARG=. An index past the end returns
+  =CAPNP_ERR_BOUNDS=.
+- =capnp_struct_list_view_get_u8= :: =uint8_t capnp_struct_list_view_get_u8(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint8_t dflt)=.
+- =capnp_struct_list_view_get_u16= :: =uint16_t capnp_struct_list_view_get_u16(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint16_t dflt)=.
+- =capnp_struct_list_view_get_u32= :: =uint32_t capnp_struct_list_view_get_u32(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint32_t dflt)=.
+- =capnp_struct_list_view_get_u64= :: =uint64_t capnp_struct_list_view_get_u64(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, uint64_t dflt)=.
+- =capnp_struct_list_view_get_f32= :: =float capnp_struct_list_view_get_f32(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, float dflt)=.
+- =capnp_struct_list_view_get_f64= :: =double capnp_struct_list_view_get_f64(const capnp_struct_list_view_t *v, uint32_t index, uint32_t byte_offset, double dflt)=.
+- =capnp_struct_list_view_get_bool= :: =int capnp_struct_list_view_get_bool(const capnp_struct_list_view_t *v, uint32_t index, uint32_t bit_offset, int dflt)=.
+  Each returns what the =capnp_get_*= reader returns for the element
+  =capnp_list_get_struct= gives at =index=. Past the end, outside the
+  element's data section, or on a stale view, each returns =dflt=.
+
 * Orphans
 
 - =capnp_builder_new_orphan_struct= :: =int capnp_builder_new_orphan_struct(capnp_builder_t *b, uint16_t dwords, uint16_t pwords, capnp_orphan_t *o, capnp_bptr_t *body)=.
@@ -431,6 +506,9 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 schema default applied. =capnp_dyn_error= is an empty string after a
 successful decode. A JSON value of the wrong type or out of range names
 the field. Unknown JSON fields are ignored.
+A =type_name= is matched first against full scoped names, such as
+=Outer.Inner= or a top-level =S=. A bare name matches a nested type only
+when no type has that full name.
 =\\u= escapes decode 1 UTF-16 unit at a time. A surrogate pair
 is stored as 2 3-byte CESU-8 sequences. A lone surrogate is stored
 the same way. JSON text is parsed, then built.
@@ -494,6 +572,11 @@ groups decodes. A leaf inside 64 groups is a parse error.
   - =Type.field=
   - =Type.field.nested=
   - =Type.field[index]=
+  - =name.field[index].nested=, a path into a struct or list constant
+
+  =Outer.name= names a constant declared inside =Outer=. A bare name
+  finds a nested constant only when no constant at file scope has that
+  name.
 - =capnp_dyn_eval_ex= :: =int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json, int pretty, char **out, size_t *len)=.
   =json= selects JSON. =pretty= keeps indentation. Eval JSON ignores
   JSON-name annotations.
@@ -730,6 +813,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/get-i64= :: =(capnp/get-i64 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-f32= :: =(capnp/get-f32 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-f64= :: =(capnp/get-f64 struct-ptr byte-offset &opt schema-default)=.
+  A NaN in the message, with any payload, returns Janet's NaN, as does
+  =capnp/get-f32=. Other values, including -0.0, infinities and
+  subnormals, keep their bits.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
   On an aliased buffer, a later call still reads the message after the buffer grows.
@@ -765,6 +851,25 @@ nil. An in-range index of a primitive list panics.
 - =capnp/list-get-u64= :: =(capnp/list-get-u64 list index &opt default)=.
 - =capnp/list-get-f32= :: =(capnp/list-get-f32 list index &opt default)=.
 - =capnp/list-get-f64= :: =(capnp/list-get-f64 list index &opt default)=.
+  A NaN element returns Janet's NaN, as =capnp/get-f64= does.
+- =capnp/list-get-field-bool= :: =(capnp/list-get-field-bool list index bit-offset &opt schema-default)=.
+- =capnp/list-get-field-i8= :: =(capnp/list-get-field-i8 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u8= :: =(capnp/list-get-field-u8 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-i16= :: =(capnp/list-get-field-i16 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u16= :: =(capnp/list-get-field-u16 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-i32= :: =(capnp/list-get-field-i32 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u32= :: =(capnp/list-get-field-u32 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-i64= :: =(capnp/list-get-field-i64 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-u64= :: =(capnp/list-get-field-u64 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-f32= :: =(capnp/list-get-field-f32 list index byte-offset &opt schema-default)=.
+- =capnp/list-get-field-f64= :: =(capnp/list-get-field-f64 list index byte-offset &opt schema-default)=.
+  Each returns the value of =(capnp/get-<kind> (capnp/list-getp list index)
+  offset schema-default)= without making a =capnp/ptr= for the element.
+  The checks run in the same order as that pair: the list type, a negative
+  index, an index past the end or a list =capnp/list-getp= refuses, then
+  the offset and the default. A panic names the field call. A primitive,
+  bit, or void list panics, as =capnp/list-getp= does. An aliased buffer
+  that no longer holds the message panics.
 - =capnp/list-bytes= :: =(capnp/list-bytes list &opt dest)= returns 1
   buffer of raw little-endian bytes, including a bit list. The length is
   =(count + 7) / 8= for a bit list and =count= times the element width
@@ -791,6 +896,24 @@ nil. An in-range index of a primitive list panics.
   Each element is a 0-data, 1-pointer body.
 - =capnp/struct-list-at= :: =(capnp/struct-list-at list index)=. Panics
   when =index= is past the list.
+- =capnp/struct-list-set-bool= :: =(capnp/struct-list-set-bool list index bit-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i8= :: =(capnp/struct-list-set-i8 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u8= :: =(capnp/struct-list-set-u8 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i16= :: =(capnp/struct-list-set-i16 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u16= :: =(capnp/struct-list-set-u16 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i32= :: =(capnp/struct-list-set-i32 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u32= :: =(capnp/struct-list-set-u32 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-i64= :: =(capnp/struct-list-set-i64 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-u64= :: =(capnp/struct-list-set-u64 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-f32= :: =(capnp/struct-list-set-f32 list index byte-offset value &opt schema-default)=.
+- =capnp/struct-list-set-f64= :: =(capnp/struct-list-set-f64 list index byte-offset value &opt schema-default)=.
+  Each writes the bytes of =(capnp/set-<kind> (capnp/struct-list-at list
+  index) offset value schema-default)= without making a
+  =capnp/builder-ptr= for the element, and returns the list. The checks
+  run in the same order as that pair: the list type, a list from an RPC
+  fill used after the fill returned, the index, then the offset, the
+  value, the default, and the data section size. A panic names the field
+  call.
 - =capnp/finish-builder= :: =(capnp/finish-builder builder)=. Panics when
   the root was never initialized. The builder stays usable.
 - =capnp/set-u8= :: =(capnp/set-u8 body byte-offset value &opt schema-default)=.

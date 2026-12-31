@@ -1,5 +1,6 @@
 /* sizeof, alignof and offsetof of every complete public struct, as
- * they were at 40876e91. Callers allocate these objects.
+ * they were at 40876e91, and of the structs added since (the struct-list
+ * views). Callers allocate these objects.
  * capnp_dyn_t is incomplete and has no size.
  */
 #include <capnp-janet/capnp_builder.h>
@@ -13,6 +14,7 @@
 #include <capnp-janet/capnp_pointer.h>
 #include <capnp-janet/capnp_rpc.h>
 #include <capnp-janet/capnp_transport.h>
+#include <capnp-janet/capnp_view.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,6 +166,17 @@ static void layout_64(void) {
   check_n("alignof capnp_link_t", _Alignof(capnp_link_t), 8);
   check_n("offsetof capnp_link_t.conn", offsetof(capnp_link_t, conn), 0);
   check_n("offsetof capnp_link_t.fd", offsetof(capnp_link_t, fd), 1056624);
+  check_n("sizeof capnp_struct_list_view_t", sizeof(capnp_struct_list_view_t), 112);
+  check_n("alignof capnp_struct_list_view_t", _Alignof(capnp_struct_list_view_t), 8);
+  check_n("offsetof capnp_struct_list_view_t.list", offsetof(capnp_struct_list_view_t, list), 0);
+  check_n("offsetof capnp_struct_list_view_t.data", offsetof(capnp_struct_list_view_t, data), 56);
+  check_n("offsetof capnp_struct_list_view_t.seg_words", offsetof(capnp_struct_list_view_t, seg_words), 64);
+  check_n("offsetof capnp_struct_list_view_t.ready", offsetof(capnp_struct_list_view_t, ready), 72);
+  check_n("offsetof capnp_struct_list_view_t.elem0", offsetof(capnp_struct_list_view_t, elem0), 80);
+  check_n("offsetof capnp_struct_list_view_t.stride", offsetof(capnp_struct_list_view_t, stride), 88);
+  check_n("offsetof capnp_struct_list_view_t.count", offsetof(capnp_struct_list_view_t, count), 96);
+  check_n("offsetof capnp_struct_list_view_t.data_bits", offsetof(capnp_struct_list_view_t, data_bits), 100);
+  check_n("offsetof capnp_struct_list_view_t.bit_list", offsetof(capnp_struct_list_view_t, bit_list), 104);
 }
 
 static void layout_32(void) {
@@ -200,6 +213,30 @@ static void layout_32(void) {
   check_n("offsetof capnp_orphan_t.esize (32)", offsetof(capnp_orphan_t, esize), 20);
   check_n("offsetof capnp_orphan_t.count (32)", offsetof(capnp_orphan_t, count), 24);
   check_n("offsetof capnp_orphan_t.live (32)", offsetof(capnp_orphan_t, live), 28);
+#if defined(__i386__)
+  check_n("sizeof capnp_struct_list_view_t (i386)",
+          sizeof(capnp_struct_list_view_t), 76);
+  check_n("alignof capnp_struct_list_view_t (i386)",
+          _Alignof(capnp_struct_list_view_t), 4);
+  check_n("offsetof capnp_struct_list_view_t.list (i386)",
+          offsetof(capnp_struct_list_view_t, list), 0);
+  check_n("offsetof capnp_struct_list_view_t.data (i386)",
+          offsetof(capnp_struct_list_view_t, data), 40);
+  check_n("offsetof capnp_struct_list_view_t.seg_words (i386)",
+          offsetof(capnp_struct_list_view_t, seg_words), 44);
+  check_n("offsetof capnp_struct_list_view_t.ready (i386)",
+          offsetof(capnp_struct_list_view_t, ready), 48);
+  check_n("offsetof capnp_struct_list_view_t.elem0 (i386)",
+          offsetof(capnp_struct_list_view_t, elem0), 56);
+  check_n("offsetof capnp_struct_list_view_t.stride (i386)",
+          offsetof(capnp_struct_list_view_t, stride), 60);
+  check_n("offsetof capnp_struct_list_view_t.count (i386)",
+          offsetof(capnp_struct_list_view_t, count), 64);
+  check_n("offsetof capnp_struct_list_view_t.data_bits (i386)",
+          offsetof(capnp_struct_list_view_t, data_bits), 68);
+  check_n("offsetof capnp_struct_list_view_t.bit_list (i386)",
+          offsetof(capnp_struct_list_view_t, bit_list), 72);
+#endif
 }
 
 /* Init must stay inside the bytes the caller reserved. */

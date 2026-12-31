@@ -476,9 +476,12 @@ static dyn_struct_t *find_struct_by_simple_name(const capnp_dyn_t *d,
   if (!name)
     return NULL;
   for (i = 0; i < d->nstructs; i++) {
-    if ((d->structs[i].name && strcmp(d->structs[i].name, name) == 0) ||
-        (d->structs[i].short_name &&
-         strcmp(d->structs[i].short_name, name) == 0))
+    if (d->structs[i].name && strcmp(d->structs[i].name, name) == 0)
+      return &d->structs[i];
+  }
+  for (i = 0; i < d->nstructs; i++) {
+    if (d->structs[i].short_name &&
+        strcmp(d->structs[i].short_name, name) == 0)
       return &d->structs[i];
   }
   return NULL;
@@ -490,9 +493,11 @@ static dyn_enum_t *find_enum_by_simple_name(const capnp_dyn_t *d,
   if (!name)
     return NULL;
   for (i = 0; i < d->nenums; i++) {
-    if ((d->enums[i].name && strcmp(d->enums[i].name, name) == 0) ||
-        (d->enums[i].short_name &&
-         strcmp(d->enums[i].short_name, name) == 0))
+    if (d->enums[i].name && strcmp(d->enums[i].name, name) == 0)
+      return &d->enums[i];
+  }
+  for (i = 0; i < d->nenums; i++) {
+    if (d->enums[i].short_name && strcmp(d->enums[i].short_name, name) == 0)
       return &d->enums[i];
   }
   return NULL;
@@ -10834,17 +10839,32 @@ static void free_ev(ev_t *ev) {
 static int find_schema_node_by_name(capnp_dyn_t *d, const char *name,
                                     uint16_t which, capnp_ptr_t *node) {
   uint32_t i, n = capnp_list_len(&d->nodes_list);
+  int short_hit = 0;
+  capnp_ptr_t by_short;
+  memset(&by_short, 0, sizeof(by_short));
+  /* A scoped name such as H.c matches only its own node. A bare name
+   * matches a nested node only when no node has that scoped name. */
   for (i = 0; i < n; i++) {
     const char *full, *shortn;
-    if (capnp_list_getp(&d->nodes_list, i, node) != CAPNP_OK)
+    capnp_ptr_t cand;
+    if (capnp_list_getp(&d->nodes_list, i, &cand) != CAPNP_OK)
       continue;
-    if (schema_u16(node, 12) != which)
+    if (schema_u16(&cand, 12) != which)
       continue;
-    name_parts(node, &full, &shortn);
-    if (strcmp(full, name) == 0 || strcmp(shortn, name) == 0)
+    name_parts(&cand, &full, &shortn);
+    if (strcmp(full, name) == 0) {
+      *node = cand;
       return CAPNP_OK;
+    }
+    if (!short_hit && strcmp(shortn, name) == 0) {
+      by_short = cand;
+      short_hit = 1;
+    }
   }
-  return CAPNP_ERR_KIND;
+  if (!short_hit)
+    return CAPNP_ERR_KIND;
+  *node = by_short;
+  return CAPNP_OK;
 }
 
 static int ev_from_value(capnp_dyn_t *d, const capnp_ptr_t *value,
