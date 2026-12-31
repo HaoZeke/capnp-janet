@@ -21,6 +21,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "test", "fixtures", "cli-161")
 SCHEMA = os.path.join(FIX, "root.capnp")
+ANN = os.path.join(FIX, "ann.capnp")
 EXPECTED = os.path.join(FIX, "expected.json")
 
 
@@ -170,6 +171,21 @@ CASES += [
     ("eval-index-2p64-minus-1", "status", ["eval", SCHEMA, "nums[18446744073709551615]"], b"",
      "nums[18446744073709551615]"),
 ]
+
+for _name, _text in [
+    ("b64-array", b'{"b64": [1, 2]}'),
+    ("b64-empty-array", b'{"b64": []}'),
+    ("b64-object", b'{"b64": {"a": 1}}'),
+    ("b64-number", b'{"b64": 5}'),
+    ("b64-null", b'{"b64": null}'),
+    ("b64-bool", b'{"b64": true}'),
+    ("hex-array", b'{"hex": [1]}'),
+    ("hex-number", b'{"hex": 7}'),
+    ("b64-array-then-text", b'{"b64": [1], "plain": "t"}'),
+]:
+    CASES.append(("json-ann-" + _name, "exact", ["convert", "json:binary", ANN, "Ann"], _text, None))
+    CASES.append(("json-ann-" + _name + "-json", "exact",
+                  ["convert", "--short", "json:json", ANN, "Ann"], _text, None))
 
 
 def run(argv, stdin):

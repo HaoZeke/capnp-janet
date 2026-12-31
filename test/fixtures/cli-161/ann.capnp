@@ -1,0 +1,9 @@
+@0xd1f3c4a5b6e7f80b;
+
+using Json = import "/capnp/compat/json.capnp";
+
+struct Ann {
+  b64 @0 :Data $Json.base64;
+  hex @1 :Data $Json.hex;
+  plain @2 :Text;
+}

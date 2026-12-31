@@ -10155,6 +10155,22 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
         rc = capnp_builder_adopt_data(
             body, st->dwords, (uint16_t)f->offset,
             (const uint8_t *)(v->str ? v->str : ""), v->slen);
+    } else if (f->json_data_mode && v->kind != VK_STR) {
+      /* Base64Handler and HexHandler call JsonValue::getString() without a
+       * type check. A release build reads the array or object pointer as
+       * Text, fails recoverably, and decodes "". Other values have a null
+       * pointer and decode "" silently. */
+      if ((v->kind == VK_LIST || v->kind == VK_OBJ) &&
+          soft_fail("capnp/layout.c++:2468",
+                    "expected ref->listRef.elementSize() == "
+                    "ElementSize::BYTE [(can't stringify) == (can't "
+                    "stringify)]; Schema mismatch: Message contains list "
+                    "pointer of non-bytes where text was expected.")) {
+        rc = -1;
+        value_bad = 1;
+      } else
+        rc = capnp_builder_adopt_data(body, st->dwords, (uint16_t)f->offset,
+                                      (const uint8_t *)"", 0);
     } else if (f->json_data_mode == 1) {
       uint8_t *raw = NULL;
       size_t rlen = 0;
