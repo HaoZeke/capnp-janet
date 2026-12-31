@@ -30,6 +30,21 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The C++ compiler recurses once per level of a nested type. Its s390x
+# frames are larger than its x86-64 frames, and the chain of 3000 below
+# overflows an 8 MiB stack there. qemu-user ignores ulimit and takes the
+# stack size of the program it runs from QEMU_STACK_SIZE.
+capnp_bin=$(command -v capnp)
+capnp() {
+  (
+    soft=$(ulimit -S -s)
+    if [[ $soft != unlimited ]] && ((soft < 65536)); then
+      ulimit -S -s 65536 2>/dev/null || true
+    fi
+    QEMU_STACK_SIZE=64M "$capnp_bin" "$@"
+  )
+}
+
 compile() {
   local src=$1
   capnp compile -I"$CAPNP_INC" -o- "$src" >"$work/req.bin"
@@ -1294,7 +1309,7 @@ EOF
 reject "$work/holdtext.capnp" Hold '{"v":1}' \
   "only struct types can be flattened"
 
-cxx=$(dirname "$(command -v capnp)")/capnpc-c++
+cxx=$(dirname "$capnp_bin")/capnpc-c++
 if [[ ! -x $cxx ]]; then
   echo "flat-names no capnpc-c++" >&2
   exit 1
