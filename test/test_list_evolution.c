@@ -312,6 +312,80 @@ static void test_composite_tag_bit31(void) {
   capnp_message_free(&m);
 }
 
+/* A List(StructPc) read as List(Text) and copied into another message
+ * keeps each struct whole, with its data word and its text. The hex is
+ * the copy Cap'n Proto C++ 1.6.1 writes for setAs<List<Text>> of that
+ * reader, which is also the original message. 1.4.0 throws on the same
+ * copy from a builder's reader. */
+static const char k_downgrade_copy_hex[] =
+    "0000000009000000000000000000010001000000270000000800000001000100"
+    "efcdab90785634120900000022000000f1debc0a896745230500000022000000"
+    "666f6f00000000006261720000000000";
+
+static void test_list_downgrade_copy(void) {
+  static const char *const names[2] = {"foo", "bar"};
+  static const uint64_t pads[2] = {0x1234567890abcdefULL,
+                                   0x234567890abcdef1ULL};
+  capnp_builder_t b, c;
+  capnp_bptr_t root, body, first, slot;
+  uint8_t *flat = NULL, *copy = NULL;
+  size_t flen = 0, clen = 0;
+  capnp_message_t m = {0}, mc = {0};
+  capnp_ptr_t r, list, el;
+  const char *s;
+  size_t n, i;
+  char hex[sizeof k_downgrade_copy_hex];
+
+  capnp_builder_init(&b);
+  capnp_builder_root(&b, &root);
+  capnp_builder_struct(&root, 0, 1, &body);
+  CHECK(capnp_builder_set_list_struct(&body, 0, 0, 2, 1, 1, &first) ==
+            CAPNP_OK,
+        "copy: composite list");
+  for (i = 0; i < 2; i++) {
+    capnp_bptr_t eword = capnp_bptr_add(first, i * 2);
+    CHECK(capnp_builder_set_text(&eword, 1, 0, names[i], 3) == CAPNP_OK,
+          "copy: set text");
+    capnp_builder_set_u64(&eword, 0, pads[i]);
+  }
+  CHECK(capnp_builder_serialize(&b, &flat, &flen) == CAPNP_OK, "copy: ser");
+  capnp_builder_free(&b);
+  CHECK(capnp_message_from_flat(&m, flat, flen) == CAPNP_OK, "copy: flat");
+  CHECK(capnp_root(&m, &r) == CAPNP_OK && capnp_getp(&r, 0, &list) == CAPNP_OK,
+        "copy: list");
+  CHECK(capnp_list_get_text(&list, 1, &s, &n) == CAPNP_OK, "copy: text view");
+  CHECK_STREQ(s, n, "bar", "copy: text view e1");
+
+  capnp_builder_init(&c);
+  capnp_builder_root(&c, &root);
+  capnp_builder_struct(&root, 0, 1, &body);
+  capnp_builder_slot(&body, 0, 0, &slot);
+  CHECK(capnp_builder_copy_ptr(&slot, &list) == CAPNP_OK, "copy: copy_ptr");
+  CHECK(capnp_builder_serialize(&c, &copy, &clen) == CAPNP_OK, "copy: ser2");
+  capnp_builder_free(&c);
+  CHECK(clen * 2 + 1 == sizeof hex, "copy: length");
+  if (clen * 2 + 1 == sizeof hex) {
+    for (i = 0; i < clen; i++)
+      snprintf(hex + i * 2, 3, "%02x", copy[i]);
+    CHECK(strcmp(hex, k_downgrade_copy_hex) == 0, "copy: C++ 1.6.1 bytes");
+  }
+  CHECK(capnp_message_from_flat(&mc, copy, clen) == CAPNP_OK, "copy: reload");
+  CHECK(capnp_root(&mc, &r) == CAPNP_OK && capnp_getp(&r, 0, &list) == CAPNP_OK,
+        "copy: copied list");
+  for (i = 0; i < 2; i++) {
+    CHECK(capnp_list_get_text(&list, (uint32_t)i, &s, &n) == CAPNP_OK,
+          "copy: copied text");
+    CHECK_STREQ(s, n, names[i], "copy: copied text value");
+    CHECK(capnp_list_get_struct(&list, (uint32_t)i, &el) == CAPNP_OK,
+          "copy: copied struct");
+    CHECK(capnp_get_u64(&el, 0, 0) == pads[i], "copy: copied data word");
+  }
+  capnp_message_free(&mc);
+  capnp_message_free(&m);
+  free(copy);
+  free(flat);
+}
+
 int main(void) {
   test_list_bool_roundtrip();
   test_list_void_length();
@@ -320,6 +394,7 @@ int main(void) {
   test_list_upgrade_ptr();
   test_list_upgrade_bit_refused();
   test_list_downgrade_composite();
+  test_list_downgrade_copy();
   test_list_upgrade_u8();
   test_list_wider_elements();
   test_composite_tag_bit31();
