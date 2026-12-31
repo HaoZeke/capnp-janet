@@ -809,7 +809,8 @@ nil. An in-range index of a primitive list panics.
 - =capnp/root= :: =(capnp/root msg)=.
 - =capnp/kind= :: =(capnp/kind ptr)= returns =:null=, =:struct=, =:list=,
   or =:cap=.
-- =capnp/getp= :: =(capnp/getp struct-ptr index)=.
+- =capnp/getp= :: =(capnp/getp struct-ptr index)=. An index outside 0 to
+  65535 panics with "pointer index out of range".
 - =capnp/get-u8= :: =(capnp/get-u8 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-i8= :: =(capnp/get-i8 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-u16= :: =(capnp/get-u16 struct-ptr byte-offset &opt schema-default)=.
@@ -825,6 +826,8 @@ nil. An in-range index of a primitive list panics.
   subnormals, keep their bits.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
+  An index outside 0 to 65535 panics, as does a length above the Janet
+  string limit.
   On an aliased buffer, a later call still reads the message after the buffer grows.
 - =capnp/text-view= :: =(capnp/text-view struct-ptr ptr-index)=. A
   =capnp/bytes-view= of the segment bytes, valid while the message is

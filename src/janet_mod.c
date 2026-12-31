@@ -437,8 +437,8 @@ static Janet cfun_getp(int32_t argc, Janet *argv) {
   janet_fixarity(argc, 2);
   capnp_ptr_wrap *p = get_ptr(argv, 0);
   int32_t idx = janet_getinteger(argv, 1);
-  if (idx < 0)
-    janet_panic("capnp/getp: negative index");
+  if (idx < 0 || idx > UINT16_MAX)
+    janet_panic("capnp/getp: pointer index out of range");
   capnp_ptr_t out;
   if (capnp_getp(&p->ptr, (uint16_t)idx, &out) != CAPNP_OK)
     janet_panicf("capnp/getp: error");
@@ -634,8 +634,12 @@ static Janet cfun_get_text(int32_t argc, Janet *argv) {
   int32_t idx = janet_getinteger(argv, 1);
   const char *s = NULL;
   size_t n = 0;
+  if (idx < 0 || idx > UINT16_MAX)
+    janet_panic("capnp/get-text: pointer index out of range");
   if (capnp_get_text(&p->ptr, (uint16_t)idx, &s, &n) != CAPNP_OK)
     janet_panicf("capnp/get-text: error");
+  if (n > INT32_MAX)
+    janet_panic("capnp/get-text: value exceeds Janet's string limit");
   return janet_stringv((const uint8_t *)s, (int32_t)n);
 }
 
@@ -1901,6 +1905,8 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
         janet_panic("capnp/build-message: text value must be string");
       const uint8_t *s = janet_unwrap_string(tup[2]);
       int32_t slen = (int32_t)janet_string_length(s);
+      if (off > UINT16_MAX)
+        janet_panic("capnp/build-message: pointer index out of range");
       if (capnp_builder_set_text(&body, (uint16_t)dwords,
                                  (uint16_t)off, (const char *)s,
                                  (size_t)slen))

@@ -589,6 +589,17 @@ if bash.found()
     },
   )
   test(
+    'ptr_index',
+    bash,
+    args: [meson.project_source_root() / 'test/test_ptr_index.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'differential',
     bash,
     args: [meson.project_source_root() / 'test/test_differential.sh'],

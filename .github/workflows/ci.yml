@@ -71,6 +71,11 @@ jobs:
           set -o pipefail
           pixi run -e janet -- meson test -C build-janet list_field --print-errorlogs | tee /tmp/list-field.txt
           grep -E 'list_field[[:space:]]+OK' /tmp/list-field.txt
+      - name: pointer slot indexes outside 0..65535 are rejected
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet ptr_index --print-errorlogs | tee /tmp/ptr-index.txt
+          grep -E 'ptr_index[[:space:]]+OK' /tmp/ptr-index.txt
       - name: generated builders execute through the native module
         run: |
           CAPNP_JANET_BUILD="$PWD/build-janet" \
