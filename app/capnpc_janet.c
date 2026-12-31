@@ -1591,7 +1591,7 @@ static void emit_const(FILE *out, const capnp_ptr_t *node) {
     else if (bits == UINT32_C(0x80000000))
       fputs("-0.0", out);
     else
-      fprintf(out, "%.9g", (double)f32);
+      fprintf(out, "%.17g", (double)f32);
     break;
   }
   case TYPE_FLOAT64: {

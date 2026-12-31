@@ -15,3 +15,7 @@ const kWords :List(Text) = ["a", "bc"];
 const kPoints :List(Point) = [(x = 1), (y = 2, label = "q")];
 const kEmpty :List(UInt8) = [];
 const kAny :AnyPointer = .kPoint;
+const kF32 :Float32 = 0.1;
+const kF32Max :Float32 = 3.4028234663852886e38;
+const kF32Tiny :Float32 = 1e-45;
+const kF32Neg :Float32 = -2.7;
