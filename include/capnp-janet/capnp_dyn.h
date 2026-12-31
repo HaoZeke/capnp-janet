@@ -21,6 +21,11 @@
 
 typedef struct capnp_dyn capnp_dyn_t;
 
+/* One capnp_dyn_t must not be used from 2 threads at once. Every call,
+ * including the getters that take a const pointer, writes the object's
+ * error text, fault record and traversal counter. Separate objects may be
+ * used from separate threads at the same time. */
+
 /* A request holding a node that SchemaLoader::load rejects fails as a
  * whole with CAPNP_ERR_SCHEMA, and *out stays NULL. capnp_dyn_init_ex
  * also writes the 1.6.1 exception description to err, truncated to

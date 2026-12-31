@@ -23,7 +23,9 @@ CAPNP_JANET_EXPORT int capnp_canonicalize(const capnp_message_t *m, uint8_t **ou
  * canonical form and nothing else, and segment 1 is absent or empty.
  * Reads charge m's traversal_left and check its depth_limit on a copy,
  * so m is not changed. A read that C++ throws on returns its error code,
- * and *out stays 0.
+ * and *out stays 0. The check recurses once per nesting level, so its C
+ * stack depth follows depth_limit; a caller that raises depth_limit must
+ * give the calling thread a stack to match.
  */
 CAPNP_JANET_EXPORT int capnp_message_is_canonical(const capnp_message_t *m, int *out);
 

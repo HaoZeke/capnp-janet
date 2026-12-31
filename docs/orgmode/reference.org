@@ -467,6 +467,8 @@ page.
   the root in canonical form and no other words, and segment 1 is absent
   or empty. Reads charge a copy of =traversal_left= and check
   =depth_limit=. A read that C++ throws on returns its error code.
+  The check recurses once per nesting level, so its C stack depth
+  follows =depth_limit=.
 
 * Pointer words
 
@@ -517,6 +519,9 @@ Field getters return the logical value, with the
 schema default applied. =capnp_dyn_error= is an empty string after a
 successful decode. A JSON value of the wrong type or out of range names
 the field. Unknown JSON fields are ignored.
+1 =capnp_dyn_t= must not be used from 2 threads at once, because every
+call writes its error text, fault record and traversal counter.
+Separate objects may be used from separate threads.
 A =type_name= is matched first against full scoped names, such as
 =Outer.Inner= or a top-level =S=. A bare name matches a nested type only
 when no type has that full name.
