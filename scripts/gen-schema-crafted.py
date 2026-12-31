@@ -281,10 +281,11 @@ def many_members(which, n):
 
 def many_nodes(shape, n):
     # Struct S, then n structs or consts with distinct ids. A "groups"
-    # struct has 1 group field naming a group id no node has. A "structs"
-    # struct has 1 pointer field whose type names the last struct. An
-    # "orphan" request puts a group whose scope no node has before n
-    # empty structs.
+    # struct has 1 group field naming a group id no node has, and a
+    # "disc-groups" struct also puts $Json.discriminator on that field. A
+    # "structs" struct has 1 pointer field whose type names the last
+    # struct. An "orphan" request puts a group whose scope no node has
+    # before n empty structs.
     def make():
         r = Req(n + 1)
         r.node(0, 0x5554, "a:S", ND_STRUCT)
@@ -302,8 +303,11 @@ def many_nodes(shape, n):
                 continue
             s = r.node(k + 1, 0xE000 + k, "h:G%d" % k, ND_STRUCT)
             (f,) = r.members(s, 1, FIELD)
-            if shape == "groups":
+            if shape in ("groups", "disc-groups"):
                 r.group_field(f, "g", 0, 0x100000 + k)
+                if shape == "disc-groups":
+                    json_ann_list(r, r.ptr(f, FIELD, 1), "list", JSON_DISC,
+                                  "opts")
                 continue
             r.m.put_at(s, 24, "H", 1)
             r.m.text(r.ptr(f, FIELD, 0), "f")
@@ -537,6 +541,9 @@ def json_ann_list(r, at, shape, aid=0, value=None):
     elif value == "prefix":
         o = r.m.struct(p0, (0, 1))
         r.m.text(o, "p_")
+    elif value == "opts":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        r.m.struct(p0, (1, 0))
 
 
 def json_ann(field=None, node=None, enumerant=None, flat=False):
@@ -999,6 +1006,8 @@ LARGE = {
     "many-consts": many_nodes("consts", 64000),
     "many-structs": many_nodes("structs", 64000),
     "many-after-orphan": many_nodes("orphan", 256000),
+    "many-disc-groups": many_nodes("disc-groups", 40000),
+    "many-groups-40000": many_nodes("groups", 40000),
     "pending-groups-dup": pending_groups(25000, True),
     "pending-groups-plain": pending_groups(25000, False),
     # 1.6.1 loads the first and fails the second on the traversal limit.

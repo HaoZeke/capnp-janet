@@ -3908,13 +3908,64 @@ done:
   return rc;
 }
 
+/* A group field's $Json.discriminator applies to its group node. The id
+ * lookups run on a walk index, as a request can hold many such fields. */
+static int apply_sub_disc(capnp_dyn_t *d) {
+  walk_ix_t ix, *outer_ix = walk_ix;
+  uint32_t i;
+  int rc = CAPNP_OK;
+  memset(&ix, 0, sizeof(ix));
+  ix.d = d;
+  walk_ix = &ix;
+  for (i = 0; i < d->nstructs; i++) {
+    uint32_t j;
+    for (j = 0; j < d->structs[i].nfields; j++) {
+      dyn_field_t *f = &d->structs[i].fields[j];
+      if (f->is_group && f->sub_disc.present) {
+        dyn_struct_t *g = find_struct_id(d, f->group_id);
+        if (g && !g->disc_opts.present) {
+          g->disc_opts.present = f->sub_disc.present;
+          g->disc_opts.has_name = f->sub_disc.has_name;
+          g->disc_opts.has_value_name = f->sub_disc.has_value_name;
+          if (f->sub_disc.has_name) {
+            g->disc_opts.name = name_dup(f->sub_disc.name ? f->sub_disc.name : "");
+            if (!g->disc_opts.name) {
+              rc = CAPNP_ERR_ALLOC;
+              goto done;
+            }
+          }
+          if (f->sub_disc.has_value_name) {
+            g->disc_opts.value_name =
+                name_dup(f->sub_disc.value_name ? f->sub_disc.value_name : "");
+            if (!g->disc_opts.value_name) {
+              rc = CAPNP_ERR_ALLOC;
+              goto done;
+            }
+          }
+          if (!g->disc_opts.has_name && f->json_flatten) {
+            g->disc_opts.has_name = 1;
+            g->disc_opts.name = name_dup(f->name ? f->name : "");
+            if (!g->disc_opts.name) {
+              rc = CAPNP_ERR_ALLOC;
+              goto done;
+            }
+          }
+        }
+      }
+    }
+  }
+done:
+  walk_ix = outer_ix;
+  walk_ix_free(&ix);
+  return rc;
+}
+
 /* copy_on is the copy's second charge of a composite list. Zero leaves
  * that charge out, so a body at the traversal limit stays loaded. */
 static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
                     int copy_on, int strict, char *err, size_t errn) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
-  uint32_t i;
   int rc;
   char why[512];
   if (err && errn)
@@ -3975,42 +4026,9 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     capnp_dyn_free(d);
     return rc > 0 ? CAPNP_ERR_SCHEMA : CAPNP_ERR_ALLOC;
   }
-  for (i = 0; i < d->nstructs; i++) {
-    uint32_t j;
-    for (j = 0; j < d->structs[i].nfields; j++) {
-      dyn_field_t *f = &d->structs[i].fields[j];
-      if (f->is_group && f->sub_disc.present) {
-        dyn_struct_t *g = find_struct_id(d, f->group_id);
-        if (g && !g->disc_opts.present) {
-          g->disc_opts.present = f->sub_disc.present;
-          g->disc_opts.has_name = f->sub_disc.has_name;
-          g->disc_opts.has_value_name = f->sub_disc.has_value_name;
-          if (f->sub_disc.has_name) {
-            g->disc_opts.name = name_dup(f->sub_disc.name ? f->sub_disc.name : "");
-            if (!g->disc_opts.name) {
-              capnp_dyn_free(d);
-              return CAPNP_ERR_ALLOC;
-            }
-          }
-          if (f->sub_disc.has_value_name) {
-            g->disc_opts.value_name =
-                name_dup(f->sub_disc.value_name ? f->sub_disc.value_name : "");
-            if (!g->disc_opts.value_name) {
-              capnp_dyn_free(d);
-              return CAPNP_ERR_ALLOC;
-            }
-          }
-          if (!g->disc_opts.has_name && f->json_flatten) {
-            g->disc_opts.has_name = 1;
-            g->disc_opts.name = name_dup(f->name ? f->name : "");
-            if (!g->disc_opts.name) {
-              capnp_dyn_free(d);
-              return CAPNP_ERR_ALLOC;
-            }
-          }
-        }
-      }
-    }
+  if (apply_sub_disc(d) != CAPNP_OK) {
+    capnp_dyn_free(d);
+    return CAPNP_ERR_ALLOC;
   }
   clear_load_ids(d);
   d->call_budget = d->msg.traversal_left;

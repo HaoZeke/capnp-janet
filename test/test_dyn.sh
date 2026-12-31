@@ -576,11 +576,14 @@ if command -v python3 >/dev/null; then
   done
 fi
 
-# The same limit holds when 25000 structs share 1 id after 25000 groups
-# that no struct scopes. The plain request gives each struct its own id.
-# 1.6.1 loads both.
+# The same limit holds for 2 more hostile requests. In the first, 25000
+# structs share 1 id after 25000 groups that no struct scopes, and the
+# plain request gives each struct its own id. In the second, 40000 group
+# fields name missing groups under $Json.discriminator, and the plain
+# request leaves the annotation out. 1.6.1 loads all 4.
 if command -v python3 >/dev/null; then
-  for p in pending-groups-dup:pending-groups-plain; do
+  for p in pending-groups-dup:pending-groups-plain \
+    many-disc-groups:many-groups-40000; do
     python3 "$ROOT/scripts/gen-schema-crafted.py" --write ${p%%:*} \
       "$TMP/flood.bin"
     python3 "$ROOT/scripts/gen-schema-crafted.py" --write ${p##*:} \
