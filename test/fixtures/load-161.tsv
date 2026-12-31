@@ -31,6 +31,8 @@ schema-crafted/ann-type-eight-list.bin	err	expected ref->kind() == WirePointer::
 schema-crafted/ann-type-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
+schema-crafted/damage-non-struct-pointer.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/damage-unreachable-branch.bin	err	Supposedly-unreachable branch executed.
 schema-crafted/enumerant-ann-ptr-name.bin	ok
 schema-crafted/enumerants-ptr-codeorder.bin	err	expected enumerant.getCodeOrder() < enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; invalid codeOrder; enumerant.getName() = b
 schema-crafted/enumerants-ptr-dup.bin	err	duplicate name; name = a
