@@ -2788,6 +2788,9 @@ typedef struct {
   const capnp_ptr_t *node;
   char *err;
   size_t errn;
+  /* 1 once a validation walk of this node read a Type kind that
+   * node_deps_bad rejects. */
+  int odd_kind;
 } schema_walk_t;
 
 static const char k_bounds_tail[] =
@@ -3233,6 +3236,8 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         return 1;
       }
       tw = schema_u16(&cur, 0);
+      if (tw > TY_ANY || (tw == TY_ANY && schema_u16(&cur, 8) > 2))
+        w->odd_kind = 1;
       if (tw == TY_STRUCT || tw == TY_ENUM || tw == TY_IFACE) {
         uint16_t expect = ND_STRUCT;
         if (tw == TY_ENUM)
@@ -3566,14 +3571,18 @@ static int dep_push_at(dep_stack_t *s, const capnp_ptr_t *st, uint16_t idx,
 /* makeBrandedDependencies runs on a node that passed validation. It
  * reaches KJ_UNREACHABLE on a Type or an AnyPointer kind that
  * schema.capnp does not name, in a slot or const type, or in a type bound
- * by any brand those types, superclasses, and methods carry. */
-static int node_deps_bad(schema_walk_t *w, uint16_t which) {
+ * by any brand those types, superclasses, and methods carry. walked is 1
+ * when the validation of w->node passed walk_tb over each of those types,
+ * so a clear odd_kind means this walk finds nothing. */
+static int node_deps_bad(schema_walk_t *w, uint16_t which, int walked) {
   dep_stack_t s;
   free_read_t fr;
   capnp_ptr_t list, el;
   uint32_t i, n;
   int rc = 0;
   if (which != ND_STRUCT && which != ND_CONST && which != ND_IFACE)
+    return 0;
+  if (walked && !w->odd_kind)
     return 0;
   memset(&s, 0, sizeof(s));
   s.deep = schema_deep(w->d);
@@ -4569,6 +4578,7 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
       break;
     nrej = d->nrejects;
     err[0] = 0;
+    w.odd_kind = 0;
     capnp_amp_clear(&d->msg);
     if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK) {
       fault_text(&w);
@@ -4701,7 +4711,10 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
           }
         }
         if (ks && !kr)
-          kr = node_deps_bad(&w, which);
+          kr = node_deps_bad(&w, which,
+                             ks->node_ptr.msg == node.msg &&
+                                 ks->node_ptr.seg == node.seg &&
+                                 ks->node_ptr.word == node.word);
         if (kr < 0) {
           rc = -1;
           goto done;
@@ -4772,7 +4785,7 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
       }
     }
     if (!bad) {
-      bad = node_deps_bad(&w, which);
+      bad = node_deps_bad(&w, which, 1);
       if (bad < 0) {
         rc = -1;
         goto done;
