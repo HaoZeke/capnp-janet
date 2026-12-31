@@ -324,6 +324,9 @@ typedef struct brand_blk {
   brand_scope_t scopes[];
 } brand_blk_t;
 
+/* The table belongs to the calling thread, and a capnp_dyn_t may move to
+ * another thread between calls. A brand_env_t must not outlive the call
+ * that made it, so capnp_dyn_t must never hold one. */
 static _Thread_local brand_blk_t **brand_tab;
 static _Thread_local uint32_t brand_tab_cap;
 static _Thread_local uint32_t brand_tab_n;
