@@ -380,12 +380,22 @@ same address and size. Stamps come from 1 shared 32-bit counter, which
 each thread takes in blocks of 4096, so most parses write no shared
 memory. The counter wraps after 2^20 blocks. A thread that exits drops
 the rest of its block, so 2^20 threads that each parse once also wrap
-it. A view never reads outside the current segment of the message,
-stale or not. Opening a view does not write to the
-message, so threads may open views on one parsed message and read
-through them without a lock. A message with =ready= 0 whose segment
-table the caller filled is checked by the segment pointer and word count
-alone.
+it. After a wrap a stamp repeats, so a view of a parse 2^32 stamps
+earlier reads as live when the new parse has the same segment address
+and word count. The counter is atomic with C11 atomics, and without
+them on MSVC, GCC and clang. Another compiler without C11 atomics
+increments it with no lock, so 2 threads can take the same block and a
+view can miss a re-parse at the same address and size. A view never
+reads outside the current segment of the message, stale or not. Opening
+a view does not write to the message, so threads may open views on one
+parsed message and read through them without a lock. A message with
+=ready= 0 whose segment table the caller filled gets no stamp, so it is
+checked by the segment pointer and word count alone. A view of it stays
+live when the caller changes the segment bytes in place. Ownership
+compares only the low 32 bits of =ready=. A =capnp_message_t= that was
+neither zeroed nor passed through =capnp_message_init= matches those 32
+bits by chance 1 time in 2^32, and a parse or free then releases
+pointers it does not own.
 The =capnp_message_t= must outlive the view, and caller-owned segment
 bytes must stay valid while the message uses them.
 

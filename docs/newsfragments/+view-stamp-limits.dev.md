@@ -1,0 +1,1 @@
+The reference manual states when a struct-list view of an earlier parse can still read as live: a stamp repeats after 2^32 stamps, a compiler with no atomics of any kind can hand 2 threads the same stamps, and a hand-filled segment table gets no stamp. It also states that ownership compares only the low 32 bits of `ready`.
