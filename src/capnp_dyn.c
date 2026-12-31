@@ -5245,11 +5245,53 @@ enum { TMODE_BARE = 0, TMODE_PREFIXED = 1 };
  * to be long, so encoding is linear in the output size. */
 enum { TLAY_UNDECIDED = 0, TLAY_INLINE = 1, TLAY_MULTI = 2 };
 
+/* Lengths of the pieces of an undecided layout. A longer piece decides
+ * it, so each fits in a byte, and the pieces sit one gap apart from
+ * `start`, so their offsets follow from the lengths. Most structs and
+ * lists have at most LAY_SMALL pieces and need no allocation. */
+enum { LAY_SMALL = 16 };
+
 typedef struct {
-  size_t *offs;
-  size_t *lens;
-  uint32_t count;
+  uint8_t *heap;
   uint32_t cap;
+  uint8_t small[LAY_SMALL];
+} lay_lens_t;
+
+static uint8_t *lay_lens(lay_lens_t *l) {
+  return l->heap ? l->heap : l->small;
+}
+
+static int lay_lens_push(lay_lens_t *l, uint32_t i, size_t len) {
+  if (!l->heap && i < LAY_SMALL) {
+    l->small[i] = (uint8_t)len;
+    return 0;
+  }
+  if (!l->heap || i == l->cap) {
+    uint32_t ncap = l->heap ? l->cap : 2u * LAY_SMALL;
+    uint8_t *p;
+    if (ncap > UINT32_MAX / 2u) {
+      encode_oom = 1;
+      return -1;
+    }
+    ncap *= 2u;
+    p = (uint8_t *)realloc(l->heap, ncap);
+    if (!p) {
+      encode_oom = 1;
+      return -1;
+    }
+    if (!l->heap)
+      memcpy(p, l->small, LAY_SMALL);
+    l->heap = p;
+    l->cap = ncap;
+  }
+  l->heap[i] = (uint8_t)len;
+  return 0;
+}
+
+typedef struct {
+  lay_lens_t lens;
+  uint32_t count;
+  size_t start;
   size_t cur;
   size_t total;
   int state;
@@ -5259,7 +5301,12 @@ typedef struct {
 } tlay_t;
 
 static void tlay_init(tlay_t *t, int indent, int mode, int is_record) {
-  memset(t, 0, sizeof(*t));
+  t->lens.heap = NULL;
+  t->lens.cap = 0;
+  t->count = 0;
+  t->start = 0;
+  t->cur = 0;
+  t->total = 0;
   t->state = indent == 0 ? TLAY_INLINE : TLAY_UNDECIDED;
   t->indent = indent;
   t->mode = mode;
@@ -5267,9 +5314,8 @@ static void tlay_init(tlay_t *t, int indent, int mode, int is_record) {
 }
 
 static void tlay_free(tlay_t *t) {
-  free(t->offs);
-  free(t->lens);
-  memset(t, 0, sizeof(*t));
+  free(t->lens.heap);
+  t->lens.heap = NULL;
 }
 
 static size_t tlay_sep_len(const tlay_t *t, uint32_t i) {
@@ -5294,15 +5340,18 @@ static void tlay_write_sep(const tlay_t *t, uint32_t i, char *at) {
 }
 
 static int buf_room(buf_t *b, size_t n) {
-  size_t i;
-  for (i = 0; i < n; i++) {
-    if (buf_ch(b, ' '))
-      return -1;
-  }
+  if (buf_reserve(b, n))
+    return -1;
+  memset(b->data + b->n, ' ', n);
+  COUNT_COPIED(n);
+  b->n += n;
+  b->data[b->n] = 0;
   return 0;
 }
 
 static int tlay_open(buf_t *b, tlay_t *t) {
+  if (t->count == 0)
+    t->start = b->n;
   if (t->state == TLAY_INLINE) {
     if (t->count > 0 && buf_str(b, ", "))
       return -1;
@@ -5316,45 +5365,23 @@ static int tlay_open(buf_t *b, tlay_t *t) {
 }
 
 static int tlay_close(buf_t *b, tlay_t *t) {
-  size_t len = b->n - t->cur;
+  size_t len = b->n - t->cur, at;
+  const uint8_t *lens;
   uint32_t i;
   if (t->state == TLAY_UNDECIDED) {
-    if (t->count == t->cap) {
-      uint32_t ncap;
-      size_t *no, *nl;
-      if (t->cap > UINT32_MAX / 2u)
-        return -1;
-      ncap = t->cap ? t->cap * 2u : 8u;
-#if SIZE_MAX <= UINT32_MAX
-      if ((size_t)ncap > SIZE_MAX / sizeof(size_t))
-        return -1;
-#endif
-      no = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-      nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-      if (!no || !nl) {
-        free(no);
-        free(nl);
-        encode_oom = 1;
-        return -1;
-      }
-      if (t->count) {
-        memcpy(no, t->offs, (size_t)t->count * sizeof(size_t));
-        memcpy(nl, t->lens, (size_t)t->count * sizeof(size_t));
-      }
-      free(t->offs);
-      free(t->lens);
-      t->offs = no;
-      t->lens = nl;
-      t->cap = ncap;
-    }
-    t->offs[t->count] = t->cur;
-    t->lens[t->count] = len;
     t->total += len;
     if (len > 24 || memchr(b->data + t->cur, '\n', len) != NULL ||
         (t->is_record && t->total > 64)) {
-      for (i = 0; i <= t->count; i++)
-        tlay_write_sep(t, i, b->data + t->offs[i] - tlay_sep_len(t, i));
+      lens = lay_lens(&t->lens);
+      at = t->start;
+      for (i = 0; i <= t->count; i++) {
+        tlay_write_sep(t, i, b->data + at);
+        if (i < t->count)
+          at += tlay_sep_len(t, i) + lens[i];
+      }
       t->state = TLAY_MULTI;
+    } else if (lay_lens_push(&t->lens, t->count, len)) {
+      return -1;
     }
   }
   t->count++;
@@ -5362,7 +5389,8 @@ static int tlay_close(buf_t *b, tlay_t *t) {
 }
 
 static int tlay_finish(buf_t *b, tlay_t *t) {
-  size_t w;
+  const uint8_t *lens;
+  size_t w, r;
   uint32_t i;
   if (t->count == 0)
     return 0;
@@ -5370,15 +5398,18 @@ static int tlay_finish(buf_t *b, tlay_t *t) {
     return buf_ch(b, ' ');
   if (t->state == TLAY_INLINE)
     return 0;
-  w = t->offs[0] - tlay_sep_len(t, 0);
+  lens = lay_lens(&t->lens);
+  w = r = t->start;
   for (i = 0; i < t->count; i++) {
     if (i > 0) {
       memcpy(b->data + w, ", ", 2);
       w += 2;
     }
-    memmove(b->data + w, b->data + t->offs[i], t->lens[i]);
-    COUNT_COPIED(t->lens[i]);
-    w += t->lens[i];
+    r += tlay_sep_len(t, i);
+    memmove(b->data + w, b->data + r, lens[i]);
+    COUNT_COPIED(lens[i]);
+    w += lens[i];
+    r += lens[i];
   }
   b->n = w;
   b->data[w] = 0;
@@ -6141,10 +6172,9 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
  * longer than 50 bytes. The item count is known before the first item,
  * so only a list of more than 1 item leaves gaps for its separators. */
 typedef struct {
-  size_t *offs;
-  size_t *lens;
+  lay_lens_t lens;
   uint32_t count;
-  uint32_t cap;
+  size_t start;
   size_t cur;
   int state;
   int indent;
@@ -6154,7 +6184,11 @@ typedef struct {
 
 static void jlay_init(jlay_t *t, size_t n, int indent, int has_prefix,
                       int pretty) {
-  memset(t, 0, sizeof(*t));
+  t->lens.heap = NULL;
+  t->lens.cap = 0;
+  t->count = 0;
+  t->start = 0;
+  t->cur = 0;
   t->state = pretty && n > 1 ? TLAY_UNDECIDED : TLAY_INLINE;
   t->indent = indent;
   t->has_prefix = has_prefix;
@@ -6162,9 +6196,8 @@ static void jlay_init(jlay_t *t, size_t n, int indent, int has_prefix,
 }
 
 static void jlay_free(jlay_t *t) {
-  free(t->offs);
-  free(t->lens);
-  memset(t, 0, sizeof(*t));
+  free(t->lens.heap);
+  t->lens.heap = NULL;
 }
 
 static size_t jlay_sep_len(const jlay_t *t, uint32_t i) {
@@ -6189,6 +6222,8 @@ static void jlay_write_sep(const jlay_t *t, uint32_t i, char *at) {
 }
 
 static int jlay_open(buf_t *b, jlay_t *t) {
+  if (t->count == 0)
+    t->start = b->n;
   if (t->state == TLAY_INLINE) {
     if (t->count > 0 && buf_str(b, t->pretty ? ", " : ","))
       return -1;
@@ -6202,43 +6237,21 @@ static int jlay_open(buf_t *b, jlay_t *t) {
 }
 
 static int jlay_close(buf_t *b, jlay_t *t, int multi) {
-  size_t len = b->n - t->cur;
+  size_t len = b->n - t->cur, at;
+  const uint8_t *lens;
   uint32_t i;
   if (t->state == TLAY_UNDECIDED) {
-    if (t->count == t->cap) {
-      uint32_t ncap;
-      size_t *no, *nl;
-      if (t->cap > UINT32_MAX / 2u)
-        return -1;
-      ncap = t->cap ? t->cap * 2u : 8u;
-#if SIZE_MAX <= UINT32_MAX
-      if ((size_t)ncap > SIZE_MAX / sizeof(size_t))
-        return -1;
-#endif
-      no = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-      nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-      if (!no || !nl) {
-        free(no);
-        free(nl);
-        encode_oom = 1;
-        return -1;
-      }
-      if (t->count) {
-        memcpy(no, t->offs, (size_t)t->count * sizeof(size_t));
-        memcpy(nl, t->lens, (size_t)t->count * sizeof(size_t));
-      }
-      free(t->offs);
-      free(t->lens);
-      t->offs = no;
-      t->lens = nl;
-      t->cap = ncap;
-    }
-    t->offs[t->count] = t->cur;
-    t->lens[t->count] = len;
     if (multi || len > 50) {
-      for (i = 0; i <= t->count; i++)
-        jlay_write_sep(t, i, b->data + t->offs[i] - jlay_sep_len(t, i));
+      lens = lay_lens(&t->lens);
+      at = t->start;
+      for (i = 0; i <= t->count; i++) {
+        jlay_write_sep(t, i, b->data + at);
+        if (i < t->count)
+          at += jlay_sep_len(t, i) + lens[i];
+      }
       t->state = TLAY_MULTI;
+    } else if (lay_lens_push(&t->lens, t->count, len)) {
+      return -1;
     }
   }
   t->count++;
@@ -6246,7 +6259,8 @@ static int jlay_close(buf_t *b, jlay_t *t, int multi) {
 }
 
 static int jlay_finish(buf_t *b, jlay_t *t, int *multiline) {
-  size_t w;
+  const uint8_t *lens;
+  size_t w, r;
   uint32_t i;
   if (t->count == 0 || t->state == TLAY_INLINE)
     return 0;
@@ -6254,15 +6268,18 @@ static int jlay_finish(buf_t *b, jlay_t *t, int *multiline) {
     *multiline = 1;
     return buf_ch(b, ' ');
   }
-  w = t->offs[0] - jlay_sep_len(t, 0);
+  lens = lay_lens(&t->lens);
+  w = r = t->start;
   for (i = 0; i < t->count; i++) {
     if (i > 0) {
       memcpy(b->data + w, ", ", 2);
       w += 2;
     }
-    memmove(b->data + w, b->data + t->offs[i], t->lens[i]);
-    COUNT_COPIED(t->lens[i]);
-    w += t->lens[i];
+    r += jlay_sep_len(t, i);
+    memmove(b->data + w, b->data + r, lens[i]);
+    COUNT_COPIED(lens[i]);
+    w += lens[i];
+    r += lens[i];
   }
   b->n = w;
   b->data[w] = 0;

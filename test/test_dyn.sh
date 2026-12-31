@@ -152,9 +152,10 @@ capnp encode -I"$INC" "$PARITY_SCHEMA" Parity <<< '(lF32 = [-0.0], lF64 = [-0.0]
 "$CLI" encode -I"$INC" "$PARITY_SCHEMA" Parity <<< '(lF32 = [-0.0], lF64 = [-0.0])' >"$TMP/negz_our.bin"
 cmp "$TMP/negz_ref.bin" "$TMP/negz_our.bin"
 
-# More than eight list elements forces both piece tables to grow. A
+# More than 64 list elements makes both length tables grow twice. A
 # failed growth must not free a block the list still owns.
-capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<'EOF'
+scores=$(seq -s ', ' 1 70)
+capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<EOF
 ( flag = false,
   tiny = 1,
   wide = 1,
@@ -162,7 +163,7 @@ capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<'EOF'
   title = "t",
   blob = "b",
   inner = (n = 1, label = "l"),
-  buckets = [(name = "a", scores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])],
+  buckets = [(name = "a", scores = [$scores])],
   matrix = [["x"]],
   note = "n",
   meta = (rev = 1, comment = "c") )
