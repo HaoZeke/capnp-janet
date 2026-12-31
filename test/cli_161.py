@@ -53,8 +53,8 @@ CASES = [
      b"(data = `abc\n)", None),
     ("text-backtick-empty", "exact", ["encode", SCHEMA, "Root"],
      b"(text = `\n)", None),
-    ("text-backtick-unclosed", "status", ["encode", SCHEMA, "Root"],
-     b"(text = `abc)", "("),
+    ("text-backtick-unclosed", "uncaught", ["encode", SCHEMA, "Root"],
+     b"(text = `abc)", None),
     ("json-data-string-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
      b'{"data": ["a", 7, "bb"]}', None),
     ("json-data-other-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
@@ -384,6 +384,19 @@ for _name, _text in [
 ]:
     CASES.append(("json-fatal-" + _name, "uncaught",
                   ["convert", "json:binary", ANN, "Tagged"], _text, None))
+
+# The compiler lexer fails past 64 levels of tokens, an operator or name
+# inside 64 parentheses included, and then returns no tokens. 63 levels
+# lex, and the empty value is a recoverable parse error.
+for _n, _mode in [(63, "exact"), (64, "uncaught"), (65, "uncaught")]:
+    CASES.append(("text-lex-empty-leaf-%d" % _n, _mode, ENCODE,
+                  b"(child = " * _n + b")" * _n, None))
+for _name, _text in [
+    ("unclosed", b"(u8 = 1"),
+    ("extra-close", b"(u8 = 1))"),
+    ("blank", b"  \n"),
+]:
+    CASES.append(("text-lex-" + _name, "uncaught", ENCODE, _text, None))
 
 
 def run(argv, stdin):

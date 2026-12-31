@@ -10077,6 +10077,10 @@ static int text_lexes(const char *s, size_t n) {
       break;
     }
     c = (unsigned char)s[sc.i];
+    /* Every token, a group included, counts the groups around it plus
+     * 1, and the lexer fails past TEXT_LEX_DEPTH. */
+    if (depth >= TEXT_LEX_DEPTH && c != ')' && c != ']' && c != ',')
+      break;
     if (text_string_start(c)) {
       if (text_skip_quoted(&sc))
         break;
@@ -13150,7 +13154,18 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
       return CAPNP_ERR_KIND;
     }
   } else {
-    if (!text_lexes(text, len) || tpeek(&sc) != '(') {
+    if (!text_lexes(text, len) || tpeek(&sc) == 0) {
+      /* The lexer reports a recoverable parse error and returns no
+       * tokens, and lexAndParseExpression then throws. */
+      if (dec_recover && !dec_fatal[0])
+        snprintf(dec_fatal, sizeof(dec_fatal),
+                 "capnp/serialize-text.c++:107: failed: Failed to read "
+                 "input.");
+      dyn_err_scan(d, "text", &sc);
+      free_rtype(&rt);
+      return CAPNP_ERR_KIND;
+    }
+    if (tpeek(&sc) != '(') {
       dyn_err_scan(d, "text", &sc);
       free_rtype(&rt);
       return CAPNP_ERR_KIND;
