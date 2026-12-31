@@ -7,8 +7,10 @@
 #include <ctype.h>
 #include <errno.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,6 +108,8 @@ typedef struct {
   rtype_t *binds;
 } brand_scope_t;
 
+/* scopes points into a brand interned in the table of the thread that
+ * built it. A brand is built and released within 1 call on 1 thread. */
 typedef struct {
   brand_scope_t *scopes;
   uint32_t nscopes;
@@ -281,9 +285,136 @@ static int buf_fmt_i(buf_t *b, int64_t v) {
   return buf_str(b, tmp);
 }
 
-static void free_rtype(rtype_t *rt);
+/* A brand is interned per thread. Scopes are sorted by scope id and every
+ * binding's brand is interned, so 2 brands are equal when their scopes
+ * pointers are equal. A copy takes a reference. Bindings sit after the
+ * scopes in the same allocation. */
+typedef struct brand_blk {
+  uint32_t refs;
+  uint32_t nscopes;
+  uint64_t hash;
+  struct brand_blk *next;
+  brand_scope_t scopes[];
+} brand_blk_t;
+
+static _Thread_local brand_blk_t **brand_tab;
+static _Thread_local uint32_t brand_tab_cap;
+static _Thread_local uint32_t brand_tab_n;
+
+static brand_blk_t *brand_blk(const brand_env_t *env) {
+  return (brand_blk_t *)(void *)((char *)env->scopes -
+                                 offsetof(brand_blk_t, scopes));
+}
+
+static uint64_t brand_mix(uint64_t h, uint64_t v) {
+  h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+  return h;
+}
+
+static uint64_t brand_hash(const brand_scope_t *sc, uint32_t ns) {
+  uint64_t h = ns;
+  uint32_t i, j;
+  for (i = 0; i < ns; i++) {
+    h = brand_mix(h, sc[i].scope_id);
+    h = brand_mix(h, sc[i].nbinds);
+    for (j = 0; j < sc[i].nbinds; j++) {
+      const rtype_t *b = &sc[i].binds[j];
+      h = brand_mix(h, (uint64_t)b->which | (uint64_t)b->list_depth << 16 |
+                           (uint64_t)b->any_kind << 32);
+      h = brand_mix(h, b->type_id);
+      h = brand_mix(h, (uint64_t)(uintptr_t)b->brand.scopes);
+    }
+  }
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdull;
+  h ^= h >> 33;
+  return h;
+}
+
+static int brand_eq(const brand_blk_t *b, const brand_scope_t *sc,
+                    uint32_t ns) {
+  uint32_t i, j;
+  if (b->nscopes != ns)
+    return 0;
+  for (i = 0; i < ns; i++) {
+    const brand_scope_t *x = &b->scopes[i];
+    if (x->scope_id != sc[i].scope_id || x->nbinds != sc[i].nbinds)
+      return 0;
+    for (j = 0; j < x->nbinds; j++) {
+      const rtype_t *p = &x->binds[j], *q = &sc[i].binds[j];
+      if (p->which != q->which || p->list_depth != q->list_depth ||
+          p->type_id != q->type_id || p->any_kind != q->any_kind ||
+          p->brand.scopes != q->brand.scopes)
+        return 0;
+    }
+  }
+  return 1;
+}
+
+static void brand_unlink(brand_blk_t *b) {
+  brand_blk_t **pp;
+  if (!brand_tab_cap)
+    return;
+  pp = &brand_tab[b->hash & (brand_tab_cap - 1u)];
+  while (*pp && *pp != b)
+    pp = &(*pp)->next;
+  if (*pp) {
+    *pp = b->next;
+    brand_tab_n--;
+  }
+}
+
+/* A chain of brands is released without recursion. */
+static void brand_release(brand_blk_t *b) {
+  brand_blk_t *work;
+  if (--b->refs)
+    return;
+  brand_unlink(b);
+  b->next = NULL;
+  work = b;
+  while (work) {
+    uint32_t i, j;
+    b = work;
+    work = b->next;
+    for (i = 0; i < b->nscopes; i++) {
+      for (j = 0; j < b->scopes[i].nbinds; j++) {
+        const brand_env_t *e = &b->scopes[i].binds[j].brand;
+        brand_blk_t *c;
+        if (!e->scopes)
+          continue;
+        c = brand_blk(e);
+        if (--c->refs)
+          continue;
+        brand_unlink(c);
+        c->next = work;
+        work = c;
+      }
+    }
+    free(b);
+  }
+  if (!brand_tab_n) {
+    free(brand_tab);
+    brand_tab = NULL;
+    brand_tab_cap = 0;
+  }
+}
 
 static void free_brand_env(brand_env_t *env) {
+  if (!env)
+    return;
+  if (env->scopes)
+    brand_release(brand_blk(env));
+  env->scopes = NULL;
+  env->nscopes = 0;
+}
+
+static void free_rtype(rtype_t *rt) {
+  if (rt)
+    free_brand_env(&rt->brand);
+}
+
+/* A brand under construction owns its arrays. Its bindings are interned. */
+static void free_brand_build(brand_env_t *env) {
   uint32_t i, j;
   if (!env)
     return;
@@ -297,85 +428,145 @@ static void free_brand_env(brand_env_t *env) {
   env->nscopes = 0;
 }
 
-static void free_rtype(rtype_t *rt) {
-  if (rt)
-    free_brand_env(&rt->brand);
+static void drop_brand_build_arrays(brand_env_t *env) {
+  uint32_t i;
+  for (i = 0; i < env->nscopes; i++)
+    free(env->scopes[i].binds);
+  free(env->scopes);
+  env->scopes = NULL;
+  env->nscopes = 0;
 }
 
-static int clone_rtype(const rtype_t *src, rtype_t *dst);
-
-static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
-  uint32_t i, j;
-  memset(dst, 0, sizeof(*dst));
-  if (!src || !src->nscopes)
-    return 0;
-  dst->scopes =
-      (brand_scope_t *)calloc(src->nscopes, sizeof(brand_scope_t));
-  if (!dst->scopes)
+static int brand_tab_grow(void) {
+  uint32_t ncap = brand_tab_cap ? brand_tab_cap * 2u : 64u, i;
+  brand_blk_t **nt;
+  if (brand_tab_cap > UINT32_MAX / 4u)
     return -1;
-  dst->nscopes = src->nscopes;
-  for (i = 0; i < src->nscopes; i++) {
-    dst->scopes[i].scope_id = src->scopes[i].scope_id;
-    if (src->scopes[i].nbinds) {
-      dst->scopes[i].binds =
-          (rtype_t *)calloc(src->scopes[i].nbinds, sizeof(rtype_t));
-      if (!dst->scopes[i].binds) {
-        free_brand_env(dst);
-        return -1;
-      }
-      dst->scopes[i].nbinds = src->scopes[i].nbinds;
-      for (j = 0; j < src->scopes[i].nbinds; j++) {
-        if (clone_rtype(&src->scopes[i].binds[j], &dst->scopes[i].binds[j])) {
-          free_brand_env(dst);
+  nt = (brand_blk_t **)calloc(ncap, sizeof(*nt));
+  if (!nt)
+    return -1;
+  for (i = 0; i < brand_tab_cap; i++) {
+    brand_blk_t *b = brand_tab[i];
+    while (b) {
+      brand_blk_t *nx = b->next;
+      b->next = nt[b->hash & (ncap - 1u)];
+      nt[b->hash & (ncap - 1u)] = b;
+      b = nx;
+    }
+  }
+  free(brand_tab);
+  brand_tab = nt;
+  brand_tab_cap = ncap;
+  return 0;
+}
+
+/* A table that holds no brand is freed, so a failed first seal leaves 0
+ * live blocks. */
+static void brand_tab_trim(void) {
+  if (brand_tab_n)
+    return;
+  free(brand_tab);
+  brand_tab = NULL;
+  brand_tab_cap = 0;
+}
+
+static void sort_brand_scopes(brand_env_t *env);
+
+/* Interns a built brand and takes its arrays. On failure the built brand
+ * is freed. Either way env is interned or empty on return. */
+static int brand_seal(brand_env_t *env) {
+  brand_scope_t *sc = env->scopes;
+  uint32_t ns = env->nscopes, i;
+  uint64_t h, nbt = 0;
+  brand_blk_t *b;
+  rtype_t *binds;
+  size_t size;
+  if (!sc || !ns) {
+    free_brand_build(env);
+    return 0;
+  }
+  sort_brand_scopes(env);
+  h = brand_hash(sc, ns);
+  if (brand_tab_cap) {
+    for (b = brand_tab[h & (brand_tab_cap - 1u)]; b; b = b->next) {
+      if (b->hash == h && brand_eq(b, sc, ns)) {
+        free_brand_build(env);
+        if (b->refs == UINT32_MAX)
           return -1;
-        }
+        b->refs++;
+        env->scopes = b->scopes;
+        env->nscopes = b->nscopes;
+        return 0;
       }
     }
   }
+  if ((brand_tab_n + 1u > brand_tab_cap / 2u || !brand_tab_cap) &&
+      brand_tab_grow()) {
+    free_brand_build(env);
+    return -1;
+  }
+  for (i = 0; i < ns; i++)
+    nbt += sc[i].nbinds;
+  {
+    uint64_t total = (uint64_t)sizeof(brand_blk_t) +
+                     (uint64_t)ns * sizeof(brand_scope_t);
+    if (nbt > (UINT64_MAX - total) / sizeof(rtype_t) ||
+        total + nbt * sizeof(rtype_t) > (uint64_t)SIZE_MAX) {
+      free_brand_build(env);
+      brand_tab_trim();
+      return -1;
+    }
+    size = (size_t)(total + nbt * sizeof(rtype_t));
+  }
+  b = (brand_blk_t *)malloc(size);
+  if (!b) {
+    free_brand_build(env);
+    brand_tab_trim();
+    return -1;
+  }
+  b->refs = 1;
+  b->nscopes = ns;
+  b->hash = h;
+  binds = (rtype_t *)(void *)&b->scopes[ns];
+  for (i = 0; i < ns; i++) {
+    b->scopes[i].scope_id = sc[i].scope_id;
+    b->scopes[i].nbinds = sc[i].nbinds;
+    b->scopes[i].binds = sc[i].nbinds ? binds : NULL;
+    if (sc[i].nbinds)
+      memcpy(binds, sc[i].binds, (size_t)sc[i].nbinds * sizeof(rtype_t));
+    binds += sc[i].nbinds;
+  }
+  drop_brand_build_arrays(env);
+  b->next = brand_tab[h & (brand_tab_cap - 1u)];
+  brand_tab[h & (brand_tab_cap - 1u)] = b;
+  brand_tab_n++;
+  env->scopes = b->scopes;
+  env->nscopes = ns;
+  return 0;
+}
+
+static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
+  memset(dst, 0, sizeof(*dst));
+  if (!src || !src->scopes || !src->nscopes)
+    return 0;
+  if (brand_blk(src)->refs == UINT32_MAX)
+    return -1;
+  *dst = *src;
+  brand_blk(dst)->refs++;
   return 0;
 }
 
 static int clone_rtype(const rtype_t *src, rtype_t *dst) {
-  if (bind_copies != UINT32_MAX) {
-    if (bind_copies == 0)
-      return -1;
-    bind_copies--;
-  }
   *dst = *src;
-  memset(&dst->brand, 0, sizeof(dst->brand));
   return clone_brand_env(&src->brand, &dst->brand);
 }
-
-static int rtype_same(const rtype_t *a, const rtype_t *b);
 
 /* JsonCodec keys a handler by StructSchema, which is the node id plus the brand.
  * 2 uses of 1 struct id with different brands are 2 handlers. */
 static int brand_same(const brand_env_t *a, const brand_env_t *b) {
-  uint32_t i, j;
-  uint32_t na = (a && a->scopes) ? a->nscopes : 0;
-  uint32_t nb = (b && b->scopes) ? b->nscopes : 0;
-
-  if (na != nb)
-    return 0;
-  for (i = 0; i < na; i++) {
-    if (a->scopes[i].scope_id != b->scopes[i].scope_id ||
-        a->scopes[i].nbinds != b->scopes[i].nbinds)
-      return 0;
-    for (j = 0; j < a->scopes[i].nbinds; j++) {
-      if (!rtype_same(&a->scopes[i].binds[j], &b->scopes[i].binds[j]))
-        return 0;
-    }
-  }
-  return 1;
-}
-
-static int rtype_same(const rtype_t *a, const rtype_t *b) {
-  if (!a || !b)
-    return a == b;
-  if (a->which != b->which || a->list_depth != b->list_depth ||
-      a->type_id != b->type_id || a->any_kind != b->any_kind)
-    return 0;
-  return brand_same(&a->brand, &b->brand);
+  const brand_scope_t *x = (a && a->nscopes) ? a->scopes : NULL;
+  const brand_scope_t *y = (b && b->nscopes) ? b->scopes : NULL;
+  return x == y;
 }
 
 static int is_ptr_type(uint16_t w) {
@@ -2897,160 +3088,231 @@ static int ensure_brand_scope(brand_env_t *out, uint64_t sid,
   return 0;
 }
 
-/* The brand is the scopes named on this type.
- * A parent scope is copied only when this brand says inherit.
- * Other parent scopes stay off the key.
- * A lap around a cycle meets the same struct id and the same brand. */
-static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
-                             const brand_env_t *parent_env, brand_env_t *out,
-                             int depth) {
-  capnp_ptr_t scopes;
-  uint32_t i, ns;
-  memset(out, 0, sizeof(*out));
-  if (!brand || brand->kind != CAPNP_PK_STRUCT)
-    return 0;
-  if (capnp_getp(brand, 0, &scopes) != CAPNP_OK ||
-      scopes.kind != CAPNP_PK_LIST)
-    return 0;
-  ns = capnp_list_len(&scopes);
-  for (i = 0; i < ns; i++) {
-    capnp_ptr_t sc, binds;
-    uint64_t sid;
-    uint16_t swhich;
-    uint32_t j, nb;
-    brand_scope_t *target = NULL;
-    if (capnp_list_getp(&scopes, i, &sc) != CAPNP_OK)
-      continue;
-    sid = capnp_get_u64(&sc, 0, 0);
-    swhich = schema_u16(&sc, 8);
-    if (ensure_brand_scope(out, sid, &target)) {
-      free_brand_env(out);
-      return -1;
-    }
-    if (swhich == 1) { /* inherit */
-      int found = 0;
-      if (parent_env) {
-        for (j = 0; j < parent_env->nscopes; j++) {
-          if (parent_env->scopes[j].scope_id != sid)
-            continue;
-          for (nb = 0; nb < target->nbinds; nb++)
-            free_rtype(&target->binds[nb]);
-          free(target->binds);
-          target->binds = NULL;
-          target->nbinds = 0;
-          if (copy_scope_binds(&parent_env->scopes[j], target)) {
-            free_brand_env(out);
-            return -1;
-          }
-          found = 1;
-          break;
-        }
-      }
-      if (!found) {
-        for (j = 0; j < target->nbinds; j++)
-          free_rtype(&target->binds[j]);
-        free(target->binds);
-        target->binds = NULL;
-        target->nbinds = 0;
-      }
-      continue;
-    }
-    if (capnp_getp(&sc, 0, &binds) != CAPNP_OK || binds.kind != CAPNP_PK_LIST)
-      continue;
-    nb = capnp_list_len(&binds);
-    for (j = 0; j < target->nbinds; j++)
-      free_rtype(&target->binds[j]);
-    free(target->binds);
-    target->binds = NULL;
-    target->nbinds = 0;
-    if (nb > 0) {
-      target->binds = (rtype_t *)calloc(nb, sizeof(rtype_t));
-      if (!target->binds) {
-        free_brand_env(out);
-        return -1;
-      }
-      for (j = 0; j < nb; j++) {
-        capnp_ptr_t bnd, btype;
-        target->binds[j].which = TY_ANY;
-        target->nbinds = j + 1;
-        if (capnp_list_getp(&binds, j, &bnd) != CAPNP_OK)
-          continue;
-        if (schema_u16(&bnd, 0) == 1 &&
-            capnp_getp(&bnd, 0, &btype) == CAPNP_OK &&
-            btype.kind == CAPNP_PK_STRUCT) {
-          if (resolve_type_proto(d, &btype, parent_env, &target->binds[j],
-                                 depth + 1)) {
-            free_brand_env(out);
-            return -1;
-          }
-        }
-      }
-    }
-  }
-  sort_brand_scopes(out);
-  return 0;
+static void clear_scope_binds(brand_scope_t *target) {
+  uint32_t j;
+  for (j = 0; j < target->nbinds; j++)
+    free_rtype(&target->binds[j]);
+  free(target->binds);
+  target->binds = NULL;
+  target->nbinds = 0;
 }
 
-static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
-                              const brand_env_t *env, rtype_t *out, int depth) {
+/* 1 type whose brand is still being read. dest is inside the brand of the
+ * frame below, or the caller's result for the first frame. */
+typedef struct {
+  capnp_ptr_t scopes;
+  capnp_ptr_t binds;
+  rtype_t *dest;
+  brand_env_t bld;
+  uint32_t ns, si, nb, bj, ti;
+} rs_frame_t;
+
+/* The size walk stops a type or a brand past SCHEMA_DEPTH_LIMIT. */
+static uint32_t rs_frame_max(const capnp_dyn_t *d) {
+  (void)d;
+  return SCHEMA_DEPTH_LIMIT;
+}
+
+/* Reads the list levels and the kind of 1 type. 0 is a finished dest,
+ * 1 is a brand left for frame f, -1 is a failure. Each type read spends
+ * 1 from bind_copies. */
+static int rs_start(const capnp_ptr_t *typ, const brand_env_t *env,
+                    rtype_t *dest, rs_frame_t *f) {
+  capnp_ptr_t held = *typ, br, scopes;
+  uint32_t lists = 0;
   uint16_t w;
-  capnp_ptr_t held;
-  memset(out, 0, sizeof(*out));
-  if (depth > TYPE_MAX_DEPTH || !typ || typ->kind != CAPNP_PK_STRUCT)
-    return -1;
-  /* The field type sits under the schema node, so its saved depth_left
-   * is the remainder at that field. A chain of 10 flattened Wrap structs
-   * reads the brand again and that remainder is 0. The binding stays
-   * AnyPointer. flat_names_build then reports that only struct types can
-   * be flattened. This copy starts with 1 reader budget. The stored
-   * pointer is unchanged. TYPE_MAX_DEPTH still bounds the walk. */
-  held = *typ;
-  if (held.depth_left < CAPNP_DEFAULT_DEPTH_LIMIT)
-    held.depth_left = CAPNP_DEFAULT_DEPTH_LIMIT;
-  typ = &held;
-  w = schema_u16(typ, 0);
-  if (w == TY_LIST) {
-    capnp_ptr_t el;
-    if (capnp_getp(typ, 0, &el) != CAPNP_OK || el.kind != CAPNP_PK_STRUCT)
+  memset(dest, 0, sizeof(*dest));
+  for (;;) {
+    if (bind_copies != UINT32_MAX) {
+      if (bind_copies == 0)
+        return -1;
+      bind_copies--;
+    }
+    if (held.kind != CAPNP_PK_STRUCT)
       return -1;
-    if (resolve_type_proto(d, &el, env, out, depth + 1))
+    /* The field type sits under the schema node, so its saved depth_left
+     * is the remainder at that field. A chain of 10 flattened Wrap structs
+     * reads the brand again and that remainder is 0. The binding would
+     * stay AnyPointer, and flat_names_build would report that only struct
+     * types can be flattened. Each type read starts with 1 reader budget.
+     * The stored pointer is unchanged. */
+    if (held.depth_left < CAPNP_DEFAULT_DEPTH_LIMIT)
+      held.depth_left = CAPNP_DEFAULT_DEPTH_LIMIT;
+    w = schema_u16(&held, 0);
+    if (w != TY_LIST)
+      break;
+    if (++lists > TYPE_MAX_DEPTH)
       return -1;
-    out->list_depth++;
-    return 0;
+    if (capnp_getp(&held, 0, &br) != CAPNP_OK || br.kind != CAPNP_PK_STRUCT)
+      return -1;
+    held = br;
   }
   if (w == TY_ANY) {
-    uint16_t aw = schema_u16(typ, 8);
+    uint16_t aw = schema_u16(&held, 8);
     if (aw == 1) { /* parameter */
-      uint64_t sid = capnp_get_u64(typ, 16, 0);
-      uint16_t pidx = capnp_get_u16(typ, 10, 0);
+      uint64_t sid = capnp_get_u64(&held, 16, 0);
+      uint16_t pidx = capnp_get_u16(&held, 10, 0);
       if (env) {
         uint32_t i;
         for (i = 0; i < env->nscopes; i++) {
           if (env->scopes[i].scope_id == sid) {
-            if (pidx < env->scopes[i].nbinds)
-              return clone_rtype(&env->scopes[i].binds[pidx], out);
+            if (pidx < env->scopes[i].nbinds) {
+              if (clone_rtype(&env->scopes[i].binds[pidx], dest))
+                return -1;
+              dest->list_depth = (uint16_t)(dest->list_depth + lists);
+              return 0;
+            }
             break;
           }
         }
       }
-      out->which = TY_ANY;
+      dest->which = TY_ANY;
+      dest->list_depth = (uint16_t)lists;
       return 0;
     }
-    out->which = TY_ANY;
-    out->any_kind = capnp_get_u16(typ, 10, 0);
+    dest->which = TY_ANY;
+    dest->any_kind = capnp_get_u16(&held, 10, 0);
+    dest->list_depth = (uint16_t)lists;
     return 0;
   }
-  out->which = w;
-  if (w == TY_STRUCT || w == TY_ENUM || w == TY_IFACE) {
-    capnp_ptr_t br;
-    out->type_id = capnp_get_u64(typ, 8, 0);
-    /* An absent brand is empty. Parent scopes are not copied onto it. */
-    if (capnp_getp(typ, 0, &br) == CAPNP_OK && br.kind == CAPNP_PK_STRUCT) {
-      if (merge_brand_proto(d, &br, env, &out->brand, depth + 1))
-        return -1;
-    }
+  dest->which = w;
+  dest->list_depth = (uint16_t)lists;
+  if (w != TY_STRUCT && w != TY_ENUM && w != TY_IFACE)
+    return 0;
+  dest->type_id = capnp_get_u64(&held, 8, 0);
+  /* An absent brand is empty. Parent scopes are not copied onto it. */
+  if (capnp_getp(&held, 0, &br) != CAPNP_OK || br.kind != CAPNP_PK_STRUCT)
+    return 0;
+  if (capnp_getp(&br, 0, &scopes) != CAPNP_OK || scopes.kind != CAPNP_PK_LIST)
+    return 0;
+  memset(f, 0, sizeof(*f));
+  f->scopes = scopes;
+  f->ns = capnp_list_len(&scopes);
+  f->dest = dest;
+  return 1;
+}
+
+/* The brand is the scopes named on this type.
+ * A parent scope is copied only when this brand says inherit.
+ * Other parent scopes stay off the key.
+ * A lap around a cycle meets the same struct id and the same brand.
+ * Bindings resolve against env, the brand of the struct that holds the
+ * type. The frames live on the heap, so a nest of 1 brand per level of
+ * the message needs no C stack. */
+static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
+                              const brand_env_t *env, rtype_t *out, int depth) {
+  rs_frame_t local[8];
+  rs_frame_t *fr = local;
+  uint32_t sp = 0, cap = 8, max;
+  int r;
+  (void)depth;
+  memset(out, 0, sizeof(*out));
+  if (!typ || typ->kind != CAPNP_PK_STRUCT)
+    return -1;
+  r = rs_start(typ, env, out, &fr[0]);
+  if (r <= 0) {
+    if (r < 0)
+      free_rtype(out);
+    return r;
   }
+  sp = 1;
+  max = rs_frame_max(d);
+  while (sp) {
+    rs_frame_t *f = &fr[sp - 1];
+    if (f->bj < f->nb) {
+      capnp_ptr_t bnd, btype;
+      uint32_t j = f->bj++;
+      brand_scope_t *target = &f->bld.scopes[f->ti];
+      rtype_t *slot = &target->binds[j];
+      slot->which = TY_ANY;
+      target->nbinds = j + 1;
+      if (capnp_list_getp(&f->binds, j, &bnd) != CAPNP_OK)
+        continue;
+      if (schema_u16(&bnd, 0) != 1 || capnp_getp(&bnd, 0, &btype) != CAPNP_OK ||
+          btype.kind != CAPNP_PK_STRUCT)
+        continue;
+      if (sp == cap) {
+        uint32_t ncap = cap * 2u;
+        rs_frame_t *nf;
+        if (sp >= max)
+          goto fail;
+        if (ncap > max)
+          ncap = max;
+        nf = (rs_frame_t *)malloc((size_t)ncap * sizeof(*nf));
+        if (!nf)
+          goto fail;
+        memcpy(nf, fr, (size_t)sp * sizeof(*nf));
+        if (fr != local)
+          free(fr);
+        fr = nf;
+        cap = ncap;
+      }
+      r = rs_start(&btype, env, slot, &fr[sp]);
+      if (r < 0)
+        goto fail;
+      if (r > 0)
+        sp++;
+      continue;
+    }
+    if (f->si < f->ns) {
+      capnp_ptr_t sc, binds;
+      uint64_t sid;
+      uint16_t swhich;
+      uint32_t j, nb;
+      brand_scope_t *target = NULL;
+      if (capnp_list_getp(&f->scopes, f->si++, &sc) != CAPNP_OK)
+        continue;
+      sid = capnp_get_u64(&sc, 0, 0);
+      swhich = schema_u16(&sc, 8);
+      if (ensure_brand_scope(&f->bld, sid, &target))
+        goto fail;
+      f->ti = (uint32_t)(target - f->bld.scopes);
+      if (swhich == 1) { /* inherit */
+        clear_scope_binds(target);
+        if (env) {
+          for (j = 0; j < env->nscopes; j++) {
+            if (env->scopes[j].scope_id != sid)
+              continue;
+            if (copy_scope_binds(&env->scopes[j], target))
+              goto fail;
+            break;
+          }
+        }
+        continue;
+      }
+      if (capnp_getp(&sc, 0, &binds) != CAPNP_OK || binds.kind != CAPNP_PK_LIST)
+        continue;
+      nb = capnp_list_len(&binds);
+      clear_scope_binds(target);
+      if (nb > 0) {
+        target->binds = (rtype_t *)calloc(nb, sizeof(rtype_t));
+        if (!target->binds)
+          goto fail;
+      }
+      f->binds = binds;
+      f->nb = nb;
+      f->bj = 0;
+      continue;
+    }
+    if (brand_seal(&f->bld))
+      goto fail;
+    f->dest->brand = f->bld;
+    memset(&f->bld, 0, sizeof(f->bld));
+    sp--;
+  }
+  if (fr != local)
+    free(fr);
   return 0;
+fail:
+  while (sp) {
+    free_brand_build(&fr[sp - 1].bld);
+    sp--;
+  }
+  if (fr != local)
+    free(fr);
+  free_rtype(out);
+  memset(out, 0, sizeof(*out));
+  return -1;
 }
 
 static int resolve_field_type(const capnp_dyn_t *d, const dyn_field_t *f,
@@ -3198,18 +3460,20 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     out->which = TY_STRUCT;
     out->type_id = st->id;
     if (**pp == '(') {
+      brand_env_t bld;
       brand_scope_t *sc;
       uint32_t cap = 4, nb = 0;
       (*pp)++;
-      out->brand.scopes = (brand_scope_t *)calloc(1, sizeof(brand_scope_t));
-      if (!out->brand.scopes)
+      memset(&bld, 0, sizeof(bld));
+      bld.scopes = (brand_scope_t *)calloc(1, sizeof(brand_scope_t));
+      if (!bld.scopes)
         return -1;
-      out->brand.nscopes = 1;
-      sc = &out->brand.scopes[0];
+      bld.nscopes = 1;
+      sc = &bld.scopes[0];
       sc->scope_id = st->id;
       sc->binds = (rtype_t *)calloc(cap, sizeof(rtype_t));
       if (!sc->binds) {
-        free_rtype(out);
+        free_brand_build(&bld);
         return -1;
       }
       skip_spaces(pp);
@@ -3219,7 +3483,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
               (rtype_t *)realloc(sc->binds, (cap * 2) * sizeof(rtype_t));
           if (!nb_arr) {
             sc->nbinds = nb;
-            free_rtype(out);
+            free_brand_build(&bld);
             return -1;
           }
           memset(nb_arr + cap, 0, cap * sizeof(rtype_t));
@@ -3228,7 +3492,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
         }
         if (parse_type_expr(d, pp, &sc->binds[nb], depth + 1)) {
           sc->nbinds = nb;
-          free_rtype(out);
+          free_brand_build(&bld);
           return -1;
         }
         nb++;
@@ -3238,16 +3502,19 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
           skip_spaces(pp);
         } else if (**pp != ')') {
           sc->nbinds = nb;
-          free_rtype(out);
+          free_brand_build(&bld);
           return -1;
         }
       }
       sc->nbinds = nb;
       if (**pp != ')') {
-        free_rtype(out);
+        free_brand_build(&bld);
         return -1;
       }
       (*pp)++;
+      if (brand_seal(&bld))
+        return -1;
+      out->brand = bld;
     }
     return 0;
   }
