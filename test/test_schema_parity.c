@@ -5,6 +5,8 @@
  * copy_on leaves out the copy's second charge of a composite list. */
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on);
+int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                         uint64_t traversal_words, char *err, size_t err_len);
 #include <capnp-janet/capnp_pointer.h>
 #include "wire_words.h"
 
@@ -1940,6 +1942,48 @@ static void check_void_charge(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* The smallest traversal limit at which SchemaLoader 1.6.1 over a
+ * FlatArrayMessageReader loads every node. In g1, g2 and wide a group
+ * loads before its scope, so the scope is copied again at its own size
+ * and 12 more words stay charged than in mid. */
+static void check_group_grow_charge(const char *dir) {
+  static const struct {
+    const char *bin;
+    uint64_t words;
+  } rows[] = {
+      {"group-write-outer-g1.bin", 97},
+      {"group-write-outer-g2.bin", 97},
+      {"group-write-wide.bin", 96},
+      {"group-write-outer-mid.bin", 85},
+  };
+  char path[512], label[96], err[512];
+  size_t i;
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    uint8_t *buf = NULL;
+    size_t n = 0;
+    capnp_dyn_t *d = NULL;
+    int rc;
+    snprintf(label, sizeof(label), "grow-charge %s", rows[i].bin);
+    join_path(path, sizeof(path), dir, rows[i].bin);
+    if (read_file(path, &buf, &n)) {
+      fail(label, "unreadable");
+      continue;
+    }
+    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, err, sizeof(err));
+    capnp_dyn_free(d);
+    d = NULL;
+    if (rc != CAPNP_OK)
+      fail(label, err[0] ? err : "no load at the limit");
+    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words - 1, err, sizeof(err));
+    capnp_dyn_free(d);
+    if (rc != CAPNP_ERR_SCHEMA ||
+        strcmp(err, "Exceeded message traversal limit.  See "
+                    "capnp::ReaderOptions.") != 0)
+      fail(label, rc == CAPNP_OK ? "loads below the limit" : err);
+    free(buf);
+  }
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -1963,6 +2007,7 @@ int main(int argc, char **argv) {
   check_comp_slack(dir);
   check_zcomp_words(dir);
   check_brand_rss(dir);
+  check_group_grow_charge(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;

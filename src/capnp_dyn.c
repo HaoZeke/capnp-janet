@@ -1779,6 +1779,37 @@ static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
     apply_pending_group(ld, st, &d->structs[i]);
 }
 
+static int group_outgrows(const dyn_struct_t *g, uint64_t id, uint16_t dw,
+                          uint16_t pw) {
+  return g->is_group && g->scope_id == id && (g->dwords > dw || g->pwords > pw);
+}
+
+/* 1 when a group loaded before node has outgrown it. 1.6.1 then copies
+ * the node in rewriteStructNodeWithSizes, which charges what totalSize
+ * charges but has no unread, so the node's own struct words stay spent. */
+static int pending_grows(const capnp_dyn_t *d, const capnp_ptr_t *node) {
+  struct capnp_load_st *ld = load_ids(d);
+  uint64_t id;
+  uint16_t dw, pw;
+  uint32_t i;
+  if (!ld || ld->early == 0)
+    return 0;
+  id = capnp_get_u64(node, 0, 0);
+  dw = capnp_get_u16(node, 14, 0);
+  pw = capnp_get_u16(node, 24, 0);
+  if (scope_rows(d, id, &i)) {
+    walk_ix_t *ix = walk_ix_for(d);
+    for (; i != IX_NONE; i = ix->sc.prev[i])
+      if (group_outgrows(&d->structs[i], id, dw, pw))
+        return 1;
+    return 0;
+  }
+  for (i = 0; i < d->nstructs; i++)
+    if (group_outgrows(&d->structs[i], id, dw, pw))
+      return 1;
+  return 0;
+}
+
 /* A group field already stored on a loaded struct is the loadEmpty
  * reference. The placeholder stays when that group's own node fails. */
 static int ref_has(const capnp_dyn_t *d, uint64_t id) {
@@ -3773,8 +3804,12 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
           capnp_amp_over(node.msg)) {
         fault_text(&w);
         rejected = 1;
-      } else
+      } else {
         capnp_load_held(node.msg, 1);
+        /* The walk just gave these words back, so the counter holds them. */
+        if (which == ND_STRUCT && pending_grows(d, &node))
+          d->msg.traversal_left -= (uint64_t)node.dwords + node.pwords;
+      }
     }
     /* 1.6.1 copies the node before these checks, so a copy past the
      * limit fails first. The copy was charged, so the name is free. */
