@@ -955,6 +955,10 @@ sz_push(capnp_message_t *m, struct pad_stk *st, uint32_t seg,
   if (st->sp >= st->cap) {
     int ncap = st->cap > st->max / 2 ? st->max : st->cap * 2;
     struct pad_fr *nf;
+    if ((size_t)ncap > SIZE_MAX / sizeof(*nf))
+      { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+      return 1;
+    }
     if (st->heap)
       nf = (struct pad_fr *)realloc(st->fr, (size_t)ncap * sizeof(*nf));
     else {
@@ -1241,6 +1245,10 @@ static int pw_push(struct pw_fr **st, uint32_t *sp, uint32_t *cap, int *heap,
     struct pw_fr *nf;
     if (*cap > UINT32_MAX / 2u)
       return 1;
+#if SIZE_MAX <= UINT32_MAX
+    if ((size_t)ncap > SIZE_MAX / sizeof(*nf))
+      return 1;
+#endif
     if (*heap)
       nf = (struct pw_fr *)realloc(*st, (size_t)ncap * sizeof(*nf));
     else {
