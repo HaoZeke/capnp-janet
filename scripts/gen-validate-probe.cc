@@ -1,4 +1,4 @@
-/* Read a capnp 1.4.0 CodeGeneratorRequest for validate-probe.capnp and
+/* Read a capnp 1.6.1 CodeGeneratorRequest for validate-probe.capnp and
  * write validate-probe.bin. The node list and each mutation are in the
  * comment block of that schema. Builder order matches the checked-in
  * bytes: NotGeneric inits its parameter list and the name T before the

@@ -1,13 +1,13 @@
 # Source schema for validate-probe.bin.
 #
-# scripts/gen-validate-probe.sh compiles this file with capnp 1.4.0
+# scripts/gen-validate-probe.sh compiles this file with capnp 1.6.1
 # (`capnp compile -o-`) to a CodeGeneratorRequest, then writes the probe.
 # That compile has 12 nodes: this file, plus the 11 types below. The
 # probe omits the file node. It numbers the rest 256-266, sets each
 # display name to probe.capnp:<name>, leaves scopeId 0, leaves ordinals
 # implicit, leaves preferredListEncoding empty, then applies the mutation.
 #
-# Checks are SchemaLoader::Validator in capnp 1.4.0 schema-loader.c++.
+# Checks are SchemaLoader::Validator in capnp 1.6.1 schema-loader.c++.
 #
 # node            id    mutation and the check that rejects it
 # file            --    Valid Node::FILE. Omitted from the probe.

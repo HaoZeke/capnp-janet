@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Cap'n Proto 1.4.0 nesting on the list shapes in test/test_list_depth.c.
+/* Cap'n Proto 1.6.1 nesting on the list shapes in test/test_list_depth.c.
  * scripts/gen-list-depth.sh generates the table from this file. Columns are
  * AnyStruct::canonicalize (setRoot of an AnyPointer when the root is not
  * a struct), setRoot of that struct, setRoot of the root AnyPointer, and
@@ -91,7 +91,7 @@ static int classify(const kj::Exception& e) {
     return 3;
   if (s.find("traversal") != std::string::npos)
     return 4;
-  /* "expected boundsCheck" is the 1.4.0 bounds error. */
+  /* "expected boundsCheck" is the 1.6.1 bounds error. */
   if (s.find("bounds") != std::string::npos || s.find("out-of-bounds") != std::string::npos)
     return 1;
   if (s.find("capability") != std::string::npos)
@@ -624,7 +624,7 @@ static int emit_bits(void) {
         }
         /* Indices in one byte share the low bit. Keep 0 and 1 in each
          * of the two bytes so a bit-index read and a byte-0 read still
-         * disagree with 1.4.0. */
+         * disagree with 1.6.1. */
         if (i == 0 || i == 1 || i == 8 || i == 9) {
           for (int dflt = 0; dflt < 2; dflt++)
             emit_brow(3, 16, i, 0, dflt, pay, call, value);

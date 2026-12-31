@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate test/fixtures/schema-parity/schema-loader-probe.bin.
 #
-# capnp on PATH must be 1.4.0, and its pkg-config file must be the same
+# capnp on PATH must be 1.6.1, and its pkg-config file must be the same
 # release. Compiles schema-loader-probe.capnp, then
 # scripts/gen-schema-loader-probe.cc applies the mutations listed in
 # that schema and writes the probe. Pass `--check` to compare.
@@ -39,9 +39,9 @@ if [[ $cli_ver != "$pcver" ]]; then
   exit 1
 fi
 case $ver in
-  *'1.4.0'*) ;;
+  *'1.6.1'*) ;;
   *)
-    echo "gen-schema-loader-probe: need capnp 1.4.0, have $ver" >&2
+    echo "gen-schema-loader-probe: need capnp 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

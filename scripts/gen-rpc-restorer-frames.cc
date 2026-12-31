@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
     write_hosted();
     return 0;
   }
-  /* A far pointer into a zero-word segment. Cap'n Proto 1.4.0 throws
+  /* A far pointer into a zero-word segment. Cap'n Proto 1.6.1 throws
    * these two reasons. */
   if (argc == 2 && std::strcmp(argv[1], "unknown-far") == 0) {
     write_exception(

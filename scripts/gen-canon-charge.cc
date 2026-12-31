@@ -1,6 +1,6 @@
-/* Print Cap'n Proto 1.4.0 AnyStruct::canonicalize results for the
+/* Print Cap'n Proto 1.6.1 AnyStruct::canonicalize results for the
  * traversal cases in test/test_doc_bounds.c. Build it with
- * scripts/gen-canon-charge.sh. The capnp on PATH must be 1.4.0.
+ * scripts/gen-canon-charge.sh. The capnp on PATH must be 1.6.1.
  * Root list rows also print MessageBuilder::setRoot of an AnyPointer
  * copy, which is the path a list root takes.
  */

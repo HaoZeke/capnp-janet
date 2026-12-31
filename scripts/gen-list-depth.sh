@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Print Cap'n Proto 1.4.0 nesting results for test/list_depth_oracle.inc.
-# capnp on PATH must be 1.4.0, with the matching pkg-config. The accept
+# Print Cap'n Proto 1.6.1 nesting results for test/list_depth_oracle.inc.
+# capnp on PATH must be 1.6.1, with the matching pkg-config. The accept
 # and reject rows in test/test_list_depth.c are this program's `row`
 # lines. A byte, text, or data root is readable at nesting 0. setRoot of
 # that root throws there, for every list element size.
@@ -36,9 +36,9 @@ if [[ $cli_ver != "$pcver" ]]; then
   exit 1
 fi
 case $ver in
-  *'1.4.0'*) ;;
+  *'1.6.1'*) ;;
   *)
-    echo "gen-list-depth: need capnp 1.4.0, have $ver" >&2
+    echo "gen-list-depth: need capnp 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac
