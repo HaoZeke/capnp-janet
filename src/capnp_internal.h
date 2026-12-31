@@ -217,6 +217,19 @@ CAPNP_JANET_HIDDEN void capnp_dyn_eval_aliases(const capnp_eval_alias_t *a,
  * cannot tell, such as for a node it does not hold. */
 CAPNP_JANET_HIDDEN int capnp_dyn_type_path(capnp_dyn_t *d, const char *name,
                                            int *is_struct, size_t *bad);
+/* Walks the names of eval path @expr up to its first "[" as
+ * capnp_dyn_type_path does. 0 when all of them name nodes, with *id the
+ * last. 1 when the name at byte *stop is not a member of node *id. -1
+ * otherwise. */
+CAPNP_JANET_HIDDEN int capnp_dyn_path_node(capnp_dyn_t *d, const char *expr,
+                                           uint64_t *id, size_t *stop);
+/* Calls @cb with the file id and the dotted path in that file of node
+ * @id and of each struct, enum, interface and group its fields or its
+ * const type use, directly or not. */
+CAPNP_JANET_HIDDEN int capnp_dyn_node_uses(
+    capnp_dyn_t *d, uint64_t id,
+    void (*cb)(void *ctx, uint64_t file, const char *path, size_t len),
+    void *ctx);
 /* Id of requested file @i, and in *nimports the number of its imports.
  * Nonzero past the last file. */
 CAPNP_JANET_HIDDEN int capnp_dyn_requested_file(capnp_dyn_t *d, uint32_t i,

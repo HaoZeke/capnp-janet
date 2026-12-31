@@ -14152,6 +14152,7 @@ static int eval_type_path(capnp_dyn_t *d, const char *name, size_t len,
     if (eval_lookup(d, cur, part, &child, 0)) {
       if (eval_node(d, cur, &node) || eval_alias_named(d, cur, part))
         return -1;
+      *id = cur;
       *bad = i;
       return 1;
     }
@@ -14172,6 +14173,115 @@ static int alias_type_id(capnp_dyn_t *d, const char *name, size_t len,
   if (!eval_alias_n)
     return -1;
   return eval_type_path(d, name, len, id, &bad) == 0 ? 0 : -1;
+}
+
+int capnp_dyn_path_node(capnp_dyn_t *d, const char *expr, uint64_t *id,
+                        size_t *stop) {
+  if (!d || !expr)
+    return -1;
+  dyn_call_begin(d);
+  *stop = strcspn(expr, "[");
+  return eval_type_path(d, expr, *stop, id, stop);
+}
+
+#define USES_MAX_NODES 4096u
+#define USES_MAX_LIST 64
+
+typedef struct {
+  uint64_t id[USES_MAX_NODES];
+  uint32_t n;
+} uses_t;
+
+static void uses_push(uses_t *u, uint64_t id) {
+  uint32_t i;
+  for (i = 0; i < u->n; i++) {
+    if (u->id[i] == id)
+      return;
+  }
+  if (u->n < USES_MAX_NODES)
+    u->id[u->n++] = id;
+}
+
+static void uses_type(uses_t *u, const capnp_ptr_t *type) {
+  capnp_ptr_t t = *type;
+  int k;
+  for (k = 0; k < USES_MAX_LIST && t.kind == CAPNP_PK_STRUCT; k++) {
+    uint16_t which = schema_u16(&t, 0);
+    if (which == 14) {
+      capnp_ptr_t el;
+      if (capnp_getp(&t, 0, &el) != CAPNP_OK)
+        return;
+      t = el;
+      continue;
+    }
+    if (which >= 15 && which <= 17)
+      uses_push(u, capnp_get_u64(&t, 8, 0));
+    return;
+  }
+}
+
+int capnp_dyn_node_uses(capnp_dyn_t *d, uint64_t id,
+                        void (*cb)(void *ctx, uint64_t file, const char *path,
+                                   size_t len),
+                        void *ctx) {
+  uses_t *u;
+  uint32_t k;
+  if (!d || !cb)
+    return -1;
+  dyn_call_begin(d);
+  u = (uses_t *)malloc(sizeof(*u));
+  if (!u)
+    return -1;
+  u->n = 0;
+  uses_push(u, id);
+  for (k = 0; k < u->n; k++) {
+    capnp_ptr_t node, up, list, type;
+    uint64_t file = u->id[k];
+    const char *name, *fname;
+    int hops;
+    if (eval_node(d, u->id[k], &node))
+      continue;
+    up = node;
+    for (hops = 0; hops < 256 && schema_u16(&up, 12) != 0; hops++) {
+      file = capnp_get_u64(&up, 16, 0);
+      if (eval_node(d, file, &up))
+        break;
+    }
+    name = node_text(&node, 0);
+    fname = node_text(&up, 0);
+    if (schema_u16(&node, 12) == 0)
+      cb(ctx, u->id[k], "", 0);
+    else if (schema_u16(&up, 12) == 0 &&
+        strncmp(name, fname, strlen(fname)) == 0 &&
+        name[strlen(fname)] == ':')
+      cb(ctx, capnp_get_u64(&up, 0, 0), name + strlen(fname) + 1,
+         strlen(name + strlen(fname) + 1));
+    switch (schema_u16(&node, 12)) {
+    case ND_STRUCT:
+      if (capnp_getp(&node, 3, &list) == CAPNP_OK &&
+          list.kind == CAPNP_PK_LIST) {
+        uint32_t f, nf = capnp_list_len(&list);
+        for (f = 0; f < nf; f++) {
+          capnp_ptr_t field;
+          if (capnp_list_get_struct(&list, f, &field) != CAPNP_OK)
+            continue;
+          if (schema_u16(&field, 8) == 1)
+            uses_push(u, capnp_get_u64(&field, 16, 0));
+          else if (capnp_getp(&field, 2, &type) == CAPNP_OK)
+            uses_type(u, &type);
+        }
+      }
+      break;
+    case ND_CONST:
+      if (capnp_getp(&node, 3, &type) == CAPNP_OK)
+        uses_type(u, &type);
+      break;
+    default:
+      break;
+    }
+  }
+  free(u);
+  return 0;
 }
 
 int capnp_dyn_type_path(capnp_dyn_t *d, const char *name, int *is_struct,

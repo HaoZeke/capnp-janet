@@ -265,6 +265,28 @@ for type in M.MS DOkA M.MS.Up MD.DOk.In M.Sy.SysS M.MS.MI M.D.Missing \
   M.Gone M.nope; do
   same_run encode -I"$B/inc" "$B/lib/main.capnp" "$type"
 done
+# A struct with an unknown field type loads with the compiler error and
+# exit status 1, after the output.
+printf '(d = 3)' >"$TMP/in.bin"
+for type in M.D.DS MD.DS; do
+  same_run encode -I"$B/inc" "$B/lib/main.capnp" "$type"
+done
+# A const with a type mismatch prints the compiler error and exits 1.
+# capnp 1.6.1 then prints the type's default value, "", on stdout, while
+# capnp-eval reports the const as not defined, so only the exit status
+# and the first line of stderr are compared.
+ref_rc=0
+ours_rc=0
+capnp eval -I"$B/inc" "$B/lib/main.capnp" M.Sy.sysBad >/dev/null \
+  2>"$TMP/ref.err" || ref_rc=$?
+"$BIN" eval -I"$B/inc" "$B/lib/main.capnp" M.Sy.sysBad >/dev/null \
+  2>"$TMP/ours.err" || ours_rc=$?
+if [[ $ref_rc != "$ours_rc" ]] ||
+  [[ "$(head -1 "$TMP/ref.err")" != "$(head -1 "$TMP/ours.err")" ]]; then
+  echo "capnp-eval eval M.Sy.sysBad: exit $ours_rc, capnp exit $ref_rc" >&2
+  cat "$TMP/ref.err" "$TMP/ours.err" >&2
+  exit 1
+fi
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary

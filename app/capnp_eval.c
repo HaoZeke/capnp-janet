@@ -2326,9 +2326,12 @@ static int gather_closure(closure_t *c, const char *schema_path,
 
 /* Start and end of the innermost statement in the block from token @i
  * that holds byte @off: a declaration, a field, a method or an
- * enumerant. 0 when no statement holds it. */
+ * enumerant. *first is its first token, and chain[0..*nchain) the name
+ * tokens of the struct, interface and enum blocks around it. 0 when no
+ * statement holds it. */
 static int stmt_at(const scan_t *sc, size_t i, size_t textlen, size_t off,
-                   size_t *from, size_t *to, int depth) {
+                   size_t *from, size_t *to, size_t *first, size_t *chain,
+                   int *nchain, int depth) {
   while (i < sc->ntok && !tok_punct(sc, i, '}')) {
     size_t j = i, end;
     int par = 0;
@@ -2346,7 +2349,7 @@ static int stmt_at(const scan_t *sc, size_t i, size_t textlen, size_t off,
       j = sc->ntok;
     } else if (tok_punct(sc, j, '{')) {
       size_t close = j + 1;
-      int nest = 1;
+      int nest = 1, named;
       for (; close < sc->ntok; close++) {
         if (tok_punct(sc, close, '{'))
           nest++;
@@ -2354,9 +2357,18 @@ static int stmt_at(const scan_t *sc, size_t i, size_t textlen, size_t off,
           break;
       }
       end = close < sc->ntok ? sc->tok[close].off + 1 : textlen;
-      if (off >= sc->tok[i].off && off < end && depth < SCAN_MAX_DEPTH &&
-          stmt_at(sc, j + 1, textlen, off, from, to, depth + 1))
-        return 1;
+      named = (tok_word(sc, i, "struct") || tok_word(sc, i, "interface") ||
+               tok_word(sc, i, "enum")) &&
+              i + 1 < sc->ntok && sc->tok[i + 1].kind == TK_IDENT;
+      if (off >= sc->tok[i].off && off < end && depth < SCAN_MAX_DEPTH) {
+        if (named)
+          chain[(*nchain)++] = i + 1;
+        if (stmt_at(sc, j + 1, textlen, off, from, to, first, chain, nchain,
+                    depth + 1))
+          return 1;
+        if (named)
+          (*nchain)--;
+      }
       j = close;
     } else {
       end = sc->tok[j].off + 1;
@@ -2364,6 +2376,7 @@ static int stmt_at(const scan_t *sc, size_t i, size_t textlen, size_t off,
     if (off >= sc->tok[i].off && off < end) {
       *from = sc->tok[i].off;
       *to = end;
+      *first = i;
       return 1;
     }
     i = j + 1;
@@ -2371,13 +2384,47 @@ static int stmt_at(const scan_t *sc, size_t i, size_t textlen, size_t off,
   return 0;
 }
 
-/* Blanks the statement that holds line @line, column @col of @text, as
- * the compiler counts them from 1. Newlines stay. */
-static int blank_decl(char *text, size_t len, unsigned line, unsigned col) {
+/* A statement compile_mirror left out, and the compiler error that
+ * reported it. @scope holds the dotted names of the struct, interface
+ * and enum blocks around it. @name is the name it declares, NULL for a
+ * field, method or enumerant, which the node around it needs. */
+typedef struct {
+  int src;
+  uint64_t file;
+  char *scope;
+  char *name;
+  char *msg;
+  size_t from, to;
+  int hit;
+} blank_t;
+
+static struct {
+  blank_t *b;
+  size_t n, cap;
+} blanks;
+
+static void free_blanks(void) {
+  size_t i;
+  for (i = 0; i < blanks.n; i++) {
+    free(blanks.b[i].scope);
+    free(blanks.b[i].name);
+    free(blanks.b[i].msg);
+  }
+  free(blanks.b);
+  memset(&blanks, 0, sizeof(blanks));
+}
+
+/* Records the statement that holds line @line, column @col of @text, as
+ * the compiler counts them from 1. */
+static int find_stmt(const char *text, size_t len, unsigned line,
+                     unsigned col, blank_t *out) {
+  static const char *const decls[] = {"using",     "const",     "struct",
+                                      "enum",      "interface", "annotation"};
   scan_t sc;
-  size_t off = 0, from = 0, to = 0, k;
+  size_t off = 0, first = 0, chain[SCAN_MAX_DEPTH + 1], w, slen = 0,
+         scap = 0;
   unsigned l;
-  int r;
+  int r, nchain = 0, k, decl = 0;
   for (l = 1; l < line && off < len; off++) {
     if (text[off] == '\n')
       l++;
@@ -2390,15 +2437,43 @@ static int blank_decl(char *text, size_t len, unsigned line, unsigned col) {
   sc.tok = lex_schema(text, len, &sc.ntok);
   if (!sc.tok)
     return -1;
-  r = stmt_at(&sc, 0, len, off, &from, &to, 0);
+  r = stmt_at(&sc, 0, len, off, &out->from, &out->to, &first, chain, &nchain,
+              0);
+  out->scope = r ? (char *)calloc(1, 1) : NULL;
+  for (k = 0; out->scope && k < nchain; k++) {
+    if (cmd_append(&out->scope, &slen, &scap, "%s%.*s", k ? "." : "",
+                   (int)sc.tok[chain[k]].len, text + sc.tok[chain[k]].off)) {
+      free(out->scope);
+      out->scope = NULL;
+    }
+  }
+  for (w = 0; w < sizeof(decls) / sizeof(decls[0]); w++)
+    decl |= tok_word(&sc, first, decls[w]);
+  out->name = NULL;
+  if (out->scope && decl) {
+    size_t at = first + 1;
+    if (tok_word(&sc, first, "using") && !tok_punct(&sc, first + 2, '='))
+      for (at = first + 1; at + 1 < sc.ntok && !tok_punct(&sc, at + 1, ';');
+           at++)
+        ;
+    out->name = at < sc.ntok && sc.tok[at].kind == TK_IDENT
+                    ? tok_dup(&sc, at)
+                    : (char *)calloc(1, 1);
+    if (!out->name) {
+      free(out->scope);
+      out->scope = NULL;
+    }
+  }
   free(sc.tok);
-  if (!r)
-    return -1;
+  return out->scope ? 0 : -1;
+}
+
+static void blank_span(char *text, size_t from, size_t to) {
+  size_t k;
   for (k = from; k < to; k++) {
     if (text[k] != '\n')
       text[k] = ' ';
   }
-  return 0;
 }
 
 static char *join_path(const char *a, const char *b) {
@@ -2495,7 +2570,7 @@ static int compile_mirror(closure_t *c, const char *schema_path,
       *mreal[CLOSURE_MAX_FILES], *dirs[MIRROR_DIRS];
   const char *dirp[MIRROR_DIRS];
   int i, nargs = 0, ndirs = 0, round, rc = -1;
-  size_t len = 0, cap = 0;
+  size_t len = 0, cap = 0, first = blanks.n, nb;
   memset(mabs, 0, sizeof(mabs));
   memset(mreal, 0, sizeof(mreal));
   memset(dirs, 0, sizeof(dirs));
@@ -2564,12 +2639,19 @@ static int compile_mirror(closure_t *c, const char *schema_path,
                : -1;
       if (rc == 0) {
         char *src[CLOSURE_MAX_FILES];
-        int ns = 0;
+        int ns = 0, req[CLOSURE_MAX_FILES];
+        size_t b;
         for (i = 0; i < c->n; i++) {
+          req[i] = ns;
           if (!c->embed[i])
             src[ns++] = mabs[i];
         }
         rc = load_aliases(*out, src, ns);
+        for (b = 0; rc == 0 && b < blanks.n; b++) {
+          uint32_t nimp;
+          rc = capnp_dyn_requested_file(*out, (uint32_t)req[blanks.b[b].src],
+                                        &blanks.b[b].file, &nimp);
+        }
       }
       if (rc) {
         capnp_dyn_free(*out);
@@ -2587,15 +2669,41 @@ static int compile_mirror(closure_t *c, const char *schema_path,
          line = strtok_r(NULL, "\n", &save)) {
       unsigned l = 0, k = 0;
       int at = error_site(c, mreal, mcwd, line, &l, &k);
+      blank_t b;
+      memset(&b, 0, sizeof(b));
       if (at == 0) {
         fatal = 1;
-      } else if (at > 0 && blank_decl(c->text[at], c->len[at], l, k) == 0) {
-        dropped = 1;
+      } else if (at > 0 && find_stmt(c->text[at], c->len[at], l, k, &b) == 0) {
+        size_t ml = strlen(mdir);
+        b.src = at;
+        b.msg = strdup(strncmp(line, mdir, ml) == 0 ? line + ml : line);
+        if (blanks.n == blanks.cap) {
+          size_t ncap = blanks.cap ? blanks.cap * 2 : 16;
+          blank_t *grown =
+              (blank_t *)realloc(blanks.b, ncap * sizeof(*grown));
+          if (grown) {
+            blanks.b = grown;
+            blanks.cap = ncap;
+          }
+        }
+        if (!b.msg || blanks.n == blanks.cap) {
+          free(b.scope);
+          free(b.name);
+          free(b.msg);
+          fatal = 1;
+        } else {
+          blanks.b[blanks.n++] = b;
+          dropped = 1;
+        }
       }
     }
     free(err);
     if (fatal || !dropped)
       break;
+    for (nb = first; nb < blanks.n; nb++)
+      blank_span(c->text[blanks.b[nb].src], blanks.b[nb].from,
+                 blanks.b[nb].to);
+    first = blanks.n;
     for (i = 1; i < c->n; i++) {
       if (write_file(mabs[i], c->text[i], c->len[i]))
         fatal = 1;
@@ -2612,6 +2720,8 @@ out:
     free(mabs[i]);
     free(mreal[i]);
   }
+  if (rc)
+    free_blanks();
   if (mdir && mdir[0])
     nftw(mdir, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
   free(mdir);
@@ -2631,6 +2741,7 @@ static int compile_imports(const char *schema_path, const char **import_dirs,
   char *paths[CLOSURE_MAX_FILES];
   capnp_dyn_t *next = NULL;
   int i, n = 0, rc;
+  free_blanks();
   if (gather_closure(&c, schema_path, import_dirs, nimports)) {
     free_closure(&c);
     return -1;
@@ -2701,6 +2812,66 @@ static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
   return 0;
 }
 
+typedef struct {
+  int root;
+  uint64_t file;
+  char *path;
+} uses_ctx_t;
+
+static void mark_uses(void *ctx, uint64_t file, const char *path,
+                      size_t len) {
+  uses_ctx_t *u = (uses_ctx_t *)ctx;
+  size_t i;
+  if (!u->root) {
+    u->root = 1;
+    u->file = file;
+    u->path = strndup(path, len);
+  }
+  for (i = 0; i < blanks.n; i++) {
+    blank_t *b = &blanks.b[i];
+    if (!b->name && b->file == file && strlen(b->scope) == len &&
+        memcmp(b->scope, path, len) == 0)
+      b->hit = 1;
+  }
+}
+
+/* The compiler reports an error in a node when it loads it. A path or
+ * root type loads its node and the nodes its fields and const type use,
+ * so a statement the mirror left out of one of those, or the declaration
+ * of the name the path stops at, prints its error. 1 when there was
+ * one. */
+static int report_blanked(capnp_dyn_t *dyn, const char *expr) {
+  uses_ctx_t u;
+  uint64_t id = 0;
+  size_t stop = 0, i, plen;
+  int r, any = 0;
+  if (!blanks.n)
+    return 0;
+  for (i = 0; i < blanks.n; i++)
+    blanks.b[i].hit = 0;
+  r = capnp_dyn_path_node(dyn, expr, &id, &stop);
+  if (r < 0)
+    return 0;
+  memset(&u, 0, sizeof(u));
+  capnp_dyn_node_uses(dyn, id, mark_uses, &u);
+  plen = strcspn(expr + stop, ".[");
+  for (i = 0; r == 1 && u.path && i < blanks.n; i++) {
+    blank_t *b = &blanks.b[i];
+    if (b->name && b->file == u.file && strcmp(b->scope, u.path) == 0 &&
+        strlen(b->name) == plen && memcmp(b->name, expr + stop, plen) == 0)
+      b->hit = 1;
+  }
+  free(u.path);
+  fflush(stdout);
+  for (i = 0; i < blanks.n; i++) {
+    if (blanks.b[i].hit) {
+      fprintf(stderr, "%s\n", blanks.b[i].msg);
+      any = 1;
+    }
+  }
+  return any;
+}
+
 static int plain_path(const char *s) {
   if (*s == '.')
     s++;
@@ -2715,6 +2886,10 @@ static int plain_path(const char *s) {
       return 0;
   }
 }
+
+/* Whether the root type loads a node with a compile error, after which
+ * capnp exits 1 once it has written the output. */
+static int type_blank_hit;
 
 /* The compiler reads a root type that is a name path from the file scope
  * through nested nodes and aliases, imports included. 0 after printing
@@ -2755,6 +2930,7 @@ static int type_in_scope(capnp_dyn_t **dyn, const char *schema_path,
         compile_imports(schema_path, import_dirs, nimports, dyn) == 0)
       r = capnp_dyn_type_path(*dyn, type_name, &is_struct, &bad);
   }
+  type_blank_hit = report_blanked(*dyn, type_name);
   if (r == 0 && !is_struct) {
     fprintf(stderr, "capnp-eval: %s: Type is not a struct.\n", type_name);
     return 0;
@@ -2884,7 +3060,7 @@ int main(int argc, char **argv) {
     rc = run_convert(dyn, type_name, from_fmt, to_fmt, pretty, seg_words,
                      flag_quiet);
     capnp_dyn_free(dyn);
-    return rc;
+    return rc ? rc : type_blank_hit;
   }
 
   /* Subcommand `decode <schema> <type>` */
@@ -2905,7 +3081,7 @@ int main(int argc, char **argv) {
     rc = run_convert(dyn, pos_args[2], from_fmt, FMT_TEXT, pretty, seg_words,
                      flag_quiet);
     capnp_dyn_free(dyn);
-    return rc;
+    return rc ? rc : type_blank_hit;
   }
 
   /* Subcommand `encode <schema> <type>` */
@@ -2926,7 +3102,7 @@ int main(int argc, char **argv) {
     rc = run_convert(dyn, pos_args[2], FMT_TEXT, to_fmt, pretty, seg_words,
                      0);
     capnp_dyn_free(dyn);
-    return rc;
+    return rc ? rc : type_blank_hit;
   }
 
   /* Default or `eval`: `capnp-eval [eval] <schema> <name>` */
@@ -2934,6 +3110,7 @@ int main(int argc, char **argv) {
     const char *schema_path;
     const char *expr;
     capnp_dyn_t *dyn = NULL;
+    int blank_hit;
     if (strcmp(pos_args[0], "eval") == 0) {
       if (npos != 3)
         return 1;
@@ -2959,6 +3136,7 @@ int main(int argc, char **argv) {
       capnp_dyn_free(dyn);
       return 1;
     }
+    blank_hit = report_blanked(dyn, expr);
     if (eval_fmt == FMT_TEXT || eval_fmt == FMT_JSON) {
       char *text = NULL;
       size_t text_len = 0;
@@ -2972,7 +3150,7 @@ int main(int argc, char **argv) {
       fputc('\n', stdout);
       free(text);
       capnp_dyn_free(dyn);
-      return 0;
+      return blank_hit;
     } else {
       uint8_t *msg_bytes = NULL;
       size_t mlen = 0;
@@ -2992,7 +3170,7 @@ int main(int argc, char **argv) {
       rc = write_converted_message(dyn, NULL, &m, eval_fmt, pretty, seg_words);
       capnp_message_free(&m);
       capnp_dyn_free(dyn);
-      return rc ? 1 : 0;
+      return rc || blank_hit ? 1 : 0;
     }
   }
 }
