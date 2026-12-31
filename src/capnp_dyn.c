@@ -10967,6 +10967,33 @@ static size_t text_group_close(const scan_t *sc, size_t open) {
   }
 }
 
+/* Offset just past the lexer token at sc->i, which tskip has reached. */
+static size_t text_token_end(const scan_t *sc) {
+  scan_t t = *sc;
+  unsigned char c = (unsigned char)t.s[t.i];
+  if (c == '(' || c == '[')
+    return text_group_close(sc, t.i);
+  if (c == '0' && t.i + 2 < t.n && t.s[t.i + 1] == 'x' && t.s[t.i + 2] == '"')
+    t.i += 2;
+  if (text_string_start((unsigned char)t.s[t.i]))
+    return text_skip_quoted(&t) ? t.n : t.i;
+  if (strchr(TEXT_OPS, c)) {
+    while (t.i < t.n && t.s[t.i] && strchr(TEXT_OPS, t.s[t.i]))
+      t.i++;
+    return t.i;
+  }
+  if (isalnum(c) || c == '_') {
+    while (t.i < t.n &&
+           (isalnum((unsigned char)t.s[t.i]) || t.s[t.i] == '_' ||
+            (isdigit(c) && t.s[t.i] == '.') ||
+            (isdigit(c) && (t.s[t.i] == '+' || t.s[t.i] == '-') &&
+             (t.s[t.i - 1] == 'e' || t.s[t.i - 1] == 'E'))))
+      t.i++;
+    return t.i;
+  }
+  return t.i + 1;
+}
+
 static vnode_t *parse_text_items(scan_t *sc, int tuple) {
   vnode_t *arr = new_vnode(tuple ? VK_OBJ : VK_LIST);
   int commas = 0;
@@ -11031,10 +11058,20 @@ static vnode_t *parse_text_items(scan_t *sc, int tuple) {
     if (!val || tpeek(&sub) != 0) {
       size_t a, b;
       int bad_rc;
+      text_item_span(sc, end, &a, &b);
+      /* The parser's best position is 1 past the furthest token it
+       * looked at. After a whole value that is the token after the
+       * first one left over, and the error runs from there to the end
+       * of the item, or over the whole item when there is none. */
+      if (val) {
+        scan_t t = sub;
+        t.i = text_token_end(&sub);
+        if (tpeek(&t) != 0)
+          a = t.i;
+      }
       free_vnode(val);
       key_free(key);
       key = NULL;
-      text_item_span(sc, end, &a, &b);
       if (sc->s != dec_text)
         bad_rc = soft_error();
       else if (a == b)

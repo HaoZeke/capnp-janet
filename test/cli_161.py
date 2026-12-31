@@ -517,6 +517,23 @@ CASES += [
     ("text-quiet-string", "exact", QUIET_TEXT, b'"a"', None),
     ("text-quiet-list", "exact", QUIET_TEXT, b"[1]", None),
 ]
+# ParseListItems reports a parse error from the parser's best position,
+# 1 past the furthest token it looked at, to the end of the item.
+for _name, _text in [
+    ("colon", b"(u8: 1)"),
+    ("three-values", b"(u8 = 1 2 3)"),
+    ("name-name", b"(x y = 1)"),
+    ("negative", b"(u8 = 1 -2)"),
+    ("operator", b"(u8 = 1 -- 2)"),
+    ("string", b'(u8 = 1 "a" 3)'),
+    ("bytes", b'(u8 = 1 0x"ab" 3)'),
+    ("group", b"(u8 = 1 [2] 3)"),
+    ("float", b"(u8 = 1 1.5e-3 x)"),
+    ("comment", b"(u8 = 1 # c\n 2 3)"),
+    ("list-item", b"(ints = [1, 2 3 4])"),
+    ("nested", b"(child = (u8: 1))"),
+]:
+    CASES.append(("text-span-" + _name, "exact", ENCODE, _text, None))
 
 
 def run(argv, stdin):
