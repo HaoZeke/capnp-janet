@@ -154,31 +154,32 @@ typedef struct {
   char *name;
   char *json_name;
   char *disc_name;
+  /* Members are ordered to leave no padding: a struct of 248 bytes. */
   int is_group;
-  uint16_t code_order;
   uint32_t offset;
+  uint16_t code_order;
   uint16_t disc;
-  uint64_t def_bits;
   int has_def_val;
+  uint64_t def_bits;
   capnp_ptr_t def_val;
   capnp_ptr_t type_proto;
-  int has_type_proto;
   uint64_t group_id;
+  int has_type_proto;
   int json_flatten;
   char *flatten_prefix;
   disc_opts_t sub_disc;
   int json_data_mode; /* 0 array, 1 base64, 2 hex */
-  char *json_err; /* as in dyn_enum_val_t */
   /* The JSON annotations that JsonCodec checks against the field, in
    * the order of their first use. */
   uint8_t json_chk[4];
+  char *json_err; /* as in dyn_enum_val_t */
+  /* Set when the Text or Data default cannot be read. 1.6.1 reads that
+   * default each time it gets the field, so a get fails with it. */
+  char *get_err;
   uint8_t njson_chk;
   /* The union tag of the field is neither slot nor group. 1.6.1 loads
    * it, and Field::getType reaches KJ_UNREACHABLE on any use. */
   uint8_t no_type;
-  /* Set when the Text or Data default cannot be read. 1.6.1 reads that
-   * default each time it gets the field, so a get fails with it. */
-  char *get_err;
 } dyn_field_t;
 
 static const char k_unreachable[] = "Supposedly-unreachable branch executed.";
