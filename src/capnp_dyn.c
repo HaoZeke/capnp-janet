@@ -2211,6 +2211,66 @@ static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
   return capnp_get_u16(s, off, 0);
 }
 
+/* A validator read is not charged: 1.6.1 validates its unchecked copy.
+ * The counter, the pending amplification and the fault record are put
+ * back afterward. */
+typedef struct {
+  uint64_t left;
+  struct capnp_load_st load;
+} free_read_t;
+
+static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
+  r->left = d->msg.traversal_left;
+  r->load = *load_ids(d);
+}
+
+static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
+  d->msg.traversal_left = r->left;
+  *load_ids(d) = r->load;
+}
+
+/* validate(Type) for the type ids it names. A list is followed to its
+ * element type. Brand bindings are not checked here. */
+static int validate_type_kind(schema_walk_t *w, capnp_ptr_t typ) {
+  for (;;) {
+    uint16_t tw, expect;
+    if (typ.kind != CAPNP_PK_STRUCT)
+      return 0;
+    tw = schema_u16(&typ, 0);
+    if (tw == TY_LIST) {
+      free_read_t fr;
+      int rc;
+      free_read_begin(w->d, &fr);
+      rc = capnp_getp(&typ, 0, &typ);
+      free_read_end(w->d, &fr);
+      if (rc != CAPNP_OK)
+        return 0;
+      continue;
+    }
+    if (tw == TY_STRUCT)
+      expect = ND_STRUCT;
+    else if (tw == TY_ENUM)
+      expect = ND_ENUM;
+    else if (tw == TY_IFACE)
+      expect = ND_IFACE;
+    else
+      return 0;
+    return validate_type_id(w, capnp_get_u64(&typ, 8, 0), expect);
+  }
+}
+
+static int validate_field_kinds(schema_walk_t *w, const dyn_struct_t *st) {
+  uint32_t i;
+  int rc;
+  for (i = 0; i < st->nfields; i++) {
+    if (st->fields[i].is_group || !st->fields[i].has_type_proto)
+      continue;
+    rc = validate_type_kind(w, st->fields[i].type_proto);
+    if (rc)
+      return rc;
+  }
+  return 0;
+}
 
 
 struct brand_sib {
@@ -2724,6 +2784,11 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
         return 1;
       }
     }
+    rc = validate_type_id(w, capnp_get_u64(&m, 8, 0), ND_STRUCT);
+    if (!rc)
+      rc = validate_type_id(w, capnp_get_u64(&m, 16, 0), ND_STRUCT);
+    if (rc)
+      return rc;
   }
   return 0;
 }
@@ -2745,11 +2810,40 @@ static int consider_other(schema_walk_t *w, uint16_t which) {
     return 1;
   }
   /* Const type and value are structs. Annotation values stay unread. */
-  if (which == ND_CONST &&
-      (capnp_get_struct_ptr(w->node, 3, &slot) ||
-       capnp_get_struct_ptr(w->node, 4, &slot))) {
-    fault_text(w);
-    return 1;
+  if (which == ND_CONST) {
+    capnp_ptr_t val;
+    uint16_t tw, vw;
+    int rc;
+    if (capnp_get_struct_ptr(w->node, 3, &slot) ||
+        capnp_get_struct_ptr(w->node, 4, &val)) {
+      fault_text(w);
+      return 1;
+    }
+    rc = validate_type_kind(w, slot);
+    if (rc)
+      return rc;
+    tw = slot.kind == CAPNP_PK_STRUCT ? schema_u16(&slot, 0) : 0;
+    vw = val.kind == CAPNP_PK_STRUCT ? schema_u16(&val, 0) : 0;
+    if (tw <= TY_ANY && vw != tw) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; expected value.which() == "
+               "expectedValueType [%u == %u]; Value did not match type.; "
+               "(uint)value.which() = %u; (uint)expectedValueType = %u",
+               (unsigned)vw, (unsigned)tw, (unsigned)vw, (unsigned)tw);
+      return 1;
+    }
+  }
+  if (which == ND_ANN) {
+    free_read_t fr;
+    int rc;
+    free_read_begin(w->d, &fr);
+    rc = capnp_get_struct_ptr(w->node, 3, &slot);
+    free_read_end(w->d, &fr);
+    if (rc) {
+      fault_text(w);
+      return 1;
+    }
+    return validate_type_kind(w, slot);
   }
   return 0;
 }
@@ -2921,6 +3015,21 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
             drop_last_struct(d);
           else
             drop_last_enum(d);
+          kept = 0;
+        }
+      }
+      if (kept && which == ND_STRUCT) {
+        dyn_struct_t *ks = find_struct_id(d, id);
+        int kr = ks ? validate_field_kinds(&w, ks) : 0;
+        if (kr < 0) {
+          rc = -1;
+          goto done;
+        }
+        if (kr) {
+          if (live) {
+            note_reject(d, ks->name, id, err);
+            drop_last_struct(d);
+          }
           kept = 0;
         }
       }
