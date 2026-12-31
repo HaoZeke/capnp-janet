@@ -698,7 +698,10 @@ static int land_list(capnp_message_t *m, uint32_t seg, size_t start, int esize,
       amp_take(m, count);
       return charge(m, count);
     }
-    return charge(m, words);
+    if (charge(m, words))
+      return CAPNP_ERR_TRAVERSAL;
+    hold_take(m, words);
+    return CAPNP_OK;
   }
 }
 
@@ -1181,10 +1184,13 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     amp_add(m, count);
     return 0;
   }
+  /* As with a struct body, the copy's charge stays pending until the later
+   * read opens this list, or capnp_amp_rest spends it. */
   if (es == CAPNP_SZ_PTR) {
     if (sz_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es))
       return 1;
     *give += count;
+    hold_add(m, (uint64_t)count);
     return sz_push(m, st, oseg, (uint32_t)oword, count, 0, depth, 0, role);
   }
   if (es != CAPNP_SZ_COMPOSITE) {
@@ -1192,6 +1198,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
         sz_span(m, oseg, oword, words, CAPNP_FAULT_LIST_OOB, es))
       return 1;
     *give += words;
+    hold_add(m, (uint64_t)words);
     return 0;
   }
   if (sz_span(m, oseg, oword, (size_t)count + 1u, CAPNP_FAULT_LIST_OOB, es))

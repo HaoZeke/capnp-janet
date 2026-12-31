@@ -503,6 +503,21 @@ if command -v python3 >/dev/null; then
     "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
 fi
 
+# 1.6.1 copies each node with every object it reaches, read or not, and
+# spends the traversal limit on that copy. Each request's nodes share 1
+# object of 65536 words: an annotation value of each pointer kind and
+# list element size, an annotation list that is a bit list, or a display
+# name. 1.6.1 loads 127 nodes and fails 128 on the traversal limit.
+if command -v python3 >/dev/null; then
+  for c in struct comp void bit byte two four eight ptr text far ann-bits file-name; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write alias-$c-127 "$TMP/alias.bin"
+    "$BIN" load-time "$TMP/alias.bin" 1 >/dev/null
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write alias-$c-128 "$TMP/alias.bin"
+    "$BIN" json-trip "$TMP/alias.bin" S0 '{}' \
+      "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+  done
+fi
+
 # The id and name indexes take a seed per process. A hostile request
 # built against an unseeded hash must load within 4 times the time of a
 # plain request of the same size, plus 20 ms for timer noise. 1.6.1

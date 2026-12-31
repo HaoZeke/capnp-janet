@@ -1165,7 +1165,7 @@ hold_bytes 256
   done
 } >"$work/holdp17.capnp"
 reject "$work/holdp17.capnp" Hold '{"aaaaaaaaaaaaaaaaav":1}' \
-  "Exceeded message traversal limit.  See capnp::ReaderOptions.; fieldName = b"
+  "Exceeded message traversal limit.  See capnp::ReaderOptions.; fieldName = a"
 rm -f "$work/req.bin"
 
 # 15 flattened Wrap structs fail allocation 76.

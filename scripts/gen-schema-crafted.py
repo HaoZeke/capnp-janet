@@ -704,6 +704,86 @@ def generic_list_chain(levels, per, pad=0):
     return make
 
 
+ALIAS_WORDS = 65536
+
+
+def alias_object(m, at, kind):
+    # 1 object of about ALIAS_WORDS words at pointer word at.
+    n = ALIAS_WORDS
+    if kind == "struct":
+        m.struct(at, (n - 1, 0))
+    elif kind == "comp":
+        m.comp(at, 8, (n // 8, 0))
+    elif kind == "far":
+        pad = m.alloc(1)
+        m.lptr(pad, m.alloc(n), BYTE, 8 * n)
+        m.put(at, 2 | (pad << 3))
+    elif kind == "text":
+        t = m.alloc(n)
+        m.b[8 * t:8 * (t + n) - 1] = b"a" * (8 * n - 1)
+        m.lptr(at, t, BYTE, 8 * n)
+    else:
+        es, per = {"void": (VOID, 1), "bit": (BIT, 64), "byte": (BYTE, 8),
+                   "two": (TWO, 4), "four": (FOUR, 2), "eight": (EIGHT, 1),
+                   "ptr": (PTR, 1)}[kind]
+        m.lptr(at, m.alloc(0 if es == VOID else n), es, per * n)
+
+
+def alias_ann_value(kind, k):
+    # k structs share 1 annotation whose id no reader knows. Its value
+    # holds an alias_object that the loader does not read. 1.6.1 copies
+    # the object with each node, so 128 structs pass the traversal limit.
+    def make():
+        r = Req(k)
+        tag = None
+        for i in range(k):
+            s = r.node(i, 0xB000 + i, "z:S%d" % i, ND_STRUCT)
+            at = r.ptr(s, NODE, 2)
+            if tag is None:
+                (a,) = r.m.comp(at, 1, (1, 2))
+                r.m.put_at(a, 0, "Q", 0x5A5A5A5A5A5A5A5A)
+                v = r.m.struct(a + 1, VALUE)
+                alias_object(r.m, r.ptr(v, VALUE, 0), kind)
+                tag = a - 1
+            else:
+                r.m.lptr(at, tag, COMP, 3)
+        return r.bytes()
+    return make
+
+
+def alias_ann_bits(k):
+    # k structs whose annotation lists are 1 shared bit list of
+    # ALIAS_WORDS words. The loader's annotation read fails on the bit
+    # list and spends nothing.
+    def make():
+        r = Req(k)
+        t = r.m.alloc(ALIAS_WORDS)
+        for i in range(k):
+            s = r.node(i, 0xB000 + i, "z:S%d" % i, ND_STRUCT)
+            r.m.lptr(r.ptr(s, NODE, 2), t, BIT, 64 * ALIAS_WORDS)
+        return r.bytes()
+    return make
+
+
+def alias_file_name(k):
+    # k file nodes share 1 display name of ALIAS_WORDS words, which the
+    # loader reads only to check it.
+    def make():
+        r = Req(k)
+        n = ALIAS_WORDS
+        t = r.m.alloc(n)
+        r.m.b[8 * t:8 * (t + n) - 1] = b"a" * (8 * n - 1)
+        for i, s in enumerate(r.nodes):
+            r.m.put_at(s, 0, "Q", 0xB000 + i)
+            r.m.lptr(r.ptr(s, NODE, 0), t, BYTE, 8 * n)
+        return r.bytes()
+    return make
+
+
+ALIAS_KINDS = ("struct", "comp", "void", "bit", "byte", "two", "four",
+               "eight", "ptr", "text", "far")
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -792,6 +872,12 @@ LARGE = {
     "flood-names": flood_names(8000, True),
     "plain-names": flood_names(8000, False),
 }
+# 1.6.1 loads 127 nodes of each and fails 128 on the traversal limit.
+for _k in (127, 128):
+    for _kind in ALIAS_KINDS:
+        LARGE["alias-%s-%d" % (_kind, _k)] = alias_ann_value(_kind, _k)
+    LARGE["alias-ann-bits-%d" % _k] = alias_ann_bits(_k)
+    LARGE["alias-file-name-%d" % _k] = alias_file_name(_k)
 
 
 def main():
