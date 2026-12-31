@@ -592,8 +592,9 @@ static void check_super(const char *dir) {
       {"brand-fzero.bin", "BadIface", "()", 2, "[0 != nullptr]",
        "far pointer to unknown segment"},
       {"brand-depth-32.bin", "Later", "(x = 1)", 0, NULL, NULL},
-      {"brand-depth-32.bin", "BadIface", "()", 2, "nestingLimit > 0",
-       "too deeply-nested"},
+      /* SchemaLoader 1.6.1 over this request read with nestingLimit
+       * 1 << 30 loads both nodes. */
+      {"brand-depth-32.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388575.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388576.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388594.bin", "BadIface", "()", 1, NULL, NULL},

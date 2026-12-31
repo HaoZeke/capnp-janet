@@ -56,28 +56,21 @@ enum {
 #define JSON_FIELD_TYPE_ID 0xe31026e735d69ddfull
 #define JSON_CALL_TYPE_ID 0xa0d9f6eca1c93d48ull
 
-/* A limit of 64 stops a chain of 40 flattened Wrap structs.
- * Cap'n Proto 1.6.1 accepts that chain. 256 covers the walk.
+/* List levels of 1 type, and the nest of 1 type parsed from text.
+ * A Wrap chain is not bounded here.
  * JSON_MAX_DEPTH stays 64.
- * capnpc-c++ reads a CodeGeneratorRequest at the reader limit of 64.
- * brand-depth-32 and ann-nest21 report nestingLimit > 0.
+ * A value inside a schema node keeps the reader limit of 64, so
+ * ann-nest21 reports nestingLimit > 0.
  * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
-/* A flattened field type is walked at 512.
- * 15 flattened Wrap structs sit past the reader limit of 64.
- * 127 flattened Wrap structs load.
- * 128 report nestingLimit > 0, and Cap'n Proto 1.6.1 loads them.
- * A type on another field keeps that limit.
- * An interface brand and an annotation nest keep that limit.
- * A data message keeps the reader limit of 64. */
-#define SCHEMA_DEPTH_LIMIT 512
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
-/* Type bindings that 1 JSON handler walk may read.
+/* Type reads and handlers that 1 JSON handler walk may spend, on top of
+ * 1 for each word of the schema request.
  * Grow(T) with a field of type Grow(Box(T)) names a new brand at each step.
  * That walk has no last handler. Cap'n Proto 1.6.1 overflows its stack there.
- * A chain of 127 flattened Wrap structs reads 8128 bindings.
- * 1 field brand may copy 32768 bindings. */
+ * A flattened Wrap chain spends a fixed count for each step, and each step
+ * adds words to the request, so a longer chain brings a larger budget. */
 #define JSON_BIND_LIMIT 32768u
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
  * nesting limit: capnp encode still rejects the 65th group when message
@@ -89,9 +82,9 @@ static _Thread_local int value_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
 static int dyn_max_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
 /* Set only while `capnp eval -ojson` encodes. Convert keeps annotations. */
 static _Thread_local int drop_json_ann;
-/* Type bindings that clone_rtype may still copy. UINT32_MAX is no limit.
+/* Budget left in the JSON handler walk. UINT32_MAX is no limit.
  * A field of type Grow(Pair(T, T)) doubles its brand at each step.
- * The copy stops here, before the walk counts that brand. */
+ * The type read stops here, before the walk counts that brand. */
 static _Thread_local uint32_t bind_copies = UINT32_MAX;
 
 typedef struct {
@@ -238,6 +231,8 @@ struct capnp_dyn {
   uint32_t rcap;
   struct capnp_load_st load;
   dyn_gscope_t *gscopes;
+  /* capnp_msg_ptr_words of the request. Bounds type and brand nesting. */
+  uint64_t ptr_words;
 };
 
 /* Member sizes. 368 counts the error buffer and the load record. */
@@ -247,7 +242,8 @@ _Static_assert(sizeof(struct capnp_dyn) ==
                        sizeof(dyn_enum_t *) + sizeof(uint32_t) * 2 + 368 +
                        sizeof(char *) + sizeof(uint64_t) + sizeof(const char *) +
                        sizeof(size_t) + sizeof(dyn_reject_t *) +
-                       sizeof(uint32_t) * 2 + sizeof(dyn_gscope_t *),
+                       sizeof(uint32_t) * 2 + sizeof(dyn_gscope_t *) +
+                       sizeof(uint64_t),
                "loader allocation size");
 
 static int buf_add(buf_t *b, const char *s, size_t n) {
@@ -559,6 +555,126 @@ static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
 static int clone_rtype(const rtype_t *src, rtype_t *dst) {
   *dst = *src;
   return clone_brand_env(&src->brand, &dst->brand);
+}
+
+/* Handlers on a walk path, keyed by struct id and interned brand.
+ * A slot whose count falls to 0 stays and is reused by that key. */
+typedef struct {
+  uint64_t id;
+  const void *brand;
+  uint32_t count;
+  uint32_t used;
+} path_slot_t;
+
+/* The first PATH_SMALL keys stay in small, so a short walk allocates
+ * nothing. The first table has 4 slots for each of those keys. */
+#define PATH_SMALL 16u
+typedef struct {
+  path_slot_t *s;
+  uint32_t cap;
+  uint32_t n;
+  uint32_t nsmall;
+  path_slot_t small[PATH_SMALL];
+} path_set_t;
+
+static const void *path_key(const brand_env_t *b) {
+  return b && b->nscopes ? (const void *)b->scopes : NULL;
+}
+
+static uint32_t path_hash(uint64_t id, const void *key) {
+  uint64_t h = brand_mix(id, (uint64_t)(uintptr_t)key);
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ull;
+  h ^= h >> 29;
+  return (uint32_t)h;
+}
+
+static path_slot_t *path_find(const path_set_t *ps, uint64_t id,
+                              const void *key) {
+  uint32_t i;
+  if (!ps->cap) {
+    for (i = 0; i < ps->nsmall; i++) {
+      if (ps->small[i].id == id && ps->small[i].brand == key)
+        return (path_slot_t *)&ps->small[i];
+    }
+    return NULL;
+  }
+  for (i = path_hash(id, key) & (ps->cap - 1u);; i = (i + 1u) & (ps->cap - 1u)) {
+    path_slot_t *sl = &ps->s[i];
+    if (!sl->used)
+      return NULL;
+    if (sl->id == id && sl->brand == key)
+      return sl;
+  }
+}
+
+static int path_has(const path_set_t *ps, uint64_t id, const brand_env_t *b) {
+  const path_slot_t *sl = path_find(ps, id, path_key(b));
+  return sl && sl->count;
+}
+
+static void path_put(path_slot_t *s, uint32_t cap, const path_slot_t *v) {
+  uint32_t i;
+  for (i = path_hash(v->id, v->brand) & (cap - 1u); s[i].used;
+       i = (i + 1u) & (cap - 1u))
+    ;
+  s[i] = *v;
+}
+
+static int path_add(path_set_t *ps, uint64_t id, const brand_env_t *b) {
+  const void *key = path_key(b);
+  path_slot_t *sl = path_find(ps, id, key);
+  path_slot_t v;
+  if (sl) {
+    sl->count++;
+    return 0;
+  }
+  v.id = id;
+  v.brand = key;
+  v.count = 1;
+  v.used = 1;
+  if (!ps->cap && ps->nsmall < PATH_SMALL) {
+    ps->small[ps->nsmall++] = v;
+    return 0;
+  }
+  if ((ps->n + 1u) * 2u > ps->cap) {
+    uint32_t ncap = ps->cap ? ps->cap * 2u : PATH_SMALL * 4u, j;
+    path_slot_t *ns;
+    if (ps->cap > UINT32_MAX / 4u)
+      return -1;
+    ns = (path_slot_t *)calloc(ncap, sizeof(*ns));
+    if (!ns)
+      return -1;
+    if (!ps->cap) {
+      for (j = 0; j < ps->nsmall; j++)
+        path_put(ns, ncap, &ps->small[j]);
+      ps->n = ps->nsmall;
+    }
+    for (j = 0; j < ps->cap; j++) {
+      if (ps->s[j].used)
+        path_put(ns, ncap, &ps->s[j]);
+    }
+    free(ps->s);
+    ps->s = ns;
+    ps->cap = ncap;
+  }
+  path_put(ps->s, ps->cap, &v);
+  ps->n++;
+  return 0;
+}
+
+static void path_del(path_set_t *ps, uint64_t id, const brand_env_t *b) {
+  path_slot_t *sl = path_find(ps, id, path_key(b));
+  if (sl && sl->count)
+    sl->count--;
+}
+
+static void path_free(path_set_t *ps) {
+  free(ps->s);
+  ps->s = NULL;
+  ps->cap = 0;
+  ps->n = 0;
+  ps->nsmall = 0;
 }
 
 /* JsonCodec keys a handler by StructSchema, which is the node id plus the brand.
@@ -2107,8 +2223,7 @@ static int brand_flush(schema_walk_t *w, uint16_t *checks, int *nc, int mark) {
 }
 
 /* totalSize reads a composite element's pointers at the list nesting.
- * getStructElement stores one less. Those 2 levels per application stop
- * a brand while SchemaLoader still loads the node. */
+ * getStructElement stores one less. */
 static int walk_list_struct(const capnp_ptr_t *list, uint32_t index,
                             capnp_ptr_t *out) {
   int rc = capnp_list_get_struct(list, index, out);
@@ -2117,15 +2232,36 @@ static int walk_list_struct(const capnp_ptr_t *list, uint32_t index,
   return rc;
 }
 
+static void free_checks(uint16_t **p) { free(*p); }
+
+/* A pointer path that does not repeat a word nests 1 level per pointer
+ * word, so a type or a brand nests at most 1 level for each pointer word
+ * of the request. A SchemaLoader over a request read with no nesting
+ * limit loads any finite nest. Data and Text bodies add no depth. */
+static int schema_deep(const capnp_dyn_t *d) {
+  uint64_t n = d->ptr_words;
+  if (n < 512u)
+    return 512;
+  return n > (uint64_t)INT_MAX ? INT_MAX : (int)n;
+}
+
 /* One loop for a type and the brand it names. A single nested child
- * replaces the current object; a later sibling is saved and resumed. */
+ * replaces the current object; a later sibling is saved and resumed.
+ * Both stacks start at 66 entries and grow to schema_deep. Returns 0,
+ * 1 (schema), or -1 (alloc). */
 static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
   capnp_ptr_t scopes, binds, scope, binding, inner;
   uint32_t si = 0, bi = 0, n = 0, nb = 0;
-  int sp = 0, nc = 0, phase = 0, rc;
-  uint16_t checks[66];
+  int sp = 0, nc = 0, phase = 0, rc, scap = 0, ccap = 66;
+  int deep = schema_deep(w->d);
+  uint16_t local[66];
+  uint16_t *grown __attribute__((cleanup(free_checks))) = NULL;
+  uint16_t *checks = local;
   /* Only a brand with a later sibling needs this. A chain does not. */
   struct brand_sib *heap __attribute__((cleanup(free_sibs))) = NULL;
+
+  if (cur.depth_left < deep)
+    cur.depth_left = deep;
 
   for (;;) {
     if (phase == 9) {
@@ -2153,7 +2289,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         phase = 9;
         continue;
       }
-      if (depth > 64) {
+      if (depth > deep) {
         capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
         fault_text(w);
         return 1;
@@ -2209,7 +2345,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         phase = 9;
         continue;
       }
-      if (depth > 64) {
+      if (depth > deep) {
         capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
         fault_text(w);
         return 1;
@@ -2308,20 +2444,32 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
       }
       if (!more && si + 1 < n)
         more = 1;
-      if (nc >= 66 || (more && sp >= 66)) {
+      if (nc >= deep || (more && sp >= deep)) {
         capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
         fault_text(w);
         return 1;
       }
+      if (nc == ccap) {
+        int ncap = ccap > deep / 2 ? deep : ccap * 2;
+        uint16_t *nk = (uint16_t *)realloc(grown, (size_t)ncap * sizeof(*nk));
+        if (!nk)
+          return -1;
+        if (!grown)
+          memcpy(nk, local, sizeof(local));
+        grown = nk;
+        checks = nk;
+        ccap = ncap;
+      }
       if (more) {
         struct brand_sib *s;
-        if (!heap) {
-          heap = malloc(66 * sizeof *heap);
-          if (!heap) {
-            capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
-            fault_text(w);
-            return 1;
-          }
+        if (sp == scap) {
+          int ncap = !scap ? 66 : (scap > deep / 2 ? deep : scap * 2);
+          struct brand_sib *nh =
+              (struct brand_sib *)realloc(heap, (size_t)ncap * sizeof(*nh));
+          if (!nh)
+            return -1;
+          heap = nh;
+          scap = ncap;
         }
         s = &heap[sp++];
         s->scopes = scopes;
@@ -2518,11 +2666,6 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
       }
       if (brand.kind == CAPNP_PK_NULL)
         continue;
-      /* totalSize starts at the node's nesting. The brand pointer is
-       * already 3 follows below that. SchemaLoader accepts the node
-       * when that size walk does. */
-      if (w->node && brand.depth_left < w->node->depth_left)
-        brand.depth_left = w->node->depth_left;
       rc = validate_brand(w, &brand, 0);
       if (rc)
         return rc;
@@ -2604,60 +2747,6 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
-/* Field indexes that carry $Json.flatten, in list order.
- * The nested type itself is not read. 0 is ok, -1 is alloc. */
-static int collect_flat_fields(const capnp_ptr_t *node, uint32_t **out,
-                               uint32_t *nflat) {
-  capnp_ptr_t fields, f, anns, ann;
-  uint32_t i, n, j, na, cap = 0;
-  *out = NULL;
-  *nflat = 0;
-  if (!node || capnp_get_struct_list(node, 3, &fields) ||
-      fields.kind != CAPNP_PK_LIST)
-    return 0;
-  n = capnp_list_len(&fields);
-  for (i = 0; i < n; i++) {
-    int hit = 0;
-    uint32_t ncap;
-    uint32_t *p;
-    if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
-      continue;
-    if (capnp_getp(&f, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-      continue;
-    na = capnp_list_len(&anns);
-    for (j = 0; j < na; j++) {
-      if (capnp_list_getp(&anns, j, &ann) != CAPNP_OK)
-        continue;
-      if (capnp_get_u64(&ann, 0, 0) == JSON_FLATTEN_ANN_ID) {
-        hit = 1;
-        break;
-      }
-    }
-    if (!hit)
-      continue;
-    if (*nflat == cap) {
-      ncap = cap ? cap * 2u : 4u;
-      if (ncap < cap) {
-        free(*out);
-        *out = NULL;
-        *nflat = 0;
-        return -1;
-      }
-      p = (uint32_t *)realloc(*out, (size_t)ncap * sizeof(*p));
-      if (!p) {
-        free(*out);
-        *out = NULL;
-        *nflat = 0;
-        return -1;
-      }
-      *out = p;
-      cap = ncap;
-    }
-    (*out)[(*nflat)++] = i;
-  }
-  return 0;
-}
-
 /* The name check is not part of the size walk, so that read is given back.
  * A walk that has spent the limit leaves no words for the name. The name
  * is read on the counter from before the walk, and the walk's counter is
@@ -2736,29 +2825,16 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     w.node = &node;
     name_budget = d->msg.traversal_left;
     if (node.kind == CAPNP_PK_STRUCT) {
-      uint64_t budget = d->msg.traversal_left;
-      uint32_t *flat_idx = NULL;
-      uint32_t nflat = 0;
-      int flat_rc = 0;
-      /* The size walk starts from the counter saved before the annotation read.
-       * Field.type of a $Json.flatten field is walked at 512.
-       * A type nest on another field keeps the depth fault. */
-      if (which == ND_STRUCT)
-        flat_rc = collect_flat_fields(&node, &flat_idx, &nflat);
-      d->msg.traversal_left = budget;
+      /* Every Type and Brand is walked to a depth of 1 for each word of the
+       * message, as a SchemaLoader over a request read with no nesting limit
+       * loads it. A value keeps the reader limit of 64. */
       capnp_amp_clear(&d->msg);
       capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
-      if (flat_rc) {
-        free(flat_idx);
-        rc = -1;
-        goto done;
-      }
-      if (capnp_struct_pads_boost(&node, flat_idx, nflat, SCHEMA_DEPTH_LIMIT)) {
+      if (capnp_struct_pads_node(&node, schema_deep(d))) {
         fault_text(&w);
         rejected = 1;
       } else
         capnp_load_held(node.msg, 1);
-      free(flat_idx);
     }
     w.node_i = i;
     if (which == ND_STRUCT || which == ND_ENUM) {
@@ -2891,6 +2967,11 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
     return CAPNP_ERR_FRAMING;
   }
   d->nodes_list = nodes;
+  d->ptr_words = capnp_msg_ptr_words(&d->msg);
+  if (!d->ptr_words) {
+    capnp_dyn_free(d);
+    return CAPNP_ERR_ALLOC;
+  }
   rc = walk_schemas(d, 1, NULL, NULL, 0);
   if (rc) {
     capnp_dyn_free(d);
@@ -3107,10 +3188,13 @@ typedef struct {
   uint32_t ns, si, nb, bj, ti;
 } rs_frame_t;
 
-/* The size walk stops a type or a brand past SCHEMA_DEPTH_LIMIT. */
+/* 1 brand level reads a type, a brand, a scope list and a binding list,
+ * at least 4 pointer words when no word repeats. */
 static uint32_t rs_frame_max(const capnp_dyn_t *d) {
-  (void)d;
-  return SCHEMA_DEPTH_LIMIT;
+  uint64_t n = d->ptr_words / 4u;
+  if (n < 512u)
+    return 512u;
+  return n > UINT32_MAX / 2u ? UINT32_MAX / 2u : (uint32_t)n;
 }
 
 /* Reads the list levels and the kind of 1 type. 0 is a finished dest,
@@ -5248,15 +5332,15 @@ static void gather_pop(gather_fr_t *frs, uint32_t *nfr) {
   }
 }
 
-/* 1 when an ancestor frame has this struct id and this brand. */
-static int gather_on_path(const gather_fr_t *frs, uint32_t n, uint64_t id,
-                          const brand_env_t *brand) {
-  uint32_t i;
-  for (i = 0; i < n; i++) {
-    if (frs[i].st && frs[i].st->id == id && brand_same(&frs[i].brand, brand))
-      return 1;
-  }
-  return 0;
+/* Frames past state 0 are in ps, so 1 walk stays linear in its depth. */
+static void gather_leave(gather_fr_t *frs, uint32_t *nfr, path_set_t *ps) {
+  const gather_fr_t *fr;
+  if (!nfr || *nfr == 0)
+    return;
+  fr = &frs[*nfr - 1];
+  if (fr->state != 0 && fr->st)
+    path_del(ps, fr->st->id, &fr->brand);
+  gather_pop(frs, nfr);
 }
 
 static const char *gather_tag_name(const gather_fr_t *fr) {
@@ -5316,6 +5400,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
                               flat_json_list_t *out, int depth) {
   gather_fr_t *frs;
   uint32_t cap, nfr, fi;
+  path_set_t ps;
   int rc;
 
   if (depth > value_depth)
@@ -5330,6 +5415,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
     return -1;
   nfr = 0;
   rc = 0;
+  memset(&ps, 0, sizeof(ps));
   if (gather_push(&frs, &nfr, &cap, st, env, s, disc_override, union_decl_name,
                   prefix)) {
     free(frs);
@@ -5341,7 +5427,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
 
     if (fr->state == 2 || fr->state == 4) {
       if (fr->state == 4) {
-        gather_pop(frs, &nfr);
+        gather_leave(frs, &nfr, &ps);
         continue;
       }
       fr->i++;
@@ -5354,9 +5440,13 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         rc = -1;
         break;
       }
-      if (gather_on_path(frs, nfr - 1, fr->st->id, &fr->brand)) {
+      if (path_has(&ps, fr->st->id, &fr->brand)) {
         gather_pop(frs, &nfr);
         continue;
+      }
+      if (path_add(&ps, fr->st->id, &fr->brand)) {
+        rc = -1;
+        break;
       }
       /* A null root is a zeroed pointer, which is 1 empty struct. */
       sp = as_struct(&fr->s, &empty);
@@ -5553,12 +5643,13 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           }
         }
       }
-      gather_pop(frs, &nfr);
+      gather_leave(frs, &nfr, &ps);
     }
   }
   while (nfr > 0)
     gather_pop(frs, &nfr);
   free(frs);
+  path_free(&ps);
   return rc;
 }
 static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
@@ -6214,6 +6305,18 @@ struct flat_nm {
 };
 typedef struct flat_nm flat_nm_t;
 
+/* idx holds 1 more than the item index, and 0 for an empty slot.
+ * idx has at least 2 slots for each item once n passes FLAT_NM_SMALL, and
+ * a shorter list is searched in order. */
+#define FLAT_NM_SMALL 16u
+typedef struct flat_nms {
+  flat_nm_t *items;
+  uint32_t n;
+  uint32_t cap;
+  uint32_t *idx;
+  uint32_t icap;
+} flat_nms_t;
+
 typedef struct flat_cyc_node {
   dyn_struct_t *st;
   brand_env_t brand;
@@ -6223,18 +6326,14 @@ typedef struct flat_cyc_node {
   int state;
   /* Names recorded for this handler before it is stored.
    * Field i is recorded before field i + 1 is read. */
-  flat_nm_t *names;
-  uint32_t nnames;
-  uint32_t namecap;
+  flat_nms_t names;
   int names_ready;
   /* Discriminant values are a second table.
    * unionTagValues rejects a repeated value. */
-  flat_nm_t *tags;
-  uint32_t ntags;
-  uint32_t tagcap;
+  flat_nms_t tags;
 } flat_cyc_node_t;
 
-static void flat_nm_free(flat_nm_t *items, uint32_t n);
+static void flat_nms_free(flat_nms_t *s);
 
 static int cyc_grow(flat_cyc_node_t **arr, uint32_t *cap, uint32_t need) {
   uint32_t ncap;
@@ -6256,23 +6355,15 @@ static int cyc_grow(flat_cyc_node_t **arr, uint32_t *cap, uint32_t need) {
   return 0;
 }
 
-static int cyc_has(const flat_cyc_node_t *arr, uint32_t n, dyn_struct_t *st,
-                   const brand_env_t *brand) {
-  uint32_t i;
-  if (!st)
-    return 0;
-  for (i = 0; i < n; i++) {
-    if (arr[i].st && arr[i].st->id == st->id && brand_same(&arr[i].brand, brand))
-      return 1;
-  }
-  return 0;
-}
-
-/* Subtracts 1 for each type binding in the brand and for each list level.
- * A struct with no brand spends 0.
+/* Subtracts 1 for the handler, and 1 for each type binding in the brand
+ * and for each list level of that binding. A binding's own brand is
+ * interned and was spent when it was read.
  * 0 is ok, -1 is a spent budget. */
 static int brand_spend(const brand_env_t *env, uint32_t *left) {
   uint32_t i, j;
+  if (!*left)
+    return -1;
+  (*left)--;
   if (!env || !env->scopes)
     return 0;
   for (i = 0; i < env->nscopes; i++) {
@@ -6282,8 +6373,6 @@ static int brand_spend(const brand_env_t *env, uint32_t *left) {
       if (n > *left)
         return -1;
       *left -= n;
-      if (brand_spend(&b->brand, left))
-        return -1;
     }
   }
   return 0;
@@ -6295,16 +6384,12 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
     return;
   for (i = 0; i < n; i++) {
     free_brand_env(&arr[i].brand);
-    flat_nm_free(arr[i].names, arr[i].nnames);
-    flat_nm_free(arr[i].tags, arr[i].ntags);
-    arr[i].names = NULL;
-    arr[i].nnames = 0;
-    arr[i].tags = NULL;
-    arr[i].ntags = 0;
+    flat_nms_free(&arr[i].names);
+    flat_nms_free(&arr[i].tags);
   }
 }
 
-/* 0 on no edge, -1 on allocation failure, -3 on a brand past JSON_BIND_LIMIT.
+/* 0 on no edge, -1 on allocation failure, -3 on a brand past the walk budget.
  * immediate is 1 for a group or a flattened struct.
  * depend is 1 for a struct read after the handler is stored.
  * A flattened Json.Value is 1 annotated handler.
@@ -6333,10 +6418,8 @@ static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
   }
   if (!f->has_type_proto)
     return 0;
-  bind_copies = JSON_BIND_LIMIT;
   bad = resolve_field_type(d, f, env, &ft);
   spent = bind_copies == 0;
-  bind_copies = UINT32_MAX;
   if (bad)
     return spent ? -3 : -1;
   lists = ft.list_depth;
@@ -6416,14 +6499,15 @@ static const char *struct_display_name(const dyn_struct_t *st) {
 typedef struct flat_name_set {
   const dyn_struct_t *st;
   brand_env_t brand;
-  flat_nm_t *items;
-  uint32_t n;
+  flat_nms_t names;
 } flat_name_set_t;
 
 typedef struct flat_name_cache {
   flat_name_set_t *items;
   uint32_t n;
   uint32_t cap;
+  /* count is 1 more than the item index. */
+  path_set_t idx;
 } flat_name_cache_t;
 
 typedef struct name_frame {
@@ -6432,11 +6516,13 @@ typedef struct name_frame {
   struct name_frame *prev;
 } name_frame_t;
 
-static void flat_nm_free(flat_nm_t *items, uint32_t n) {
+static void flat_nms_free(flat_nms_t *s) {
   uint32_t i;
-  for (i = 0; i < n; i++)
-    free(items[i].name);
-  free(items);
+  for (i = 0; i < s->n; i++)
+    free(s->items[i].name);
+  free(s->items);
+  free(s->idx);
+  memset(s, 0, sizeof(*s));
 }
 
 static void flat_name_cache_free(flat_name_cache_t *c) {
@@ -6445,60 +6531,99 @@ static void flat_name_cache_free(flat_name_cache_t *c) {
     return;
   for (i = 0; i < c->n; i++) {
     free_brand_env(&c->items[i].brand);
-    flat_nm_free(c->items[i].items, c->items[i].n);
+    flat_nms_free(&c->items[i].names);
   }
   free(c->items);
   c->items = NULL;
   c->n = 0;
   c->cap = 0;
+  path_free(&c->idx);
 }
 
 static flat_name_set_t *flat_name_find(const flat_name_cache_t *c,
                                        const dyn_struct_t *st,
                                        const brand_env_t *brand) {
-  uint32_t i;
+  const path_slot_t *sl;
   if (!c || !st)
     return NULL;
-  for (i = 0; i < c->n; i++) {
-    if (c->items[i].st && c->items[i].st->id == st->id &&
-        brand_same(&c->items[i].brand, brand))
-      return (flat_name_set_t *)&c->items[i];
-  }
-  return NULL;
+  sl = path_find(&c->idx, st->id, path_key(brand));
+  if (!sl || !sl->count)
+    return NULL;
+  return (flat_name_set_t *)&c->items[sl->count - 1u];
 }
 
-static int flat_nm_find(const flat_nm_t *items, uint32_t n, const char *name) {
+static uint32_t flat_nm_hash(const char *name) {
+  uint32_t h = 2166136261u;
+  for (; *name; name++)
+    h = (h ^ (unsigned char)*name) * 16777619u;
+  return h;
+}
+
+static int flat_nm_find(const flat_nms_t *s, const char *name) {
   uint32_t i;
-  for (i = 0; i < n; i++) {
-    if (strcmp(items[i].name, name) == 0)
-      return (int)i;
+  if (!s->icap) {
+    for (i = 0; i < s->n; i++) {
+      if (strcmp(s->items[i].name, name) == 0)
+        return (int)i;
+    }
+    return -1;
+  }
+  for (i = flat_nm_hash(name) & (s->icap - 1u); s->idx[i];
+       i = (i + 1u) & (s->icap - 1u)) {
+    if (strcmp(s->items[s->idx[i] - 1u].name, name) == 0)
+      return (int)(s->idx[i] - 1u);
   }
   return -1;
 }
 
-static int flat_nm_push(flat_nm_t **items, uint32_t *n, uint32_t *cap,
-                        const char *name, int kind) {
+static void flat_nm_slot(flat_nms_t *s, uint32_t item) {
+  uint32_t i;
+  for (i = flat_nm_hash(s->items[item].name) & (s->icap - 1u); s->idx[i];
+       i = (i + 1u) & (s->icap - 1u))
+    ;
+  s->idx[i] = item + 1u;
+}
+
+static int flat_nm_push(flat_nms_t *s, const char *name, int kind) {
   size_t nb;
   char *copy;
-  if (*n == *cap) {
-    uint32_t ncap = *cap ? *cap * 2u : 8u;
+  if (s->n >= INT_MAX)
+    return -2;
+  if (s->n == s->cap) {
+    uint32_t ncap = s->cap ? s->cap * 2u : 8u;
     flat_nm_t *ni;
-    if (*cap > UINT32_MAX / 2u)
+    if (s->cap > UINT32_MAX / 2u)
       return -2;
-    ni = (flat_nm_t *)realloc(*items, (size_t)ncap * sizeof(*ni));
+    ni = (flat_nm_t *)realloc(s->items, (size_t)ncap * sizeof(*ni));
     if (!ni)
       return -2;
-    *items = ni;
-    *cap = ncap;
+    s->items = ni;
+    s->cap = ncap;
+  }
+  if (s->n >= FLAT_NM_SMALL && (s->n + 1u) * 2u > s->icap) {
+    uint32_t ncap = s->icap ? s->icap * 2u : FLAT_NM_SMALL * 4u, j;
+    uint32_t *ni;
+    if (s->icap > UINT32_MAX / 4u)
+      return -2;
+    ni = (uint32_t *)calloc(ncap, sizeof(*ni));
+    if (!ni)
+      return -2;
+    free(s->idx);
+    s->idx = ni;
+    s->icap = ncap;
+    for (j = 0; j < s->n; j++)
+      flat_nm_slot(s, j);
   }
   nb = strlen(name);
   copy = (char *)malloc(nb + 1u);
   if (!copy)
     return -2;
   memcpy(copy, name, nb + 1u);
-  (*items)[*n].name = copy;
-  (*items)[*n].kind = kind;
-  (*n)++;
+  s->items[s->n].name = copy;
+  s->items[s->n].kind = kind;
+  if (s->icap)
+    flat_nm_slot(s, s->n);
+  s->n++;
   return 0;
 }
 
@@ -6570,7 +6695,10 @@ static void flat_clash_err(capnp_dyn_t *d) {
                  "exclusive");
 }
 
+static _Thread_local int bind_reported;
+
 static void flat_bind_err(capnp_dyn_t *d, const dyn_struct_t *st) {
+  bind_reported = 1;
   flat_err_set(d, "too many generic type bindings for JSON; typeName = %s%s",
                struct_display_name(st), "",
                "too many generic type bindings for JSON");
@@ -6588,34 +6716,33 @@ static void flat_cycle_err(capnp_dyn_t *d, const dyn_struct_t *st) {
 
 /* 0 inserted. -1 the name is already present. -2 allocation failed.
  * An empty name is a name. */
-static int flat_nm_insert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
-                          uint32_t *cap, const char *name) {
+static int flat_nm_insert(capnp_dyn_t *d, flat_nms_t *s, const char *name) {
   if (!name)
     return 0;
-  if (flat_nm_find(*items, *n, name) >= 0) {
+  if (flat_nm_find(s, name) >= 0) {
     flat_row_err(d);
     return -1;
   }
-  return flat_nm_push(items, n, cap, name, 0);
+  return flat_nm_push(s, name, 0);
 }
 
 /* 0 upserted.
  * -1 reports a repeated name.
  * 2 union arms may share 1 name.
  * -2 reports allocation failure. */
-static int flat_nm_upsert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
-                          uint32_t *cap, const char *name, int kind) {
+static int flat_nm_upsert(capnp_dyn_t *d, flat_nms_t *s, const char *name,
+                          int kind) {
   int i;
   if (!name)
     return 0;
-  i = flat_nm_find(*items, *n, name);
+  i = flat_nm_find(s, name);
   if (i >= 0) {
-    if ((*items)[i].kind == 2 && kind == 2)
+    if (s->items[i].kind == 2 && kind == 2)
       return 0;
     flat_clash_err(d);
     return -1;
   }
-  return flat_nm_push(items, n, cap, name, kind);
+  return flat_nm_push(s, name, kind);
 }
 
 /* One dependency list. The next list sits above its caller. */
@@ -6651,16 +6778,17 @@ static int span_push(dep_span_t **spans, uint32_t *n, uint32_t *cap,
  * -2 reports allocation failure.
  * AnnotatedEnumHandler inserts 1 name per enumerant. */
 static int flat_enum_names(capnp_dyn_t *d, const dyn_enum_t *en) {
-  flat_nm_t *items = NULL;
-  uint32_t n = 0, cap = 0, i;
+  flat_nms_t items;
+  uint32_t i;
   int rc = 0;
   if (!en)
     return 0;
+  memset(&items, 0, sizeof(items));
   for (i = 0; rc == 0 && i < en->nvals; i++) {
     const char *nm = en->vals[i].json_name ? en->vals[i].json_name : "";
-    rc = flat_nm_insert(d, &items, &n, &cap, nm);
+    rc = flat_nm_insert(d, &items, nm);
   }
-  flat_nm_free(items, n);
+  flat_nms_free(&items);
   return rc;
 }
 
@@ -6712,18 +6840,18 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
  * JsonCodec inserts the tag and the value name before the fields.
  * An empty name is a name. */
 static int flat_open_names(capnp_dyn_t *d, const dyn_struct_t *st,
-                           flat_nm_t **items, uint32_t *n, uint32_t *cap) {
+                           flat_nms_t *items) {
   int rc;
   if (!st || !st->disc_opts.present)
     return 0;
   if (st->disc_opts.has_name) {
-    rc = flat_nm_insert(d, items, n, cap,
+    rc = flat_nm_insert(d, items,
                         st->disc_opts.name ? st->disc_opts.name : "");
     if (rc)
       return rc;
   }
   if (st->disc_opts.has_value_name) {
-    rc = flat_nm_insert(d, items, n, cap,
+    rc = flat_nm_insert(d, items,
                         st->disc_opts.value_name ? st->disc_opts.value_name
                                                  : "");
     if (rc)
@@ -6738,16 +6866,16 @@ static int flat_open_names(capnp_dyn_t *d, const dyn_struct_t *st,
  * The value table is separate from the field names.
  * A union arm records its value after its field names. */
 static int flat_note_disc(capnp_dyn_t *d, const dyn_field_t *f, int is_u,
-                          flat_nm_t **tags, uint32_t *nt, uint32_t *tc) {
+                          flat_nms_t *tags) {
   const char *dn;
   if (!is_u)
     return 0;
   dn = f && f->disc_name ? f->disc_name : "";
-  if (flat_nm_find(*tags, *nt, dn) >= 0) {
+  if (flat_nm_find(tags, dn) >= 0) {
     flat_row_err(d);
     return -1;
   }
-  return flat_nm_push(tags, nt, tc, dn, 0);
+  return flat_nm_push(tags, dn, 0);
 }
 
 /* 0 when this field is recorded.
@@ -6760,8 +6888,7 @@ static int flat_note_disc(capnp_dyn_t *d, const dyn_field_t *f, int is_u,
 static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
                           const brand_env_t *brand, flat_name_cache_t *cache,
                           name_frame_t *stack, const dyn_field_t *f,
-                          flat_nm_t **items, uint32_t *n, uint32_t *cap,
-                          flat_nm_t **tags, uint32_t *ntags, uint32_t *tagcap) {
+                          flat_nms_t *items, flat_nms_t *tags) {
   int is_u;
   if (!f)
     return 0;
@@ -6816,14 +6943,14 @@ static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
       free_brand_env(&child_brand);
       return -2;
     }
-    for (k = 0; k < got->n; k++) {
-      char *full = flat_prefixed(f->flatten_prefix, got->items[k].name);
+    for (k = 0; k < got->names.n; k++) {
+      char *full = flat_prefixed(f->flatten_prefix, got->names.items[k].name);
       int ur;
       if (!full) {
         free_brand_env(&child_brand);
         return -2;
       }
-      ur = flat_nm_upsert(d, items, n, cap, full, kind);
+      ur = flat_nm_upsert(d, items, full, kind);
       free(full);
       if (ur) {
         free_brand_env(&child_brand);
@@ -6831,21 +6958,20 @@ static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
       }
     }
     free_brand_env(&child_brand);
-    return flat_note_disc(d, f, is_u, tags, ntags, tagcap);
+    return flat_note_disc(d, f, is_u, tags);
   }
   if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name)) {
-    int ir = flat_nm_insert(d, items, n, cap, json_out_name(f));
+    int ir = flat_nm_insert(d, items, json_out_name(f));
     if (ir)
       return ir;
   }
-  return flat_note_disc(d, f, is_u, tags, ntags, tagcap);
+  return flat_note_disc(d, f, is_u, tags);
 }
 
 /* The finished name list moves into the cache.
  * On failure the caller still owns the list. */
 static int flat_name_store(flat_name_cache_t *cache, const dyn_struct_t *st,
-                           const brand_env_t *brand, flat_nm_t **items,
-                           uint32_t *n) {
+                           const brand_env_t *brand, flat_nms_t *items) {
   flat_name_set_t *slot;
   if (cache->n == cache->cap) {
     uint32_t ncap = cache->cap ? cache->cap * 2u : 8u;
@@ -6863,11 +6989,14 @@ static int flat_name_store(flat_name_cache_t *cache, const dyn_struct_t *st,
   slot->st = st;
   if (clone_brand_env(brand, &slot->brand))
     return -2;
-  slot->items = *items;
-  slot->n = *n;
+  if (path_add(&cache->idx, st->id, brand)) {
+    free_brand_env(&slot->brand);
+    return -2;
+  }
+  path_find(&cache->idx, st->id, path_key(brand))->count = cache->n + 1u;
+  slot->names = *items;
   cache->n++;
-  *items = NULL;
-  *n = 0;
+  memset(items, 0, sizeof(*items));
   return 0;
 }
 
@@ -6889,9 +7018,8 @@ static int flat_struct_require(capnp_dyn_t *d, const dyn_struct_t *st,
 static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
                             const brand_env_t *brand, flat_name_cache_t *cache,
                             name_frame_t *stack) {
-  flat_nm_t *items = NULL;
-  flat_nm_t *tags = NULL;
-  uint32_t n = 0, cap = 0, nt = 0, tc = 0, i;
+  flat_nms_t items, tags;
+  uint32_t i;
   name_frame_t frame;
   name_frame_t *p;
   int rc = 0;
@@ -6907,16 +7035,17 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
   frame.st = st;
   frame.brand = brand;
   frame.prev = stack;
+  memset(&items, 0, sizeof(items));
+  memset(&tags, 0, sizeof(tags));
 
-  rc = flat_open_names(d, st, &items, &n, &cap);
+  rc = flat_open_names(d, st, &items);
   for (i = 0; !rc && i < st->nfields; i++)
     rc = flat_add_field(d, st, brand, cache, &frame, &st->fields[i], &items,
-                        &n, &cap, &tags, &nt, &tc);
+                        &tags);
   if (!rc)
-    rc = flat_name_store(cache, st, brand, &items, &n);
-  if (items)
-    flat_nm_free(items, n);
-  flat_nm_free(tags, nt);
+    rc = flat_name_store(cache, st, brand, &items);
+  flat_nms_free(&items);
+  flat_nms_free(&tags);
   return rc;
 }
 
@@ -6931,20 +7060,19 @@ static int flat_note_field(capnp_dyn_t *d, flat_cyc_node_t *fr,
   frame.brand = &fr->brand;
   frame.prev = NULL;
   return flat_add_field(d, fr->st, &fr->brand, cache, &frame,
-                        &fr->st->fields[fr->i], &fr->names, &fr->nnames,
-                        &fr->namecap, &fr->tags, &fr->ntags, &fr->tagcap);
+                        &fr->st->fields[fr->i], &fr->names, &fr->tags);
 }
 
-static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
-                           const brand_env_t *root_brand) {
+static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
+                                const brand_env_t *root_brand) {
   flat_cyc_node_t *stack = NULL, *done = NULL, *queue = NULL;
   dep_span_t *spans = NULL;
   dyn_enum_t **edone = NULL;
   flat_name_cache_t ncache;
+  path_set_t dset, sset;
   uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0;
   uint32_t nspan = 0, spancap = 0, nedone = 0, edcap = 0;
   uint32_t child_base = 0;
-  uint32_t binds_left = JSON_BIND_LIMIT;
   dyn_struct_t *hit = NULL;
   int json_value_annotated = 0;
   int walking_dep = 0;
@@ -6952,6 +7080,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   int rc = 0;
 
   memset(&ncache, 0, sizeof(ncache));
+  memset(&dset, 0, sizeof(dset));
+  memset(&sset, 0, sizeof(sset));
 
   if (!d || !root)
     return 0;
@@ -7055,7 +7185,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         free_brand_env(&item.brand);
         continue;
       }
-      if (!item.st || cyc_has(done, ndone, item.st, &item.brand)) {
+      if (!item.st || (item.st && path_has(&dset, item.st->id, &item.brand))) {
         free_brand_env(&item.brand);
         continue;
       }
@@ -7068,17 +7198,21 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
     }
     fr = &stack[nfr - 1];
     if (fr->state == 0) {
-      if (!fr->st || cyc_has(done, ndone, fr->st, &fr->brand)) {
+      if (!fr->st || path_has(&dset, fr->st->id, &fr->brand)) {
         free_brand_env(&fr->brand);
         memset(fr, 0, sizeof(*fr));
         nfr--;
         continue;
       }
-      if (nfr > 1 && cyc_has(stack, nfr - 1, fr->st, &fr->brand)) {
+      if (nfr > 1 && path_has(&sset, fr->st->id, &fr->brand)) {
         hit = fr->st;
         break;
       }
-      if (brand_spend(&fr->brand, &binds_left)) {
+      if (path_add(&sset, fr->st->id, &fr->brand)) {
+        rc = -2;
+        break;
+      }
+      if (brand_spend(&fr->brand, &bind_copies)) {
         flat_bind_err(d, fr->st);
         rc = -1;
         break;
@@ -7086,8 +7220,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
       fr->i = 0;
       fr->state = 1;
       if (!fr->names_ready) {
-        int ar = flat_open_names(d, fr->st, &fr->names, &fr->nnames,
-                                 &fr->namecap);
+        int ar = flat_open_names(d, fr->st, &fr->names);
         fr->names_ready = 1;
         if (ar) {
           rc = ar;
@@ -7141,7 +7274,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           /* A struct already in the queue can belong to a later sibling.
            * handleByAnnotation still runs this nested copy first.
            * A finished handler is the only copy that is skipped. */
-          if (!cyc_has(done, ndone, sub, &edge)) {
+          if (!path_has(&dset, sub->id, &edge)) {
             if (cyc_grow(&queue, &qcap, nq + 1u)) {
               free_brand_env(&edge);
               rc = -2;
@@ -7164,12 +7297,12 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           break;
         }
         if (immediate && sub) {
-          if (cyc_has(stack, nfr, sub, &edge)) {
+          if (path_has(&sset, sub->id, &edge)) {
             free_brand_env(&edge);
             hit = sub;
             break;
           }
-          if (!cyc_has(done, ndone, sub, &edge)) {
+          if (!path_has(&dset, sub->id, &edge)) {
             if (cyc_grow(&stack, &scap, nfr + 1u)) {
               free_brand_env(&edge);
               rc = -2;
@@ -7203,13 +7336,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
       if (pushed)
         continue;
       if (!flat_name_find(&ncache, fr->st, &fr->brand)) {
-        int sr = flat_name_store(&ncache, fr->st, &fr->brand, &fr->names,
-                                 &fr->nnames);
+        int sr = flat_name_store(&ncache, fr->st, &fr->brand, &fr->names);
         if (sr) {
           rc = sr;
           break;
         }
-        fr->namecap = 0;
       }
       {
         int nr = flat_struct_require(d, fr->st, &fr->brand, &ncache);
@@ -7223,10 +7354,12 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
        * The List(Value) dependency then reports the handler conflict. */
       if (fr->st && fr->st->id == JSON_VALUE_TYPE_ID && nfr > 1)
         json_value_annotated = 1;
-      if (cyc_grow(&done, &dcap, ndone + 1u)) {
+      if (cyc_grow(&done, &dcap, ndone + 1u) ||
+          path_add(&dset, fr->st->id, &fr->brand)) {
         rc = -2;
         break;
       }
+      path_del(&sset, fr->st->id, &fr->brand);
       done[ndone] = *fr;
       memset(fr, 0, sizeof(*fr));
       ndone++;
@@ -7235,6 +7368,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   }
   if (hit && !rc) {
     flat_cycle_err(d, hit);
+    rc = -1;
+  }
+  /* A type read of the struct on top spent the budget. */
+  if (rc && bind_copies == 0 && !bind_reported && nfr && stack[nfr - 1].st) {
+    flat_bind_err(d, stack[nfr - 1].st);
     rc = -1;
   }
   cyc_free_nodes(stack, nfr);
@@ -7246,6 +7384,32 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   free(spans);
   free(edone);
   flat_name_cache_free(&ncache);
+  path_free(&dset);
+  path_free(&sset);
+  return rc;
+}
+
+/* Every type read and every handler of 1 walk spends from a budget of
+ * JSON_BIND_LIMIT plus 1 for each pointer word of the schema request. A type read
+ * that finds the budget spent fails the walk, and is reported against the
+ * root. */
+static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
+                           const brand_env_t *root_brand) {
+  uint64_t words;
+  int rc;
+  if (!d || !root)
+    return 0;
+  words = d->ptr_words;
+  if (words > UINT32_MAX - 1u - JSON_BIND_LIMIT)
+    words = UINT32_MAX - 1u - JSON_BIND_LIMIT;
+  bind_copies = JSON_BIND_LIMIT + (uint32_t)words;
+  bind_reported = 0;
+  rc = flat_json_cycle_walk(d, root, root_brand);
+  if (rc && bind_copies == 0 && !bind_reported) {
+    flat_bind_err(d, root);
+    rc = -1;
+  }
+  bind_copies = UINT32_MAX;
   return rc;
 }
 
@@ -10608,6 +10772,79 @@ static int mark_union_seen(union_seen_set_t *us, const capnp_bptr_t *body,
   return 0;
 }
 
+/* Claim frames that matched a key during 1 field entry. The flattened
+ * graph is acyclic by the time a value is decoded, so a match does not
+ * depend on the path above the frame. */
+typedef struct {
+  uint64_t id;
+  const void *brand, *key, *disc, *udecl;
+} claim_hit_t;
+
+typedef struct {
+  claim_hit_t *s;
+  uint32_t cap;
+  uint32_t n;
+} claim_memo_t;
+
+static uint32_t claim_hash(const claim_hit_t *h) {
+  uint64_t x = brand_mix(h->id, (uint64_t)(uintptr_t)h->brand);
+  x = brand_mix(x, (uint64_t)(uintptr_t)h->key);
+  x = brand_mix(x, (uint64_t)(uintptr_t)h->disc);
+  x = brand_mix(x, (uint64_t)(uintptr_t)h->udecl);
+  x ^= x >> 33;
+  x *= 0xc4ceb9fe1a85ec53ull;
+  x ^= x >> 29;
+  return (uint32_t)x;
+}
+
+static int claim_hit_eq(const claim_hit_t *a, const claim_hit_t *b) {
+  return a->id == b->id && a->brand == b->brand && a->key == b->key &&
+         a->disc == b->disc && a->udecl == b->udecl;
+}
+
+static int claim_memo_has(const claim_memo_t *m, const claim_hit_t *h) {
+  uint32_t i;
+  if (!m || !m->cap)
+    return 0;
+  for (i = claim_hash(h) & (m->cap - 1u); m->s[i].key;
+       i = (i + 1u) & (m->cap - 1u)) {
+    if (claim_hit_eq(&m->s[i], h))
+      return 1;
+  }
+  return 0;
+}
+
+static void claim_memo_put(claim_hit_t *s, uint32_t cap, const claim_hit_t *h) {
+  uint32_t i;
+  for (i = claim_hash(h) & (cap - 1u); s[i].key; i = (i + 1u) & (cap - 1u))
+    ;
+  s[i] = *h;
+}
+
+/* A failed insert only loses the shortcut. */
+static void claim_memo_add(claim_memo_t *m, const claim_hit_t *h) {
+  if (!m || !h->key || claim_memo_has(m, h))
+    return;
+  if ((m->n + 1u) * 2u > m->cap) {
+    uint32_t ncap = m->cap ? m->cap * 2u : 16u, j;
+    claim_hit_t *ns;
+    if (m->cap > UINT32_MAX / 4u)
+      return;
+    ns = (claim_hit_t *)calloc(ncap, sizeof(*ns));
+    if (!ns)
+      return;
+    for (j = 0; j < m->cap; j++) {
+      if (m->s[j].key)
+        claim_memo_put(ns, ncap, &m->s[j]);
+    }
+    free(m->s);
+    m->s = ns;
+    m->cap = ncap;
+  }
+  claim_memo_put(m->s, m->cap, h);
+  m->n++;
+}
+
 typedef struct flat_claim_fr {
   const dyn_struct_t *st;
   const disc_opts_t *disc_override;
@@ -10619,14 +10856,14 @@ typedef struct flat_claim_fr {
   int state;
 } flat_claim_fr_t;
 
-static int claim_path_has(const flat_claim_fr_t *frs, uint32_t n, uint64_t id,
-                          const brand_env_t *brand) {
-  uint32_t i;
-  for (i = 0; i < n; i++) {
-    if (frs[i].st && frs[i].st->id == id && brand_same(&frs[i].brand, brand))
-      return 1;
-  }
-  return 0;
+static claim_hit_t claim_hit_of(const flat_claim_fr_t *fr) {
+  claim_hit_t h;
+  h.id = fr->st ? fr->st->id : 0;
+  h.brand = path_key(&fr->brand);
+  h.key = fr->key;
+  h.disc = fr->disc_override;
+  h.udecl = fr->union_decl_name;
+  return h;
 }
 
 static int claim_grow(flat_claim_fr_t **frs, uint32_t *cap) {
@@ -10662,8 +10899,15 @@ static const disc_opts_t *flat_disc_src(const dyn_struct_t *st,
 
 /* 1 means the walk is finished. 0 means the parent frame resumes. */
 static int flat_claim_leave(flat_claim_fr_t *frs, uint32_t *nfr, uint32_t *nseen,
-                            int *child_ok, int ok, int *result) {
+                            path_set_t *ps, claim_memo_t *memo, int *child_ok,
+                            int ok, int *result) {
   if (*nfr > 0) {
+    if (ok && frs[*nfr - 1].st) {
+      claim_hit_t h = claim_hit_of(&frs[*nfr - 1]);
+      claim_memo_add(memo, &h);
+    }
+    if (frs[*nfr - 1].st)
+      path_del(ps, frs[*nfr - 1].st->id, &frs[*nfr - 1].brand);
     free_brand_env(&frs[*nfr - 1].brand);
     (*nfr)--;
   }
@@ -10689,8 +10933,9 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
                                   const disc_opts_t *disc_override,
                                   const char *union_decl_name, const char *key,
                                   int *needs_union_tag, const brand_env_t *brand,
-                                  int depth) {
+                                  int depth, claim_memo_t *memo) {
   flat_claim_fr_t *frs;
+  path_set_t ps;
   uint32_t cap, nfr, nseen;
   int child_ok, result;
 
@@ -10700,6 +10945,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
   frs = (flat_claim_fr_t *)calloc(cap, sizeof(*frs));
   if (!frs)
     return 0;
+  memset(&ps, 0, sizeof(ps));
   if (clone_brand_env(brand, &frs[0].brand)) {
     free(frs);
     return 0;
@@ -10721,7 +10967,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       if (child_ok) {
         if (fr->in_union && nfr == 1 && needs_union_tag)
           *needs_union_tag = 1;
-        if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+        if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
           break;
         continue;
       }
@@ -10729,7 +10975,19 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       fr->state = 1;
     }
     if (fr->state == 0) {
-      if (!fr->st || claim_path_has(frs, nseen, fr->st->id, &fr->brand)) {
+      /* The first frame still reads its fields, which may report that the
+       * key needs the union tag. */
+      if (nfr > 1 && fr->st) {
+        claim_hit_t h = claim_hit_of(fr);
+        if (claim_memo_has(memo, &h)) {
+          free_brand_env(&fr->brand);
+          nfr--;
+          child_ok = 1;
+          frs[nfr - 1].state = 2;
+          continue;
+        }
+      }
+      if (!fr->st || path_has(&ps, fr->st->id, &fr->brand)) {
         free_brand_env(&fr->brand);
         nfr--;
         child_ok = 0;
@@ -10737,6 +10995,12 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
           break;
         frs[nfr - 1].state = 2;
         continue;
+      }
+      if (path_add(&ps, fr->st->id, &fr->brand)) {
+        claim_release(frs, nfr);
+        free(frs);
+        path_free(&ps);
+        return 0;
       }
       nseen++;
       src = flat_disc_src(fr->st, fr->disc_override);
@@ -10746,14 +11010,14 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         else if (fr->union_decl_name && fr->union_decl_name[0])
           tag_name = fr->union_decl_name;
         if (tag_name && strcmp(fr->key, tag_name) == 0) {
-          if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+          if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
             break;
           continue;
         }
         if (src->has_value_name && strcmp(fr->key, src->value_name) == 0) {
           if (nfr == 1 && needs_union_tag)
             *needs_union_tag = 1;
-          if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+          if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
             break;
           continue;
         }
@@ -10792,11 +11056,12 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
             }
           }
           if (sub_st && have_brand &&
-              !claim_path_has(frs, nseen, sub_st->id, &sub_brand)) {
+              !path_has(&ps, sub_st->id, &sub_brand)) {
             if (nfr >= cap && claim_grow(&frs, &cap)) {
               free_brand_env(&sub_brand);
               claim_release(frs, nfr);
               free(frs);
+              path_free(&ps);
               return 0;
             }
             fr = &frs[nfr - 1];
@@ -10816,7 +11081,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         }
       } else if (!(in_union && src && src->present && src->has_value_name) &&
                  strcmp(fr->key, f->json_name) == 0) {
-        if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+        if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
           break;
         break;
       }
@@ -10826,12 +11091,13 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       break;
     fr = &frs[nfr - 1];
     if (fr->state == 1 && fr->i >= fr->st->nfields) {
-      if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 0, &result))
+      if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 0, &result))
         break;
     }
   }
   claim_release(frs, nfr);
   free(frs);
+  path_free(&ps);
   return result;
 }
 
@@ -10927,6 +11193,7 @@ static int decode_json_field_entry(
     const char *key, const vnode_t *val, const capnp_bptr_t *body,
     union_seen_set_t *unions_seen, int depth) {
   flat_held_t *held = NULL;
+  claim_memo_t memo;
   dyn_struct_t view;
   capnp_bptr_t slot;
   uint32_t i;
@@ -10934,6 +11201,7 @@ static int decode_json_field_entry(
   const char *tag_name;
   int result;
 
+  memset(&memo, 0, sizeof(memo));
 decode_field_again:
   tag_name = NULL;
   if (depth > value_depth) {
@@ -11044,7 +11312,7 @@ decode_field_again:
       dyn_struct_t *g = find_struct_id(d, f->group_id);
       int needs_tag = 0;
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
-                                      &needs_tag, env, depth + 1)) {
+                                      &needs_tag, env, depth + 1, &memo)) {
         /* A flattened group adds 0 steps. It stays in the parent JSON object. */
         view = group_view(g, st);
         st = &view;
@@ -11063,7 +11331,7 @@ decode_field_again:
       }
       cs = find_struct_id(d, ft.type_id);
       if (cs && schema_claims_flat_key(d, cs, NULL, NULL, sub_key, &needs_tag,
-                                       &ft.brand, depth + 1)) {
+                                       &ft.brand, depth + 1, &memo)) {
         capnp_bptr_t child;
         if (ensure_flattened_struct_slot(st, f, cs, body, &child)) {
           free_rtype(&ft);
@@ -11103,7 +11371,7 @@ decode_field_again:
     if (f->is_group) {
       dyn_struct_t *g = find_struct_id(d, f->group_id);
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
-                                      NULL, env, depth + 1))
+                                      NULL, env, depth + 1, &memo))
         claims = 1;
     } else {
       rtype_t ft;
@@ -11111,7 +11379,7 @@ decode_field_again:
         dyn_struct_t *cs = find_struct_id(d, ft.type_id);
         if (cs &&
             schema_claims_flat_key(d, cs, NULL, NULL, sub_key, NULL, &ft.brand,
-                                   depth + 1))
+                                   depth + 1, &memo))
           claims = 1;
         free_rtype(&ft);
       }
@@ -11192,6 +11460,7 @@ decode_field_again:
   result = 1;
 decode_field_out:
   free_flat_held(held);
+  free(memo.s);
   return result;
 }
 
@@ -12032,7 +12301,7 @@ static int format_ev(capnp_dyn_t *d, const ev_t *ev, int json, int pretty,
     st = find_struct_id(d, ev->rt.type_id);
     if (!st)
       return CAPNP_ERR_KIND;
-    /* JSON decode and encode stop at JSON_BIND_LIMIT before they write.
+    /* JSON decode and encode stop on the walk budget before they write.
      * eval -ojson uses that same walk. 20 nested Twice values would
      * otherwise copy each larger brand. */
     {

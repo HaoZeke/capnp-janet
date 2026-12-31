@@ -3,6 +3,7 @@
 #include <capnp-janet/capnp_message.h>
 #include <capnp-janet/capnp_pointer.h>
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -824,8 +825,17 @@ static int resolve_ptr(capnp_message_t *m, uint32_t seg, size_t word, int depth,
  * pointers at `word`. mode 1 is a composite list: `tag` is the list tag,
  * and `word` walks that element's pointer section. The tag on the wire
  * supplies the element size when the run ends. `depth` carries the
- * nesting limit. The stack holds 512 frames. */
-enum { PAD_ROLE_NODE = 1, PAD_ROLE_FIELDS = 2 };
+ * nesting limit. The stack holds 512 frames, or 1 frame for each word of
+ * the message when a type or a brand is walked. A role names the schema
+ * list or struct a frame walks, so the walk can find those pointers. */
+enum {
+  PAD_ROLE_NODE = 1,
+  PAD_ROLE_FIELDS,
+  PAD_ROLE_METHODS,
+  PAD_ROLE_SUPERS,
+  PAD_ROLE_ANNS,
+  PAD_ROLE_ENUMS
+};
 
 struct pad_fr {
   uint32_t word;
@@ -840,9 +850,16 @@ struct pad_fr {
 };
 
 struct pad_boost {
-  const uint32_t *idx;
-  uint32_t n;
+  uint16_t which;
   int depth;
+};
+
+struct pad_stk {
+  struct pad_fr *fr;
+  int sp;
+  int cap;
+  int max;
+  int heap;
 };
 
 static int copy_on(const capnp_message_t *m) {
@@ -923,7 +940,7 @@ static void pads_add(capnp_message_t *m, uint64_t n) {
   m->traversal_left += n;
 }
 __attribute__((noinline, optimize("Os"))) static int
-sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
+sz_push(capnp_message_t *m, struct pad_stk *st, uint32_t seg,
         uint32_t word, uint32_t left, uint32_t tag, int depth, int mode,
         uint8_t role) {
   if (!left)
@@ -931,11 +948,29 @@ sz_push(capnp_message_t *m, struct pad_fr *fr, int *sp, uint32_t seg,
   /* 512 covers a schema type nested past the data limit of 64.
    * Schema nodes use this walk.
    * A data message keeps depth 64. */
-  if (*sp >= 512)
+  if (st->sp >= st->max)
     { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
     return 1;
   }
-  fr[(*sp)++] =
+  if (st->sp >= st->cap) {
+    int ncap = st->cap > st->max / 2 ? st->max : st->cap * 2;
+    struct pad_fr *nf;
+    if (st->heap)
+      nf = (struct pad_fr *)realloc(st->fr, (size_t)ncap * sizeof(*nf));
+    else {
+      nf = (struct pad_fr *)malloc((size_t)ncap * sizeof(*nf));
+      if (nf)
+        memcpy(nf, st->fr, (size_t)st->sp * sizeof(*nf));
+    }
+    if (!nf)
+      { fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+      return 1;
+    }
+    st->fr = nf;
+    st->cap = ncap;
+    st->heap = 1;
+  }
+  st->fr[st->sp++] =
       (struct pad_fr){word, left, tag, depth, seg, mode, 0, 0, role};
   return 0;
 }
@@ -1015,7 +1050,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
 }
 __attribute__((noinline, optimize("Os"))) static int
 sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
-                  int depth, uint64_t *give, struct pad_fr *fr, int *sp,
+                  int depth, uint64_t *give, struct pad_stk *st,
                   uint8_t role) {
   uint64_t tag, tword, actual;
   uint32_t oseg, count, elems, step;
@@ -1044,7 +1079,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     hold_add(m, (uint64_t)words);
     if (!pw || oword > SIZE_MAX - dw)
       return pw ? 1 : 0;
-    return sz_push(m, fr, sp, oseg, (uint32_t)(oword + dw), pw, 0, depth, 0,
+    return sz_push(m, st, oseg, (uint32_t)(oword + dw), pw, 0, depth, 0,
                    role);
   }
   if (kind != CAPNP_WK_LIST) {
@@ -1064,7 +1099,7 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     if (sz_span(m, oseg, oword, count, CAPNP_FAULT_LIST_OOB, es))
       return 1;
     *give += count;
-    return sz_push(m, fr, sp, oseg, (uint32_t)oword, count, 0, depth, 0, role);
+    return sz_push(m, st, oseg, (uint32_t)oword, count, 0, depth, 0, role);
   }
   if (es != CAPNP_SZ_COMPOSITE) {
     if (list_body_words(es, count, &words) ||
@@ -1101,59 +1136,265 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     amp_add(m, copy_on(m) ? (uint64_t)elems : (uint64_t)elems + 1u);
   if (!pw || !elems || oword > SIZE_MAX - 1u - dw)
     return pw && elems ? 1 : 0;
-  return sz_push(m, fr, sp, oseg, (uint32_t)(oword + 1u + dw), pw, (uint32_t)oword,
+  return sz_push(m, st, oseg, (uint32_t)(oword + 1u + dw), pw, (uint32_t)oword,
                  depth, 1, role);
 }
-static int pad_boost_elem(const struct pad_boost *b, uint32_t elem) {
-  uint32_t lo, hi;
-  if (!b || !b->n || !b->idx)
+/* Pointer pindex of a frame in role. *deep is 1 when that pointer holds a
+ * Type or a Brand. The return is the role of the child.
+ * Node: 2 annotations, 3 fields, enumerants, methods, or the const and
+ * annotation type, 4 superclasses. Field: 1 annotations, 2 type.
+ * Method: 1 annotations, 2 param brand, 3 result brand.
+ * Superclass: 0 brand. Annotation: 1 brand. Enumerant: 1 annotations. */
+static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
+                         int *deep) {
+  *deep = 0;
+  switch (role) {
+  case PAD_ROLE_NODE:
+    if (pindex == 2)
+      return PAD_ROLE_ANNS;
+    if (pindex == 3) {
+      if (which == 1)
+        return PAD_ROLE_FIELDS;
+      if (which == 2)
+        return PAD_ROLE_ENUMS;
+      if (which == 3)
+        return PAD_ROLE_METHODS;
+      if (which == 4 || which == 5)
+        *deep = 1;
+      return 0;
+    }
+    if (pindex == 4 && which == 3)
+      return PAD_ROLE_SUPERS;
     return 0;
-  lo = 0;
-  hi = b->n;
-  while (lo < hi) {
-    uint32_t mid = lo + (hi - lo) / 2u;
-    if (b->idx[mid] < elem)
-      lo = mid + 1u;
-    else
-      hi = mid;
+  case PAD_ROLE_FIELDS:
+  case PAD_ROLE_METHODS:
+  case PAD_ROLE_ENUMS:
+    if (pindex == 1)
+      return PAD_ROLE_ANNS;
+    if ((pindex == 2 && role != PAD_ROLE_ENUMS) ||
+        (pindex == 3 && role == PAD_ROLE_METHODS))
+      *deep = 1;
+    return 0;
+  case PAD_ROLE_SUPERS:
+    *deep = pindex == 0;
+    return 0;
+  case PAD_ROLE_ANNS:
+    *deep = pindex == 1;
+    return 0;
+  default:
+    return 0;
   }
-  return lo < b->n && b->idx[lo] == elem;
+}
+
+struct pw_fr {
+  uint32_t seg;
+  uint32_t word;
+  uint32_t left;
+  uint32_t step;
+  uint32_t pw;
+  uint32_t k;
+};
+
+/* Lands pointer w at seg:pword without charging the message. 1 when the
+ * pointer is null, a capability, or malformed. */
+static int pw_land(const capnp_message_t *m, uint32_t seg, size_t pword,
+                   uint64_t w, uint64_t *tag, uint32_t *oseg, size_t *oword) {
+  uint32_t tseg, toff;
+  uint64_t pad;
+  if (w == 0)
+    return 1;
+  if (capnp_wp_kind(w) != CAPNP_WK_FAR) {
+    *tag = w;
+    *oseg = seg;
+    *oword = check_off(m, seg, (int64_t)pword + 1, capnp_wp_offset(w));
+    return 0;
+  }
+  tseg = capnp_wp_far_seg(w);
+  toff = capnp_wp_far_off(w);
+  if (tseg >= m->nsegs || seg_unread(m, tseg) ||
+      (size_t)toff + (capnp_wp_far_two(w) ? 2u : 1u) > m->segs[tseg].words)
+    return 1;
+  pad = read_word(m, tseg, toff);
+  if (!capnp_wp_far_two(w)) {
+    if (capnp_wp_kind(pad) == CAPNP_WK_FAR)
+      return 1;
+    *tag = pad;
+    *oseg = tseg;
+    *oword = check_off(m, tseg, (int64_t)toff + 1, capnp_wp_offset(pad));
+    return 0;
+  }
+  if (capnp_wp_kind(pad) != CAPNP_WK_FAR)
+    return 1;
+  *oseg = capnp_wp_far_seg(pad);
+  if (*oseg >= m->nsegs || seg_unread(m, *oseg))
+    return 1;
+  *tag = read_word(m, tseg, (size_t)toff + 1u);
+  *oword = check_off(m, *oseg, 0, (int64_t)capnp_wp_far_off(pad));
+  return 0;
+}
+
+/* The first frames are the caller's array, which realloc cannot grow. */
+static int pw_push(struct pw_fr **st, uint32_t *sp, uint32_t *cap, int *heap,
+                   struct pw_fr f) {
+  if (*sp == *cap) {
+    uint32_t ncap = *cap * 2u;
+    struct pw_fr *nf;
+    if (*cap > UINT32_MAX / 2u)
+      return 1;
+    if (*heap)
+      nf = (struct pw_fr *)realloc(*st, (size_t)ncap * sizeof(*nf));
+    else {
+      nf = (struct pw_fr *)malloc((size_t)ncap * sizeof(*nf));
+      if (nf)
+        memcpy(nf, *st, (size_t)*sp * sizeof(*nf));
+    }
+    if (!nf)
+      return 1;
+    *st = nf;
+    *cap = ncap;
+    *heap = 1;
+  }
+  (*st)[(*sp)++] = f;
+  return 0;
+}
+
+/* Distinct pointer words reachable from the root, each read once. A
+ * pointer path that does not repeat a word nests 1 level per pointer
+ * word, and a Data or Text body holds none, so padding the message does
+ * not raise this count. Malformed pointers are not followed; the reads
+ * that use the count fault on them. 0 when memory runs out. */
+uint64_t capnp_msg_ptr_words(const capnp_message_t *m) {
+  struct pw_fr local[32], *st = local;
+  uint64_t lbits[64], lbase[16], *bits = lbits, *base = lbase, nbits = 0, n = 0;
+  uint32_t sp = 0, cap = 32, i;
+  int heap = 0, ok = 0;
+  if (!m || !m->nsegs || !m->segs[0].data || !m->segs[0].words)
+    return 0;
+  if (m->nsegs > 16u) {
+    base = (uint64_t *)malloc((size_t)m->nsegs * sizeof(*base));
+    if (!base)
+      return 0;
+  }
+  for (i = 0; i < m->nsegs; i++) {
+    base[i] = nbits;
+    nbits += m->segs[i].words / 64u + 1u;
+  }
+  if (nbits > 64u) {
+    if (nbits > SIZE_MAX / sizeof(*bits) ||
+        !(bits = (uint64_t *)calloc((size_t)nbits, sizeof(*bits))))
+      goto out;
+  } else
+    memset(lbits, 0, sizeof(lbits));
+  if (pw_push(&st, &sp, &cap, &heap, (struct pw_fr){0, 0, 1, 0, 0, 0}))
+    goto out;
+  while (sp) {
+    struct pw_fr *f = &st[sp - 1];
+    uint32_t seg = f->seg;
+    size_t pword, oword;
+    uint64_t w, tag;
+    uint32_t oseg;
+    int kind;
+    if (!f->left) {
+      sp--;
+      continue;
+    }
+    /* A composite list walks pw pointers of an element, then moves step
+     * words on to the next element. */
+    pword = (size_t)f->word + f->k;
+    if (f->step && ++f->k == f->pw) {
+      f->k = 0;
+      f->word += f->step;
+    } else if (!f->step)
+      f->word++;
+    f->left--;
+    if (pword >= m->segs[seg].words)
+      continue;
+    if (bits[base[seg] + pword / 64u] & (1ull << (pword % 64u)))
+      continue;
+    bits[base[seg] + pword / 64u] |= 1ull << (pword % 64u);
+    n++;
+    w = read_word(m, seg, pword);
+    if (pw_land(m, seg, pword, w, &tag, &oseg, &oword))
+      continue;
+    kind = capnp_wp_kind(tag);
+    if (kind == CAPNP_WK_STRUCT) {
+      uint16_t dw = capnp_wp_struct_dwords(tag), pw = capnp_wp_struct_pwords(tag);
+      if (pw && oword + dw + pw <= m->segs[oseg].words &&
+          pw_push(&st, &sp, &cap, &heap,
+                  (struct pw_fr){oseg, (uint32_t)(oword + dw), pw, 0, 0, 0}))
+        goto out;
+    } else if (kind == CAPNP_WK_LIST) {
+      int es = capnp_wp_list_esize(tag);
+      uint32_t count = capnp_wp_list_count(tag);
+      if (es == CAPNP_SZ_PTR) {
+        if (count && oword + count <= m->segs[oseg].words &&
+            pw_push(&st, &sp, &cap, &heap, (struct pw_fr){oseg, (uint32_t)oword, count, 0, 0, 0}))
+          goto out;
+      } else if (es == CAPNP_SZ_COMPOSITE && oword < m->segs[oseg].words &&
+                 (uint64_t)oword + 1u + count <= m->segs[oseg].words) {
+        uint64_t tw = read_word(m, oseg, oword);
+        uint32_t elems = ((uint32_t)tw >> 2) & 0x1fffffffu;
+        uint16_t dw = capnp_wp_struct_dwords(tw), pw = capnp_wp_struct_pwords(tw);
+        uint64_t step = (uint64_t)dw + pw;
+        if (capnp_wp_kind(tw) == CAPNP_WK_STRUCT && pw && elems &&
+            step * elems <= count && (uint64_t)pw * elems <= UINT32_MAX &&
+            pw_push(&st, &sp, &cap, &heap,
+                    (struct pw_fr){oseg, (uint32_t)(oword + 1u + dw),
+                                   (uint32_t)(pw * elems), (uint32_t)step, pw, 0}))
+          goto out;
+      }
+    }
+  }
+  ok = 1;
+out:
+  if (bits != lbits)
+    free(bits);
+  if (base != lbase)
+    free(base);
+  if (heap)
+    free(st);
+  return ok ? n : 0;
 }
 
 __attribute__((noinline, optimize("Os"))) static int
 pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
   capnp_message_t *m;
-  struct pad_fr fr[512];
-  int sp = 0, depth;
+  struct pad_fr local[512];
+  struct pad_stk st;
+  int depth, rc = 1;
   uint64_t give;
   uint8_t root_role;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return 0;
   m = node->msg;
   capnp_amp_clear(m);
+  st.fr = local;
+  st.sp = 0;
+  st.cap = 512;
+  st.max = boost ? boost->depth : 512;
+  st.heap = 0;
   /* StructReader::totalSize passes this nestingLimit through.
-   * The pointer walk subtracts 1.
-   * A second subtract stops a brand that 1.6.1 still loads. */
+   * The pointer walk subtracts 1. */
   depth = node->depth_left;
   give = (uint64_t)node->dwords + (uint64_t)node->pwords;
-  root_role = boost && boost->n ? (uint8_t)PAD_ROLE_NODE : 0;
-  if (sz_push(m, fr, &sp, node->seg, (uint32_t)(node->word + node->dwords),
+  root_role = boost ? (uint8_t)PAD_ROLE_NODE : 0;
+  if (sz_push(m, &st, node->seg, (uint32_t)(node->word + node->dwords),
               node->pwords, 0, depth, 0, root_role))
-    return 1;
-  while (sp) {
-    struct pad_fr *f = &fr[sp - 1];
+    goto out;
+  while (st.sp) {
+    struct pad_fr *f = &st.fr[st.sp - 1];
     uint64_t w;
     size_t pword;
     if (!f->left) {
       uint64_t tword;
       uint32_t elems, dw, pw, step, done;
       if (f->mode != 1) {
-        sp--;
+        st.sp--;
         continue;
       }
       if (bounds_word(m, f->seg, f->tag))
         { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
-        return 1;
+        goto out;
       }
       tword = read_word(m, f->seg, f->tag);
       elems = ((uint32_t)tword >> 2) & 0x1fffffffu;
@@ -1161,17 +1402,17 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
       pw = capnp_wp_struct_pwords(tword);
       step = dw + pw;
       if (step == 0 || f->word < f->tag + 1u) {
-        sp--;
+        st.sp--;
         continue;
       }
       done = (f->word - (f->tag + 1u)) / step;
       if (done >= elems) {
-        sp--;
+        st.sp--;
         continue;
       }
       if (dw && f->word > UINT32_MAX - dw)
         { fault_set(m, CAPNP_FAULT_LIST_OOB, 0, 0, CAPNP_SZ_COMPOSITE);
-        return 1;
+        goto out;
       }
       f->word += dw;
       f->left = pw;
@@ -1181,31 +1422,33 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
     }
     if (bounds_word(m, f->seg, f->word))
       { fault_set(m, CAPNP_FAULT_STRUCT_OOB, 0, 0, 0);
-      return 1;
+      goto out;
     }
     w = read_word(m, f->seg, f->word);
     pword = f->word++;
     f->left--;
     {
-      int use = f->depth;
+      int use = f->depth, at = st.sp - 1, deep = 0;
       uint8_t child = 0;
-      /* Node.struct.fields is pointer 3. Field.type is pointer 2.
-       * That type is the flattened chain. Other pointers keep this depth. */
-      if (f->role == PAD_ROLE_NODE && f->pindex == 3)
-        child = PAD_ROLE_FIELDS;
-      if (f->role == PAD_ROLE_FIELDS && f->pindex == 2 && boost &&
-          use < boost->depth && pad_boost_elem(boost, f->elem))
-        use = boost->depth;
-      if (sz_ptr(m, f->seg, pword, w, use, &give, fr, &sp, child))
-        return 1;
-      f->pindex++;
+      if (boost && f->role) {
+        child = pad_child(f->role, f->pindex, boost->which, &deep);
+        if (deep && use < boost->depth)
+          use = boost->depth;
+      }
+      if (sz_ptr(m, f->seg, pword, w, use, &give, &st, child))
+        goto out;
+      st.fr[at].pindex++;
     }
   }
   /* StructReader::totalSize, then unread of that word count. The
    * display name's body is part of the count. copyToUnchecked reads
    * the objects again, and validate reads the name on the copy. */
   pads_add(m, give);
-  return 0;
+  rc = 0;
+out:
+  if (st.heap)
+    free(st.fr);
+  return rc;
 }
 
 __attribute__((noinline, optimize("Os"))) int
@@ -1214,13 +1457,11 @@ capnp_struct_pads(const capnp_ptr_t *node) {
 }
 
 __attribute__((noinline, optimize("Os"))) int
-capnp_struct_pads_boost(const capnp_ptr_t *node, const uint32_t *idx,
-                        uint32_t n, int depth) {
+capnp_struct_pads_node(const capnp_ptr_t *node, int depth) {
   struct pad_boost b;
-  if (!n || !idx || depth <= 0)
+  if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return pads_walk(node, NULL);
-  b.idx = idx;
-  b.n = n;
+  b.which = capnp_get_u16(node, 12, 0);
   b.depth = depth;
   return pads_walk(node, &b);
 }

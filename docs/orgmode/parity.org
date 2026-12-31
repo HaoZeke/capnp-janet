@@ -2,8 +2,11 @@
 #+options: toc:2 num:nil
 
 This table compares the library with Cap'n Proto 1.6.1.
-Nesting limits and the text lexer follow it, with 1 exception.
-128 flattened =Wrap(T)= structs fail to load, and 1.6.1 loads them.
+Nesting limits and the text lexer follow it.
+Schema load walks types and brands as a 1.6.1 =SchemaLoader= does over a request read with no nesting limit.
+A field default or an annotation value nested 59 levels deep in the schema source still fails to load.
+So does a struct constant nested 60 levels deep.
+The error is =nestingLimit > 0=, and 1.6.1 loads all 3.
 The Groups row names the byte counts that changed from 1.4.0 to 1.6.1.
 "Supported" means
 a test in this repository exercises the behavior. "Partial" means the
@@ -29,7 +32,7 @@ RPC: https://capnproto.org/rpc
 | Unions | supported | Discriminant, scalar arm, group arm | =generated_builder_smoke.janet= via =codegen=, =addressbook= |
 | Groups | supported | Inline fields, init clears the group's pointers. A group must be scoped to the struct that references it. 34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes. Kind 2 is 176 bytes and kind 3 is 80 bytes. Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes for those rows | =generated_builder_smoke.janet= via =codegen=, =schema_group_write= |
 | Nested types and imports | supported | 1 output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
-| Generics | supported | Brands the official compiler writes, with typed accessors for concrete parameters | =test/test_codegen.sh= on =schema/generic.capnp= |
+| Generics | supported | Brands the official compiler writes, with typed accessors for concrete parameters. A =Wrap(T)= chain loads at depth 128, 200, 512, 1000 and 20000, flattened or plain, as in 1.6.1, also in a superclass, method, const and annotation type. A type or brand is walked to 1 level per distinct pointer word of the request, at least 512, so a Data or Text body adds no depth or work. A cyclic brand fails to load with =nestingLimit > 0=, where 1.6.1 with no nesting limit overflows its stack. 1.6.1 =capnp convert= from source overflows an 8 MiB stack at a flattened chain of 1382, and a 1.6.1 =SchemaLoader= copying a request overflows it at 3232 in =copyPointer= | =test/test_flat_names.sh=, =schema_parity=, =test/test_codegen.sh= on =schema/generic.capnp= |
 | Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form | =eval=, =generated_consts.janet= via =codegen= |
 | Field defaults | supported | Data fields store the exclusive-or of the value and the default. Text pointer defaults are covered. Data pointer defaults and struct pointer defaults are covered | =codegen=, =schema/defaults.capnp= in =test/test_codegen.sh= |
 | Annotations | partial | The plugin records annotation values. JSON-name annotations apply on convert and are ignored by =capnp-eval= JSON | =test/test_codegen.sh=, =eval= |
