@@ -74,6 +74,56 @@
   "stderr": "",
   "stdout": "320a"
  },
+ "eval-index-hex": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "320a"
+ },
+ "eval-index-hex-empty": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-hex-letter-wrap": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "330a"
+ },
+ "eval-index-hex-padded": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "330a"
+ },
+ "eval-index-hex-wrap": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "330a"
+ },
+ "eval-index-hex-x-upper": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-octal": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "330a"
+ },
+ "eval-index-octal-8": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-octal-past": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-zero-zero": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "310a"
+ },
  "eval-interface-scope": {
   "ok": true,
   "stderr": "",

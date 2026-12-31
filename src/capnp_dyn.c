@@ -11688,9 +11688,26 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
         free_ev(ev);
         return CAPNP_ERR_KIND;
       }
-      /* The compiler lexer reads an integer literal modulo 2^64. */
-      while (isdigit((unsigned char)*p))
-        idx = idx * 10u + (uint64_t)(*p++ - '0');
+      /* The compiler lexer reads a decimal, 0x hex or leading-0 octal
+       * literal modulo 2^64. */
+      if (p[0] == '0' && p[1] == 'x') {
+        p += 2;
+        if (!isxdigit((unsigned char)*p)) {
+          free_ev(ev);
+          return CAPNP_ERR_KIND;
+        }
+        while (isxdigit((unsigned char)*p)) {
+          int c = *p++;
+          idx = idx * 16u + (uint64_t)(isdigit(c) ? c - '0'
+                                                  : (c | 0x20) - 'a' + 10);
+        }
+      } else if (p[0] == '0') {
+        while (*p >= '0' && *p <= '7')
+          idx = idx * 8u + (uint64_t)(*p++ - '0');
+      } else {
+        while (isdigit((unsigned char)*p))
+          idx = idx * 10u + (uint64_t)(*p++ - '0');
+      }
       if (*p != ']' || idx > UINT32_MAX) {
         free_ev(ev);
         return CAPNP_ERR_KIND;
