@@ -174,6 +174,9 @@ typedef struct {
   /* The union tag of the field is neither slot nor group. 1.6.1 loads
    * it, and Field::getType reaches KJ_UNREACHABLE on any use. */
   uint8_t no_type;
+  /* Set when the Text or Data default cannot be read. 1.6.1 reads that
+   * default each time it gets the field, so a get fails with it. */
+  char *get_err;
 } dyn_field_t;
 
 static const char k_unreachable[] = "Supposedly-unreachable branch executed.";
@@ -1216,6 +1219,8 @@ static char *name_dup(const char *s) {
 static int ann_fault(capnp_dyn_t *d, char **slot);
 static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
                           char **slot);
+static int blob_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                      int data, char **slot);
 
 /* Text pointer idx of s as getText reads it. 0 = read, 1 = fault kept. */
 static int ann_text(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
@@ -1526,6 +1531,7 @@ static void release_fields(dyn_struct_t *st) {
     free(f->sub_disc.name);
     free(f->sub_disc.value_name);
     free(f->json_err);
+    free(f->get_err);
   }
   free(st->fields);
   st->fields = NULL;
@@ -2498,6 +2504,22 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           df->has_type_proto = 1;
         }
         load_default(&val, df, schema_deep(d));
+        if (df->has_type_proto && df->has_def_val &&
+            capnp_get_u16(&df->def_val, 0, 0xffff) != TY_ANY) {
+          uint16_t tw = capnp_get_u16(&df->type_proto, 0, 0xffff);
+          if (tw == TY_TEXT || tw == TY_DATA) {
+            free_read_t fr;
+            int brc;
+            free_read_begin(d, &fr);
+            brc = blob_fault(d, &df->def_val, 0, tw == TY_DATA, &df->get_err);
+            free_read_end(d, &fr);
+            if (brc) {
+              free(saw);
+              free(saw_disc);
+              return CAPNP_ERR_ALLOC;
+            }
+          }
+        }
       }
     }
     free(saw);
@@ -3839,11 +3861,15 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
 
 /* Text::Reader checks on a name the validator reads from its copy of the
  * node. The copy is unchecked, so these reads are not charged. */
-static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
+static int blob_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx,
+                    int data) {
+  const char *what = data ? "data" : "text";
   capnp_ptr_t list;
   const char *t;
+  const uint8_t *b;
   size_t n;
-  if (capnp_get_text(s, idx, &t, &n) == CAPNP_OK)
+  if (data ? capnp_get_data(s, idx, &b, &n) == CAPNP_OK
+           : capnp_get_text(s, idx, &t, &n) == CAPNP_OK)
     return 0;
   if (capnp_getp(s, idx, &list) != CAPNP_OK) {
     fault_text(w);
@@ -3853,14 +3879,18 @@ static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
     snprintf(w->err, w->errn,
              "no schema node loaded; expected ref->kind() == "
              "WirePointer::LIST [%d == 1]; Schema mismatch: Message contains "
-             "non-list pointer where text was expected.",
-             list.kind == CAPNP_PK_STRUCT ? CAPNP_WK_STRUCT : CAPNP_WK_CAP);
+             "non-list pointer where %s was expected.",
+             list.kind == CAPNP_PK_STRUCT ? CAPNP_WK_STRUCT : CAPNP_WK_CAP,
+             what);
   else if (list.esize != CAPNP_SZ_BYTE)
     snprintf(w->err, w->errn,
              "no schema node loaded; expected ref->listRef.elementSize() == "
-             "ElementSize::BYTE [%d == 2]; Schema mismatch: Message contains "
-             "list pointer of non-bytes where text was expected.",
-             (int)list.esize);
+             "ElementSize::BYTE [(can't stringify) == (can't stringify)]; "
+             "Schema mismatch: Message contains list pointer of non-bytes "
+             "where %s was expected.",
+             what);
+  else if (data)
+    fault_text(w);
   else if (list.count == 0)
     snprintf(w->err, w->errn,
              "no schema node loaded; expected size > ZERO * BYTES [0 > 0]; "
@@ -3875,8 +3905,18 @@ static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
   return 1;
 }
 
+static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
+  return blob_bad(w, s, idx, 0);
+}
+
 static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
                           char **slot) {
+  return blob_fault(d, s, idx, 0, slot);
+}
+
+/* Keeps in *slot the fault of reading blob pointer idx of s, if any. */
+static int blob_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                      int data, char **slot) {
   static const char pre[] = "no schema node loaded; ";
   schema_walk_t walk;
   char msg[512];
@@ -3886,7 +3926,8 @@ static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
   walk.d = d;
   walk.err = msg;
   walk.errn = sizeof(msg);
-  text_bad(&walk, s, idx);
+  if (!blob_bad(&walk, s, idx, data))
+    return 0;
   *slot = name_dup(strncmp(msg, pre, sizeof(pre) - 1) == 0 ? msg + sizeof(pre) - 1
                                                           : msg);
   return *slot ? 0 : -1;
@@ -6439,9 +6480,16 @@ static void enc_list_data(const capnp_ptr_t *list, uint32_t i,
 
 /* A Text or Data field. readTextPointer and readDataPointer fall back
  * to the default for a null pointer and for one they cannot read. */
-static void enc_field_blob(const capnp_ptr_t *s, const dyn_field_t *f,
-                           uint16_t which, const void **p, size_t *n) {
+static int enc_field_blob(capnp_dyn_t *d, const capnp_ptr_t *s,
+                          const dyn_field_t *f, uint16_t which,
+                          const void **p, size_t *n) {
   capnp_ptr_t q;
+  *p = which == TY_TEXT ? (const void *)"" : NULL;
+  *n = 0;
+  if (f->get_err) {
+    dyn_set_err(d, f->get_err);
+    return -1;
+  }
   enc_getp(s, (uint16_t)f->offset, &q);
   if (q.kind != CAPNP_PK_NULL) {
     int rc = which == TY_TEXT
@@ -6449,7 +6497,7 @@ static void enc_field_blob(const capnp_ptr_t *s, const dyn_field_t *f,
                  : capnp_get_data(s, (uint16_t)f->offset,
                                   (const uint8_t **)p, n);
     if (rc == CAPNP_OK)
-      return;
+      return 0;
     note_wire(rc);
   }
   *p = which == TY_TEXT ? (const void *)"" : NULL;
@@ -6460,6 +6508,7 @@ static void enc_field_blob(const capnp_ptr_t *s, const dyn_field_t *f,
     else
       capnp_get_data(&f->def_val, 0, (const uint8_t **)p, n);
   }
+  return 0;
 }
 
 static int far_segment_ok(const capnp_message_t *m, uint32_t seg) {
@@ -6909,14 +6958,20 @@ static int encode_text_field_value(buf_t *b, capnp_dyn_t *d,
   case TY_TEXT: {
     const char *t = "";
     size_t tn = 0;
-    enc_field_blob(s, f, TY_TEXT, (const void **)&t, &tn);
+    if (enc_field_blob(d, s, f, TY_TEXT, (const void **)&t, &tn)) {
+      rc = -1;
+      break;
+    }
     rc = quote_text_capnp(b, (const uint8_t *)t, tn, 0);
     break;
   }
   case TY_DATA: {
     const uint8_t *p = NULL;
     size_t pn = 0;
-    enc_field_blob(s, f, TY_DATA, (const void **)&p, &pn);
+    if (enc_field_blob(d, s, f, TY_DATA, (const void **)&p, &pn)) {
+      rc = -1;
+      break;
+    }
     rc = quote_text_capnp(b, p, pn, 1);
     break;
   }
@@ -8167,14 +8222,20 @@ static int encode_json_field_item(buf_t *b, capnp_dyn_t *d,
   case TY_TEXT: {
     const char *t = "";
     size_t tn = 0;
-    enc_field_blob(s, f, TY_TEXT, (const void **)&t, &tn);
+    if (enc_field_blob(d, s, f, TY_TEXT, (const void **)&t, &tn)) {
+      rc = -1;
+      break;
+    }
     rc = quote_json_string(b, t, tn);
     break;
   }
   case TY_DATA: {
     const uint8_t *p = NULL;
     size_t pn = 0;
-    enc_field_blob(s, f, TY_DATA, (const void **)&p, &pn);
+    if (enc_field_blob(d, s, f, TY_DATA, (const void **)&p, &pn)) {
+      rc = -1;
+      break;
+    }
     rc = encode_json_data_bytes(b, d, p, pn,
                                 drop_json_ann ? 0 : f->json_data_mode, indent,
                                 multiline, 1, pretty);

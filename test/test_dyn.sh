@@ -479,6 +479,19 @@ UNREACHABLE='Supposedly-unreachable branch executed.'
 "$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' "error:$UNREACHABLE"
 "$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' "error:$UNREACHABLE"
 "$BIN" json-trip "$ROOT/test/fixtures/schema-damage/field-unknown-which.bin" All '{}' "error:$UNREACHABLE"
+# 1.6.1 reads the Text or Data default of a field on each get, so a
+# default it cannot read fails each call that gets the field.
+NONLIST='expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where'
+NONBYTE="expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where"
+"$BIN" json-trip "$CRAFTED/text-default-struct.bin" S '{}' '{}'
+"$BIN" json-trip "$CRAFTED/text-default-struct.bin" S '{"x":"a"}' "encode-error:$NONLIST text was expected."
+"$BIN" json-trip "$CRAFTED/text-default-eight-list.bin" S '{"x":"a"}' "encode-error:$NONBYTE text was expected."
+"$BIN" json-trip "$CRAFTED/data-default-struct.bin" S '{"x":[97]}' "encode-error:$NONLIST data was expected."
+"$BIN" json-trip "$CRAFTED/data-default-eight-list.bin" S '{}' '{}'
+"$BIN" json-trip "$ROOT/test/fixtures/schema-damage/text-default-damaged.bin" All '{"i32":5}' \
+  '{"v": null, "b": false, "i8": 0, "i16": 0, "i32": 5, "i64": "0", "u8": 0, "u16": 0, "u32": 0, "u64": "0", "f32": 0, "f64": 0, "e": "red", "un": {"none": null}, "g": {"p": "0", "q": 0}, "dflt": 42, "df": 1.5, "db": true, "de": "blue"}'
+"$BIN" json-trip "$ROOT/test/fixtures/schema-damage/text-default-damaged.bin" All '{"t":"x"}' "encode-error:$NONLIST text was expected."
+"$BIN" json-trip "$CRAFTED/data-default-eight-list.bin" S '{"x":[97]}' "encode-error:$NONBYTE data was expected."
 "$BIN" json-trip "$CRAFTED/field-ann-eight-base64.bin" S '{"d":"AQI="}' '{"d": "AQI="}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"d":[1,2]}' '{"d": [1, 2]}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"zz":[1,2]}' '{}'

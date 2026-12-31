@@ -620,6 +620,29 @@ def slot_ptrs(typ, val):
     return make
 
 
+def blob_default(which, kind):
+    # Struct S has 1 pointer field x of type Text (12) or Data (13).
+    # The default value has the same tag, and its pointer is an empty
+    # struct or the not_struct kind. 1.6.1 reads that default on each
+    # get of x.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+        r.m.put_at(n, 24, "H", 1)
+        (f,) = r.members(n, 1, FIELD)
+        r.field_name(f, "x", 0)
+        t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+        r.m.put_at(t, 0, "H", which)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", which)
+        if kind == "struct":
+            r.m.sptr(r.ptr(v, VALUE, 0), r.m.alloc(1), 1, 0)
+        else:
+            not_struct(r, r.ptr(v, VALUE, 0), kind)
+        return r.bytes()
+    return make
+
+
 def ann_type(kind):
     # Annotation A whose type pointer is the not_struct kind.
     def make():
@@ -1248,6 +1271,10 @@ CASES = {
     "slot-type-eight-list": slot_ptrs("eight", None),
     "slot-value-text": slot_ptrs(None, "text"),
     "slot-value-eight-list": slot_ptrs(None, "eight"),
+    "text-default-struct": blob_default(12, "struct"),
+    "text-default-eight-list": blob_default(12, "eight"),
+    "data-default-struct": blob_default(13, "struct"),
+    "data-default-eight-list": blob_default(13, "eight"),
     "ann-type-text": ann_type("text"),
     "ann-type-eight-list": ann_type("eight"),
     "field-list-elem-text": list_elem("text", ND_STRUCT),

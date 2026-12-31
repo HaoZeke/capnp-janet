@@ -1051,8 +1051,17 @@ static int cmd_json_trip(const char *req, const char *type, const char *json,
     fprintf(stderr, "%s: decode of %s failed: %s\n", req, json, capnp_dyn_error(d));
     goto done;
   }
-  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK ||
-      capnp_dyn_encode_json(d, type, &root, &text, &tn) != CAPNP_OK)
+  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK)
+    goto done;
+  drc = capnp_dyn_encode_json(d, type, &root, &text, &tn);
+  if (strncmp(want, "encode-error:", 13) == 0) {
+    rc = drc == CAPNP_OK || strcmp(capnp_dyn_error(d), want + 13) != 0;
+    if (rc)
+      fprintf(stderr, "%s: encode of %s gave rc %d \"%s\", want %s\n", req, json,
+              drc, drc == CAPNP_OK ? "" : capnp_dyn_error(d), want);
+    goto done;
+  }
+  if (drc != CAPNP_OK)
     goto done;
   rc = tn != strlen(want) || memcmp(text, want, tn) != 0;
   if (rc)
