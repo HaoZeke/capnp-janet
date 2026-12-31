@@ -11,7 +11,11 @@ kj exception in `capnp`, whose text carries C++ source lines and a stack;
 they compare stdout and the exit status, and capnp-eval's stderr must
 contain the listed token. "uncaught" cases record the "<location>: failed:
 <description>" line of that exception, which capnp-eval must print after
-"capnp-eval: ", with the error blocks of earlier messages before it. The exit status is the number of failing cases.
+"capnp-eval: ", with the error blocks of earlier messages before it.
+"warning" cases record the "*** WARNING ***" block of the format check,
+which capnp-eval's stderr must start with, or an empty block; they also
+compare stdout and the exit status. The exit status is the number of
+failing cases.
 """
 import difflib
 import json
@@ -391,6 +395,35 @@ for _name, _text in [
 for _n, _mode in [(63, "exact"), (64, "uncaught"), (65, "uncaught")]:
     CASES.append(("text-lex-empty-leaf-%d" % _n, _mode, ENCODE,
                   b"(child = " * _n + b")" * _n, None))
+def _pack(data):
+    out = b""
+    for i in range(0, len(data), 8):
+        w = data[i:i + 8]
+        tag = sum(1 << k for k in range(8) if w[k])
+        out += bytes([tag]) + bytes(b for b in w if b)
+        if tag in (0, 0xff):
+            out += b"\0"
+    return out
+
+
+# The format check on the first read buffer. A root struct of 1000 data
+# words is the wrong type for Root, and also lexes as a 1-segment binary
+# frame. A segment count of 257 is implausible for binary.
+_WIDE = struct.pack("<QQ", 1000 << 32, 0)
+_WIDE_FAR = struct.pack("<QQ", 0x100 | (1000 << 32), 0)
+for _name, _fmt, _data, _quiet in [
+    ("flat-wrong-type-binary", "flat", _WIDE, False),
+    ("flat-wrong-type", "flat", _WIDE_FAR, False),
+    ("flat-packed-wrong-type-packed", "flat-packed", _pack(_WIDE), False),
+    ("flat-implausible", "flat", struct.pack("<QQ", 0x0001000120000000, 0),
+     False),
+    ("binary-implausible-flat", "binary",
+     struct.pack("<QQ", 5 << 32, 0x001c000a67000000) + b"\0" * 40, False),
+    ("quiet", "flat", _WIDE, True),
+]:
+    CASES.append(("format-warning-" + _name, "warning",
+                  ["convert"] + (["--quiet"] if _quiet else []) +
+                  [_fmt + ":text", SCHEMA, "Root"], _data, None))
 for _name, _text in [
     ("unclosed", b"(u8 = 1"),
     ("extra-close", b"(u8 = 1))"),
@@ -411,6 +444,13 @@ def uncaught_line(stderr):
     return head + "capnp-eval: " + tail.splitlines()[0] + "\n"
 
 
+def warning_block(stderr):
+    end = "*** END WARNING ***\n"
+    if not stderr.startswith("*** WARNING ***\n") or end not in stderr:
+        return ""
+    return stderr[:stderr.index(end) + len(end)]
+
+
 def record(capnp):
     out = {}
     for name, mode, args, stdin, _ in CASES:
@@ -419,6 +459,8 @@ def record(capnp):
             se = ""
         elif mode == "uncaught":
             se = uncaught_line(se)
+        elif mode == "warning":
+            se = warning_block(se)
         out[name] = {"ok": rc == 0, "stdout": so.hex(), "stderr": se}
     with open(EXPECTED, "w") as f:
         json.dump(out, f, indent=1, sort_keys=True)
@@ -446,6 +488,8 @@ def compare(build):
             diff = list(difflib.unified_diff(
                 e["stderr"].splitlines(), se.splitlines(), "1.6.1", "capnp-eval", lineterm=""))
             why.append("stderr differs:\n" + "\n".join(diff[:24]))
+        if mode == "warning" and warning_block(se) != e["stderr"]:
+            why.append("warning differs: %r" % warning_block(se))
         if mode == "status" and token not in se:
             why.append("stderr does not name %r: %r" % (token, se))
         if why:

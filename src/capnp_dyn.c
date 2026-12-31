@@ -13275,6 +13275,26 @@ int capnp_dyn_decode_text_recover(capnp_dyn_t *d, const char *type_name,
     *soft = dec_soft;
   return rc;
 }
+int capnp_dyn_root_sections(capnp_dyn_t *d, const char *type_name,
+                            uint16_t *dwords, uint16_t *pwords) {
+  rtype_t rt;
+  dyn_struct_t *st = NULL;
+  *dwords = 0;
+  *pwords = 0;
+  if (!d || !type_name)
+    return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
+  memset(&rt, 0, sizeof(rt));
+  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
+    dyn_set_err(d, "");
+    return CAPNP_ERR_KIND;
+  }
+  free_rtype(&rt);
+  *dwords = st->dwords;
+  *pwords = st->pwords;
+  return CAPNP_OK;
+}
+
 int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
                              size_t n) {
   capnp_ptr_t root, files, file;

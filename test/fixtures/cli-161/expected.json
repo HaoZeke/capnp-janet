@@ -349,6 +349,36 @@
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.\nCode location: capnp/layout.c++:2198\n*** END ERROR ***\n",
   "stdout": "7b227538223a20302c2022693136223a20302c2022753332223a20302c2022693634223a202230222c2022663332223a20302c2022663634223a20302c202262223a2066616c73652c2022636f6c6f72223a2022726564222c20226e6f6e65223a206e756c6c7d0a"
  },
+ "format-warning-binary-implausible-flat": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to be in \"binary\" format. It\nlooks like it may be in \"flat\" format. I'll try to parse\nit in \"binary\" format as you requested, but if it doesn't work,\ntry \"binary\" instead. Use --quiet to suppress this warning.\n*** END WARNING ***\n",
+  "stdout": "28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a"
+ },
+ "format-warning-flat-implausible": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to be in \"flat\" format, nor\nin any other known format. I'll try to parse it in \"flat\"\nformat anyway, as you requested. Use --quiet to suppress this warning.\n*** END WARNING ***\n",
+  "stdout": "28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a"
+ },
+ "format-warning-flat-packed-wrong-type-packed": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to match the schema that you specified. I'll try\nto parse it anyway, but if it doesn't look right, please verify that you\nhave the right schema. This could also be because the input is not in \"flat-packed\"\nformat; indeed, it looks like this input may be in regular packed format,\nso you might want to try \"packed\" instead.  Use --quiet to suppress this\nwarning.\n*** END WARNING ***\n",
+  "stdout": "28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a"
+ },
+ "format-warning-flat-wrong-type": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to be the type that you specified.  I'll try\nto parse it anyway, but if it doesn't look right, please verify that you\nhave the right type.  Use --quiet to suppress this warning.\n*** END WARNING ***\n",
+  "stdout": "28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a"
+ },
+ "format-warning-flat-wrong-type-binary": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to match the schema that you specified. I'll try\nto parse it anyway, but if it doesn't look right, please verify that you\nhave the right schema. This could also be because the input is not in \"flat\"\nformat; indeed, it looks like this input may be in regular binary format,\nso you might want to try \"binary\" instead.  Use --quiet to suppress this\nwarning.\n*** END WARNING ***\n",
+  "stdout": "28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a"
+ },
+ "format-warning-quiet": {
+  "ok": false,
+  "stderr": "",
+  "stdout": "28207538203d20302c0a2020693136203d20302c0a2020753332203d20302c0a2020693634203d20302c0a2020663332203d20302c0a2020663634203d20302c0a202062203d2066616c73652c0a20206e6f6e65203d20766f69642c0a2020636f6c6f72203d2072656420290a"
+ },
  "json-ann-b64-array": {
   "ok": false,
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where text was expected.\nCode location: capnp/layout.c++:2468\n*** END ERROR ***\n",

@@ -972,36 +972,61 @@ static int next_delimited_chunk(const char *s, size_t n, size_t *pos, int json,
 
 /* The IMPOSSIBLE verdicts of checkPlausibility in capnp.c++, which
  * refuses such input before reading it. Its other verdicts only warn. */
-static int flat_impossible(const uint8_t *p, size_t n, uint32_t nsegs) {
-  if (n < 8)
-    return 0;
-  if ((p[0] & 3) == 2) {
-    uint32_t seg = capnp_load_le32(p + 4);
-    return seg == 0 || seg >= nsegs;
-  }
-  if ((p[0] & 3) != 0)
-    return 1;
-  if (p[3] & 0x80)
-    return !(p[0] == 0xff && p[1] == 0xff && p[2] == 0xff && p[3] == 0xff &&
-             capnp_load_le32(p + 4) == 0);
-  return 0;
+/* The plausibility classes of the format check in compiler/capnp.c++. */
+enum { PL_PLAUSIBLE, PL_IMPLAUSIBLE, PL_WRONG_TYPE, PL_IMPOSSIBLE };
+
+/* Section words of the root type, 0 and 0 without a schema. */
+static uint16_t root_dwords, root_pwords;
+
+static int plausible_or_wrong_type(int p) {
+  return p == PL_PLAUSIBLE || p == PL_WRONG_TYPE;
 }
 
-static int binary_impossible(const uint8_t *p, size_t n) {
+static int flat_plausible(const uint8_t *p, size_t n, uint32_t nsegs) {
+  unsigned data, ptrs;
+  if (n < 8)
+    return PL_PLAUSIBLE;
+  if ((p[0] & 3) == 2) {
+    uint32_t seg = capnp_load_le32(p + 4);
+    return seg == 0 || seg >= nsegs ? PL_IMPOSSIBLE : PL_PLAUSIBLE;
+  }
+  if ((p[0] & 3) != 0)
+    return PL_IMPOSSIBLE;
+  if ((p[3] & 0x80) &&
+      !(p[0] == 0xff && p[1] == 0xff && p[2] == 0xff && p[3] == 0xff &&
+        capnp_load_le32(p + 4) == 0))
+    return PL_IMPOSSIBLE;
+  if (p[3] & 0xe0)
+    return PL_IMPLAUSIBLE;
+  data = (unsigned)p[4] | ((unsigned)p[5] << 8);
+  ptrs = (unsigned)p[6] | ((unsigned)p[7] << 8);
+  if (data + ptrs > 2048)
+    return PL_IMPLAUSIBLE;
+  if ((data < root_dwords && ptrs > root_pwords) ||
+      (data > root_dwords && ptrs < root_pwords))
+    return PL_WRONG_TYPE;
+  if (data > root_dwords && data - root_dwords > 128)
+    return PL_WRONG_TYPE;
+  if (ptrs > root_pwords && ptrs - root_pwords > 128)
+    return PL_WRONG_TYPE;
+  return PL_PLAUSIBLE;
+}
+
+static int binary_plausible(const uint8_t *p, size_t n) {
   uint32_t count, off;
   if (n < 8)
-    return 0;
+    return PL_PLAUSIBLE;
   count = capnp_load_le32(p) + 1u;
   if (count > 65536u)
-    return 1;
+    return PL_IMPOSSIBLE;
   if (count > 256u || capnp_load_le32(p + 4) > (1u << 27))
-    return 0;
+    return PL_IMPLAUSIBLE;
   off = 4u + count * 4u;
   if (off % 8u)
     off += 4u;
   if (n < (size_t)off + 8u)
-    return 0;
-  return flat_impossible(p + off, n - off, count);
+    return PL_PLAUSIBLE;
+  return flat_plausible(p + off, n - off, count);
 }
 
 /* The checks read at most 1040 unpacked bytes, so only the length past
@@ -1017,7 +1042,7 @@ static void put_unpacked(uint8_t *out, size_t *len, const uint8_t *src,
   *len += n;
 }
 
-static int packed_impossible(const uint8_t *p, size_t n, int flat) {
+static int packed_plausible(const uint8_t *p, size_t n, int flat) {
   uint8_t out[2048];
   size_t pos = 0, len = 0, end = n > 1024 ? 1024 : n;
   while (pos < end) {
@@ -1026,7 +1051,7 @@ static int packed_impossible(const uint8_t *p, size_t n, int flat) {
     for (i = 0; i < 8 && pos < end; i++) {
       if (tag & (1u << i)) {
         if (p[pos] == 0)
-          return 1;
+          return PL_IMPOSSIBLE;
         put_unpacked(out, &len, p + pos++, 1);
       } else {
         put_unpacked(out, &len, NULL, 1);
@@ -1046,10 +1071,10 @@ static int packed_impossible(const uint8_t *p, size_t n, int flat) {
   }
   if (len > sizeof(out))
     len = sizeof(out);
-  return flat ? flat_impossible(out, len, 1) : binary_impossible(out, len);
+  return flat ? flat_plausible(out, len, 1) : binary_plausible(out, len);
 }
 
-static int text_impossible(const uint8_t *p, size_t n, int json) {
+static int text_plausible(const uint8_t *p, size_t n, int json) {
   enum { PREAMBLE, COMMENT, BODY } state = PREAMBLE;
   size_t i;
   for (i = 0; i < n; i++) {
@@ -1064,41 +1089,142 @@ static int text_impossible(const uint8_t *p, size_t n, int json) {
         continue;
       }
       if (c != ' ' && c != '\n' && c != '\r' && c != '\t' && c != '\v')
-        return 1;
+        return PL_IMPOSSIBLE;
     } else if (state == COMMENT) {
       if (c == '\n') {
         state = PREAMBLE;
         continue;
       }
     } else if (c == '"' || (!json && c == '\'')) {
-      return 0;
+      return PL_PLAUSIBLE;
     }
     /* The JSON check compares a signed char, so NUL and bytes from 0x80
      * pass there. */
     if (((json ? (c > 0 && c < 0x20) : c < 0x20) && c != '\n' && c != '\r' &&
          c != '\t' && c != '\v') ||
         c == 0x7f)
-      return 1;
+      return PL_IMPOSSIBLE;
   }
-  return 0;
+  return PL_PLAUSIBLE;
 }
 
-static int input_impossible(int fmt, const uint8_t *p, size_t n) {
-  if (n > 8192)
-    n = 8192;
+static int input_plausible(int fmt, const uint8_t *p, size_t n) {
   switch (fmt) {
   case FMT_BINARY:
-    return binary_impossible(p, n);
+    return binary_plausible(p, n);
   case FMT_PACKED:
-    return packed_impossible(p, n, 0);
+    return packed_plausible(p, n, 0);
   case FMT_FLAT_PACKED:
-    return packed_impossible(p, n, 1);
+    return packed_plausible(p, n, 1);
   case FMT_TEXT:
   case FMT_JSON:
-    return text_impossible(p, n, fmt == FMT_JSON);
+    return text_plausible(p, n, fmt == FMT_JSON);
   default:
-    return flat_impossible(p, n, 1);
+    return flat_plausible(p, n, 1);
   }
+}
+
+static const char *fmt_name(int fmt) {
+  static const char *const names[] = {"binary",    "packed", "flat",
+                                      "flat-packed", "canonical", "text",
+                                      "json"};
+  return names[fmt];
+}
+
+static int guess_format(const uint8_t *p, size_t n) {
+  static const int order[] = {FMT_BINARY, FMT_TEXT, FMT_PACKED,
+                              FMT_JSON,   FMT_FLAT, FMT_FLAT_PACKED};
+  size_t i;
+  for (i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
+    if (plausible_or_wrong_type(input_plausible(order[i], p, n)))
+      return order[i];
+  }
+  return -1;
+}
+
+/* checkPlausibility in compiler/capnp.c++ on the first read buffer.
+ * Prints the warning for input that may be in another format or of
+ * another type. 1 when the input cannot be in @fmt. */
+static int check_plausibility(int fmt, const uint8_t *p, size_t n) {
+  const char *f = fmt_name(fmt);
+  int guess;
+  if (n > 8192)
+    n = 8192;
+  switch (input_plausible(fmt, p, n)) {
+  case PL_IMPOSSIBLE:
+    return 1;
+  case PL_IMPLAUSIBLE:
+    guess = guess_format(p, n);
+    fflush(stdout);
+    if (guess >= 0)
+      fprintf(stderr,
+              "*** WARNING ***\n"
+              "The input data does not appear to be in \"%s\" format. It\n"
+              "looks like it may be in \"%s\" format. I'll try to parse\n"
+              "it in \"%s\" format as you requested, but if it doesn't "
+              "work,\n"
+              "try \"%s\" instead. Use --quiet to suppress this warning.\n"
+              "*** END WARNING ***\n",
+              f, fmt_name(guess), f, f);
+    else
+      fprintf(stderr,
+              "*** WARNING ***\n"
+              "The input data does not appear to be in \"%s\" format, nor\n"
+              "in any other known format. I'll try to parse it in \"%s\"\n"
+              "format anyway, as you requested. Use --quiet to suppress "
+              "this warning.\n"
+              "*** END WARNING ***\n",
+              f, f);
+    break;
+  case PL_WRONG_TYPE:
+    fflush(stdout);
+    if (fmt == FMT_FLAT &&
+        plausible_or_wrong_type(binary_plausible(p, n)))
+      fputs("*** WARNING ***\n"
+            "The input data does not appear to match the schema that you "
+            "specified. I'll try\n"
+            "to parse it anyway, but if it doesn't look right, please verify "
+            "that you\n"
+            "have the right schema. This could also be because the input is "
+            "not in \"flat\"\n"
+            "format; indeed, it looks like this input may be in regular "
+            "binary format,\n"
+            "so you might want to try \"binary\" instead.  Use --quiet to "
+            "suppress this\n"
+            "warning.\n"
+            "*** END WARNING ***\n",
+            stderr);
+    else if (fmt == FMT_FLAT_PACKED &&
+             plausible_or_wrong_type(packed_plausible(p, n, 0)))
+      fputs("*** WARNING ***\n"
+            "The input data does not appear to match the schema that you "
+            "specified. I'll try\n"
+            "to parse it anyway, but if it doesn't look right, please verify "
+            "that you\n"
+            "have the right schema. This could also be because the input is "
+            "not in \"flat-packed\"\n"
+            "format; indeed, it looks like this input may be in regular "
+            "packed format,\n"
+            "so you might want to try \"packed\" instead.  Use --quiet to "
+            "suppress this\n"
+            "warning.\n"
+            "*** END WARNING ***\n",
+            stderr);
+    else
+      fputs("*** WARNING ***\n"
+            "The input data does not appear to be the type that you "
+            "specified.  I'll try\n"
+            "to parse it anyway, but if it doesn't look right, please verify "
+            "that you\n"
+            "have the right type.  Use --quiet to suppress this warning.\n"
+            "*** END WARNING ***\n",
+            stderr);
+    break;
+  default:
+    break;
+  }
+  fflush(stderr);
+  return 0;
 }
 
 /* `capnp` lifts the nesting and traversal limits for every conversion,
@@ -1369,6 +1495,8 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
   uint64_t lowest = 8u * 1024 * 1024, stack;
   int want;
   memset(&j, 0, sizeof(j));
+  if (dyn && type_name)
+    capnp_dyn_root_sections(dyn, type_name, &root_dwords, &root_pwords);
   j.in_buf = read_all(stdin, &j.in_len);
   if (!j.in_buf)
     return 1;
@@ -1412,7 +1540,7 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
     free(in_buf);
     return 1;
   }
-  if (!quiet && input_impossible(from_fmt, (const uint8_t *)in_buf, in_len)) {
+  if (!quiet && check_plausibility(from_fmt, (const uint8_t *)in_buf, in_len)) {
     fprintf(stderr, "capnp-eval: the input is not in the requested format\n");
     free(in_buf);
     return 1;

@@ -178,6 +178,12 @@ CAPNP_JANET_HIDDEN const char *capnp_dyn_eval_msg(void);
  * file. */
 CAPNP_JANET_HIDDEN int capnp_dyn_main_scope_has(capnp_dyn_t *d,
                                                 const char *name, size_t n);
+/* Data and pointer section words of root type @type_name. Both are 0
+ * when the type does not resolve. */
+CAPNP_JANET_HIDDEN int capnp_dyn_root_sections(capnp_dyn_t *d,
+                                               const char *type_name,
+                                               uint16_t *dwords,
+                                               uint16_t *pwords);
 /* A `using` declaration of a schema file. The request has no node for
  * it. `scope` is the dotted name of the declaration it is nested in, ""
  * at the top level of the file. `import_name` is the string of an
