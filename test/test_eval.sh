@@ -251,4 +251,26 @@ for args in "--bogus" "convert $NODE" "convert bogus:text $NODE Node" "frob" \
     exit 1
   fi
 done
+# A compiled request that the schema loader rejects: capnp-eval prints the
+# description 1.6.1 SchemaLoader gives for it, from load-161.tsv.
+mkdir -p "$TMP/fakebin"
+BADREQ="$ROOT/test/fixtures/calculator_add_2_3.bin"
+printf '#!/bin/sh\ncat "%s"\n' "$BADREQ" >"$TMP/fakebin/capnp"
+chmod +x "$TMP/fakebin/capnp"
+want="capnp-eval: $(awk -F'\t' '$1 == "calculator_add_2_3.bin" { print $3 }' \
+  "$ROOT/test/fixtures/load-161.tsv")"
+test "$want" != "capnp-eval: "
+for args in "eval $ROOT/schema/codegen-features.capnp answer" \
+  "convert text:binary $NODE Node" "decode $NODE Node"; do
+  # shellcheck disable=SC2086
+  set -- $args
+  if got=$(printf '()' | PATH="$TMP/fakebin:$PATH" "$BIN" "$@" 2>&1 >/dev/null); then
+    echo "capnp-eval $args: loaded a rejected request" >&2
+    exit 1
+  fi
+  if [[ $got != "$want" ]]; then
+    echo "capnp-eval $args: '$got', expected '$want'" >&2
+    exit 1
+  fi
+done
 echo "ok eval"

@@ -134,6 +134,7 @@ static int compile_files(const char *schema_path, const char *const *extra,
   FILE *pipe;
   char *req = NULL;
   size_t req_len = 0;
+  char why[1024];
   int i;
 
   if (has_quote(schema_path)) {
@@ -186,7 +187,11 @@ static int compile_files(const char *schema_path, const char *const *extra,
     free(req);
     return -1;
   }
-  if (capnp_dyn_init(out_dyn, (const uint8_t *)req, req_len) != CAPNP_OK) {
+  if (capnp_dyn_init_ex(out_dyn, (const uint8_t *)req, req_len, why,
+                        sizeof(why)) != CAPNP_OK) {
+    if (!quiet)
+      fprintf(stderr, "capnp-eval: %s\n",
+              why[0] ? why : "the schema request cannot be loaded");
     free(req);
     return -1;
   }
@@ -2471,10 +2476,8 @@ int main(int argc, char **argv) {
     else if (flag_binary)
       eval_fmt = FMT_BINARY;
 
-    if (compile_schema(schema_path, import_dirs, nimports, &dyn)) {
-      fprintf(stderr, "capnp-eval: capnp compile failed\n");
+    if (compile_schema(schema_path, import_dirs, nimports, &dyn))
       return 1;
-    }
     if (!name_in_scope(dyn, schema_path, expr, 0) ||
         prepare_eval_aliases(schema_path, import_dirs, nimports, &dyn)) {
       capnp_dyn_free(dyn);
