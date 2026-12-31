@@ -473,9 +473,10 @@ def slot_ptrs(typ, val):
     return make
 
 
-def list_elem(kind, node):
+def list_elem(kind, node, which=0):
     # A field or const of type List(x) whose element type pointer is the
-    # not_struct kind.
+    # not_struct kind. which sets the field's union tag; 1.6.1 validates
+    # neither the slot nor the group of a tag past 1.
     def make():
         r = Req(1)
         n = r.node(0, 0x7001, "a:S", node)
@@ -483,6 +484,7 @@ def list_elem(kind, node):
             r.m.put_at(n, 24, "H", 1)
             (f,) = r.members(n, 1, FIELD)
             r.field_name(f, "x", 0)
+            r.m.put_at(f, 8, "H", which)
             tat, vat = r.ptr(f, FIELD, 2), r.ptr(f, FIELD, 3)
         else:
             tat, vat = r.ptr(n, NODE, 3), r.ptr(n, NODE, 4)
@@ -491,6 +493,25 @@ def list_elem(kind, node):
         not_struct(r, r.ptr(t, TYPE, 0), kind)
         v = r.m.struct(vat, VALUE)
         r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def unknown_which_offset():
+    # Struct S has no data words. Field x has union tag 0x3900, offset
+    # 1000 and type UInt64. 1.6.1 checks the offset of slot fields only.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+        r.m.put_at(n, 24, "H", 1)
+        (f,) = r.members(n, 1, FIELD)
+        r.field_name(f, "x", 0)
+        r.m.put_at(f, 4, "I", 1000)
+        r.m.put_at(f, 8, "H", 0x3900)
+        t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+        r.m.put_at(t, 0, "H", 9)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", 9)
         return r.bytes()
     return make
 
@@ -599,6 +620,8 @@ CASES = {
     "slot-value-eight-list": slot_ptrs(None, "eight"),
     "field-list-elem-text": list_elem("text", ND_STRUCT),
     "field-list-elem-eight-list": list_elem("eight", ND_STRUCT),
+    "field-unknown-which-list-elem-eight-list": list_elem("eight", ND_STRUCT, 0x3900),
+    "field-unknown-which-offset": unknown_which_offset(),
     "const-list-elem-text": list_elem("text", ND_CONST),
     "super-list-elem-text": super_list_elem("text"),
     "super-list-elem-eight-list": super_list_elem("eight"),

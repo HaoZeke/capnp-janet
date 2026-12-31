@@ -2313,7 +2313,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         }
       }
       df->offset = capnp_get_u32(&f, 4, 0);
-      if (slot_offset_oob(st, &f, df->offset)) {
+      if (fwhich == 0 && slot_offset_oob(st, &f, df->offset)) {
         char msg[384];
         snprintf(msg, sizeof(msg),
                  "no schema node loaded; expected fieldBits * (offset + 1) <= "
@@ -2328,7 +2328,8 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         drop_last_struct(d);
         return CAPNP_OK;
       }
-      if (capnp_getp(&f, 2, &typ) == CAPNP_OK && typ.kind == CAPNP_PK_STRUCT) {
+      if (fwhich == 0 && capnp_getp(&f, 2, &typ) == CAPNP_OK &&
+          typ.kind == CAPNP_PK_STRUCT) {
         df->type_proto = typ;
         df->has_type_proto = 1;
       }

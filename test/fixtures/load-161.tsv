@@ -39,6 +39,8 @@ schema-crafted/field-ann-eight-base64.bin	ok
 schema-crafted/field-ann-ptr-name.bin	ok
 schema-crafted/field-list-elem-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/field-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/field-unknown-which-list-elem-eight-list.bin	ok
+schema-crafted/field-unknown-which-offset.bin	ok
 schema-crafted/fields-four-codeorder.bin	err	expected field.getCodeOrder() < sawCodeOrder.size() && !sawCodeOrder[field.getCodeOrder()]; invalid codeOrder
 schema-crafted/fields-four-dup.bin	err	duplicate name; name = 
 schema-crafted/fields-ptr-dup.bin	err	duplicate name; name = a
