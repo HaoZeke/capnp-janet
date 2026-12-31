@@ -3035,6 +3035,10 @@ static Janet cfun_rpc_recv(int32_t argc, Janet *argv) {
   if (w->fd < 0)
     janet_panic("capnp/rpc-recv: connection has no socket");
   bad = capnp_rpc_recv_fd(&w->conn, w->fd);
+  if (bad == CAPNP_ERR_FLOW) {
+    raise_pending(w);
+    janet_panic("capnp/rpc-recv: unanswered calls exceed the flow limit");
+  }
   if (bad == CAPNP_ERR_FRAMING || bad == CAPNP_ERR_BOUNDS ||
       bad == CAPNP_ERR_IO || bad == CAPNP_ERR_ALLOC)
     janet_panic("capnp/rpc-recv: short frame");
@@ -3043,6 +3047,14 @@ static Janet cfun_rpc_recv(int32_t argc, Janet *argv) {
     janet_panic("capnp/rpc-recv: rejected frame");
   }
   raise_pending(w);
+  return janet_wrap_nil();
+}
+
+static Janet cfun_rpc_set_flow_limit(int32_t argc, Janet *argv) {
+  rpc_conn_wrap *w = get_rpc(argv, 0);
+  janet_fixarity(argc, 2);
+  if (capnp_rpc_set_flow_limit(&w->conn, janet_getsize(argv, 1)) != CAPNP_OK)
+    janet_panic("capnp/rpc-set-flow-limit: out of memory");
   return janet_wrap_nil();
 }
 
@@ -3503,7 +3515,12 @@ static const JanetReg capnp_cfuns[] = {
     {"rpc-dial-tcp", cfun_rpc_dial_tcp, "(capnp/rpc-dial-tcp host port)"},
     {"rpc-dial-unix", cfun_rpc_dial_unix, "(capnp/rpc-dial-unix path)"},
     {"rpc-recv", cfun_rpc_recv,
-     "(capnp/rpc-recv conn)\n\nRead one frame from the socket and handle it."},
+     "(capnp/rpc-recv conn)\n\nRead one frame from the socket and handle it. "
+     "Panics without reading while unanswered calls exceed the flow limit."},
+    {"rpc-set-flow-limit", cfun_rpc_set_flow_limit,
+     "(capnp/rpc-set-flow-limit conn words)\n\n"
+     "Stop reading while calls not yet returned hold more than words "
+     "words of Call messages, as RpcSystem::setFlowLimit does."},
     {"rpc-answer-cap", cfun_rpc_answer_cap,
      "(capnp/rpc-answer-cap conn question-id)"},
     {"rpc-stream", cfun_rpc_stream,

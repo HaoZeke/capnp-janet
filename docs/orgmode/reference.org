@@ -651,6 +651,14 @@ connection must end with an Abort of its own. Send functions return
 - =capnp_rpc_idle= :: =int capnp_rpc_idle(capnp_rpc_conn_t *c)=.
   Reports that no complete frame is waiting, and completes a loopback
   disembargo check that was deferred.
+- =capnp_rpc_set_flow_limit= :: =int capnp_rpc_set_flow_limit(capnp_rpc_conn_t *c, size_t words)=.
+  =RpcSystem::setFlowLimit=. Calls not yet returned count the words of
+  their Call messages. When that count exceeds =words= before a read,
+  reading stops until a call returns, or the limit changes, and the
+  count is below =words=. =SIZE_MAX=, the default, is no limit.
+- =capnp_rpc_flow_check= :: =int capnp_rpc_flow_check(capnp_rpc_conn_t *c)=.
+  The check before each read. Returns =CAPNP_ERR_FLOW= while the limit
+  holds the next message back, and runs =capnp_rpc_idle= then.
 - =capnp_rpc_send_bootstrap= :: =uint32_t capnp_rpc_send_bootstrap(capnp_rpc_conn_t *c)=.
 - =capnp_rpc_send_call= :: =uint32_t capnp_rpc_send_call(capnp_rpc_conn_t *c, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, uint16_t params_dwords, uint16_t params_pwords, capnp_rpc_fill_fn fill, void *fill_ctx)=.
   =fill= may be NULL. A non-zero return from =fill= skips the send. The
@@ -756,7 +764,8 @@ caller buffer.
   Reads 1 frame and handles it.
 - =capnp_rpc_recv_fd= :: =int capnp_rpc_recv_fd(capnp_rpc_conn_t *conn, int fd)=.
   Same read for a connection that already has a send callback. A stream
-  that ends is answered with Abort.
+  that ends is answered with Abort. Returns =CAPNP_ERR_FLOW= without
+  reading when =capnp_rpc_flow_check= does.
 - =capnp_link_close= :: =void capnp_link_close(capnp_link_t *link)=.
   Closes the socket and frees vat buffers.
 
@@ -1053,6 +1062,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-dial-tcp= :: =(capnp/rpc-dial-tcp host port)=.
 - =capnp/rpc-dial-unix= :: =(capnp/rpc-dial-unix path)=.
 - =capnp/rpc-recv= :: =(capnp/rpc-recv conn)=. 1 socket frame, then handle.
+  Panics without reading while unanswered calls exceed the flow limit.
+- =capnp/rpc-set-flow-limit= :: =(capnp/rpc-set-flow-limit conn words)=.
+  =capnp_rpc_set_flow_limit= on the connection.
 - =capnp/rpc-answer-cap= :: =(capnp/rpc-answer-cap conn question-id)=.
   Import id when the result content is a capability, as a Bootstrap
   answer is. Panics when it is not. A capability nested in a result

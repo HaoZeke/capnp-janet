@@ -253,10 +253,28 @@ typedef struct rpc_side {
    * action that waits for the idle report takes the next number. */
   uint64_t idle_seq;
   uint64_t loopback_seq;
-  /* Body bytes of stream calls, indexed by question slot. Allocated on
-   * the first stream send so other connections stay the same size. */
-  uint32_t *qbytes;
+  /* Allocated on the first stream send, kept call or flow limit, so
+   * other connections stay the same size. */
+  struct rpc_extra *extra;
 } rpc_side_t;
+
+typedef struct rpc_extra {
+  /* Body bytes of stream calls, indexed by question slot. */
+  uint32_t qbytes[CAPNP_RPC_MAX_QUESTIONS];
+  /* rpc.c++ callWordsInFlight is the words of each answer slot that is
+   * SLOT_MARKED or SLOT_QUIET, plus `deferred`, the calls a Finish
+   * cancels from kj::evalLast. `pending` is the call just answered:
+   * rpc.c++ checks the limit for the next message before that call
+   * returns. */
+  uint64_t awords[CAPNP_RPC_MAX_ANSWERS];
+  uint64_t deferred;
+  uint64_t pending;
+  size_t flow_limit;
+  /* rpc.c++ flowWaiter: set when the words exceed the limit at a read,
+   * cleared only once a call returns, or the limit changes, and the
+   * words are below the limit. */
+  int blocked;
+} rpc_extra_t;
 
 /* Two pointers on this block showed up as extra heap on every
  * connection. 144 is the size without them. */
@@ -301,9 +319,40 @@ static void side_drop(const capnp_rpc_conn_t *c)
     free(s->holds);
     free(s->in.data);
     free(s->loopback);
-    free(s->qbytes);
+    free(s->extra);
   }
   free(s);
+}
+
+static rpc_extra_t *extra_get(const capnp_rpc_conn_t *c, int create)
+{
+  rpc_side_t *side = side_get(c, create);
+  if (side == NULL)
+    return NULL;
+  if (side->extra == NULL && create) {
+    side->extra = (rpc_extra_t *)calloc(1, sizeof *side->extra);
+    if (side->extra != NULL)
+      side->extra->flow_limit = SIZE_MAX;
+  }
+  return side->extra;
+}
+
+static uint64_t flow_words(const capnp_rpc_conn_t *c, const rpc_extra_t *extra)
+{
+  uint64_t words = extra->deferred;
+  int i;
+  for (i = 0; i < CAPNP_RPC_MAX_ANSWERS; i++)
+    if (c->answers[i].used == SLOT_MARKED || c->answers[i].used == SLOT_QUIET)
+      words += extra->awords[i];
+  return words;
+}
+
+/* rpc.c++ maybeUnblockFlow. */
+static void flow_maybe_unblock(const capnp_rpc_conn_t *c)
+{
+  rpc_extra_t *extra = extra_get(c, 0);
+  if (extra != NULL && extra->blocked && flow_words(c, extra) < extra->flow_limit)
+    extra->blocked = 0;
 }
 
 capnp_rpc_inbuf_t *capnp_rpc_inbuf(const capnp_rpc_conn_t *c)
@@ -1007,6 +1056,13 @@ static int answer_release_caps(capnp_rpc_conn_t *c, uint32_t qid)
 
 static int send_results_sent_elsewhere(capnp_rpc_conn_t *c, uint32_t qid);
 
+/* Words in the segments of the message capnp_rpc_handle is handling,
+ * the size rpc.c++ charges a call against the flow limit. */
+static _Thread_local uint64_t call_words;
+/* Set when that message left a call running: an answer kept for
+ * sendResultsTo.yourself or onlyPromisePipeline. */
+static _Thread_local int call_kept;
+
 /* Keep a Return until `Finish`, so a call pipelined against this answer
  * can still find the capability it names. A call that asked for
  * sendResultsTo.yourself sends nothing yet: the kept Return waits for a
@@ -1029,6 +1085,12 @@ static int keep_answer(capnp_rpc_conn_t *c, capnp_builder_t *b, uint32_t qid,
                              : mode == KEEP_QUIET  ? SLOT_QUIET
                                                    : 1;
         c->answers[i].question_id = qid;
+        if (mode != KEEP_SEND) {
+          rpc_extra_t *extra = extra_get(c, 1);
+          if (extra != NULL)
+            extra->awords[i] = call_words;
+          call_kept = 1;
+        }
       }
       break;
     }
@@ -1866,6 +1928,10 @@ int capnp_rpc_idle(capnp_rpc_conn_t *c)
   if (s == NULL)
     return CAPNP_ERR_ALLOC;
   s->defer_loopback = 1;
+  if (s->extra != NULL && s->extra->deferred != 0) {
+    s->extra->deferred = 0;
+    flow_maybe_unblock(c);
+  }
   /* kj::evalLast runs what was queued last first, and an Abort ends the
    * connection before the rest of them can send. */
   while (!s->aborted) {
@@ -3634,26 +3700,21 @@ static int question_slot(const capnp_rpc_conn_t *c, uint32_t qid)
 
 static uint32_t *stream_qbytes(capnp_rpc_conn_t *c)
 {
-  rpc_side_t *side = side_get(c, 1);
-  if (side == NULL)
-    return NULL;
-  if (side->qbytes == NULL)
-    side->qbytes =
-        (uint32_t *)calloc(CAPNP_RPC_MAX_QUESTIONS, sizeof(uint32_t));
-  return side->qbytes;
+  rpc_extra_t *extra = extra_get(c, 1);
+  return extra == NULL ? NULL : extra->qbytes;
 }
 
 static uint64_t stream_inflight(capnp_rpc_conn_t *c, const capnp_rpc_stream_t *s)
 {
-  rpc_side_t *side = side_get(c, 0);
+  rpc_extra_t *extra = extra_get(c, 0);
   uint64_t n = 0;
   int i;
-  if (side == NULL || side->qbytes == NULL)
+  if (extra == NULL)
     return 0;
   for (i = 0; i < s->nout; i++) {
     int slot = question_slot(c, s->qids[i]);
     if (slot >= 0)
-      n += side->qbytes[slot];
+      n += extra->qbytes[slot];
   }
   return n;
 }
@@ -3849,6 +3910,9 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
   capnp_ptr_t root, body;
   int rc = CAPNP_OK;
   uint16_t which;
+  uint64_t outer_words = call_words;
+  int outer_kept = call_kept;
+  uint32_t i;
 
   if (capnp_message_from_flat(&m, data, len) != CAPNP_OK)
     return CAPNP_ERR_FRAMING;
@@ -3881,6 +3945,10 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
     body.kind = CAPNP_PK_STRUCT;
   }
 
+  call_words = 0;
+  for (i = 0; i < m.nsegs; i++)
+    call_words += m.segs[i].words;
+  call_kept = 0;
   switch (which) {
   case CAPNP_RPC_MSG_UNIMPLEMENTED:
     rc = handle_unimplemented(c, &body);
@@ -3893,6 +3961,11 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
     break;
   case CAPNP_RPC_MSG_CALL:
     rc = handle_call(c, &body);
+    if (rc == CAPNP_OK && !call_kept) {
+      rpc_extra_t *extra = extra_get(c, 0);
+      if (extra != NULL)
+        extra->pending = call_words;
+    }
     break;
   case CAPNP_RPC_MSG_FINISH:
     /* The caller is done with the answer, so the results it might have
@@ -3916,6 +3989,11 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
         rc = holds_take(c, qid, later);
       if (rc == CAPNP_OK && !capnp_get_bool(&body, FINISH_RELEASE_CAPS_BIT, 0))
         rc = answer_release_caps(c, qid);
+      if (later) {
+        rpc_extra_t *extra = extra_get(c, 0);
+        if (extra != NULL)
+          extra->deferred += extra->awords[a - c->answers];
+      }
       answer_drop(c, qid);
     }
     break;
@@ -3939,6 +4017,47 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
     break;
   }
 
+  call_kept = outer_kept;
+  call_words = outer_words;
   capnp_message_free(&m);
   return rc;
+}
+
+int capnp_rpc_set_flow_limit(capnp_rpc_conn_t *c, size_t words)
+{
+  rpc_extra_t *extra;
+  if (c == NULL)
+    return CAPNP_ERR_ARG;
+  extra = extra_get(c, 1);
+  if (extra == NULL)
+    return CAPNP_ERR_ALLOC;
+  extra->flow_limit = words;
+  flow_maybe_unblock(c);
+  return CAPNP_OK;
+}
+
+/* rpc.c++ messageLoop, before each read. */
+int capnp_rpc_flow_check(capnp_rpc_conn_t *c)
+{
+  rpc_extra_t *extra;
+  uint64_t words;
+  if (c == NULL)
+    return CAPNP_ERR_ARG;
+  extra = extra_get(c, 0);
+  if (extra == NULL)
+    return CAPNP_OK;
+  words = flow_words(c, extra);
+  if (!extra->blocked && words + extra->pending > extra->flow_limit)
+    extra->blocked = 1;
+  if (extra->pending != 0) {
+    extra->pending = 0;
+    flow_maybe_unblock(c);
+  }
+  /* Nothing else is left for the event loop, so kj::evalLast runs. */
+  if (extra->blocked) {
+    int rc = capnp_rpc_idle(c);
+    if (rc != CAPNP_OK)
+      return rc;
+  }
+  return extra->blocked ? CAPNP_ERR_FLOW : CAPNP_OK;
 }

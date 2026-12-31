@@ -93,7 +93,10 @@ struct Peer {
 	                    network, kj::Maybe<capnp::Capability::Client>(nullptr))
 	              : kj::heap<capnp::RpcSystem<capnp::rpc::twoparty::VatId>>(
 	                    network, kj::Maybe<capnp::Capability::Client>(
-	                                 Adder::Client(kj::heap<AdderImpl>())))) {}
+	                                 Adder::Client(kj::heap<AdderImpl>())))) {
+		if (mode.rfind("flow:", 0) == 0)
+			rpc->setFlowLimit((size_t)strtoull(mode.c_str() + 5, nullptr, 10));
+	}
 	kj::Own<kj::AsyncIoStream> stream;
 	capnp::TwoPartyVatNetwork network;
 	PromiseBootstrap factory;
@@ -119,7 +122,8 @@ int main(int argc, char **argv) {
 	unsigned int port = argc > 1 ? (unsigned int)atoi(argv[1]) : 0;
 	auto io = kj::setupAsyncIo();
 	// "promise" serves a bootstrap that capnp-C++ sends as senderPromise
-	// and resolves right after; "none" serves no bootstrap at all.
+	// and resolves right after; "none" serves no bootstrap at all;
+	// "flow:<words>" serves Adder with RpcSystem::setFlowLimit(words).
 	std::string mode = argc > 2 ? argv[2] : "";
 	Ignore ignore;
 	kj::TaskSet tasks(ignore);

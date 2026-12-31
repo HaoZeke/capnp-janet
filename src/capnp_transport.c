@@ -536,8 +536,12 @@ static int read_entire(capnp_rpc_conn_t *c, int fd, const uint8_t *prefix,
 int capnp_rpc_recv_fd(capnp_rpc_conn_t *c, int fd) {
   capnp_rpc_inbuf_t *in;
   const size_t cap = CAPNP_RPC_INBUF_WORDS * 8;
+  int rc;
   if (!c || fd < 0)
     return CAPNP_ERR_ARG;
+  rc = capnp_rpc_flow_check(c);
+  if (rc != CAPNP_OK)
+    return rc;
   in = capnp_rpc_inbuf(c);
   if (in == NULL)
     return CAPNP_ERR_ALLOC;

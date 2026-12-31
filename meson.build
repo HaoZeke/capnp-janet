@@ -824,6 +824,15 @@ test(
   timeout: 120,
 )
 
+test_rpc_flow = executable(
+  'test_rpc_flow',
+  'test/test_rpc_flow.c',
+  dependencies: capnp_janet_dep,
+  include_directories: test_inc,
+  c_args: ['-D_POSIX_C_SOURCE=200809L'],
+)
+test('rpc_flow', test_rpc_flow)
+
 test_transport = executable(
   'test_transport',
   'test/test_transport.c',
@@ -930,6 +939,25 @@ if cpp_ok and capnp_rpc_dep.found() and capnp_tool.found() and capnpc_cpp.found(
     ['interop' / 'rpc_peer_server.c++', adder_cpp],
     dependencies: capnp_rpc_dep,
     override_options: ['cpp_std=c++17'],
+  )
+
+  flow_peer = executable(
+    'flow_peer',
+    ['interop' / 'flow_peer.c++', adder_cpp],
+    dependencies: capnp_rpc_dep,
+    override_options: ['cpp_std=c++17'],
+  )
+
+  test(
+    'rpc_flow_peer',
+    bash,
+    args: [
+      meson.project_source_root() / 'test/test_rpc_flow_peer.sh',
+      flow_peer.full_path(),
+      test_rpc_flow.full_path(),
+    ],
+    depends: [flow_peer, test_rpc_flow],
+    timeout: 120,
   )
 
   rpc_client_c = executable(

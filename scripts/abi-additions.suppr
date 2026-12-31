@@ -130,3 +130,11 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_dyn_init_ex
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_rpc_set_flow_limit
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_rpc_flow_check

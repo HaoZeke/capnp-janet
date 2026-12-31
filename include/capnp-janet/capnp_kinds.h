@@ -37,7 +37,10 @@ enum {
   CAPNP_ERR_IO = 10,
   /* A schema value cannot describe a wire object, for example a
    * discriminant that lands past the struct's data section. */
-  CAPNP_ERR_SCHEMA = 11
+  CAPNP_ERR_SCHEMA = 11,
+  /* capnp_rpc_recv_fd read nothing: the calls not yet returned exceed
+   * the connection's flow limit. */
+  CAPNP_ERR_FLOW = 12
 };
 
 /* Wire pointer kinds (bits 0-1). */
