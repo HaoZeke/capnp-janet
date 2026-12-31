@@ -381,6 +381,13 @@ test_struct_list_view = executable(
 )
 test('struct_list_view', test_struct_list_view)
 
+test_handle_alias = executable(
+  'test_handle_alias',
+  'test/test_handle_alias.c',
+  dependencies: capnp_janet_dep,
+)
+test('handle_alias', test_handle_alias)
+
 # Documented programs. They exercise the public headers and exit non-zero
 # when a read-back disagrees with the value just written, or when the
 # segment sizes disagree with the usage guide.

@@ -2117,6 +2117,7 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
   }
   if (list->esize == CAPNP_SZ_COMPOSITE) {
     size_t start;
+    uint16_t dwords = list->dwords, pwords = list->pwords;
     /* ListReader::getStructElement multiplies the index by the step.
      * A list whose span check passed already proved every in-range
      * pointer word fits, so that product needs no second overflow
@@ -2140,8 +2141,8 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
       return capnp_nest_struct_fail(list);
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT,
              list->depth_left - 1);
-    out->dwords = list->dwords;
-    out->pwords = list->pwords;
+    out->dwords = dwords;
+    out->pwords = pwords;
     return CAPNP_OK;
   }
   return CAPNP_ERR_KIND;
@@ -2290,7 +2291,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
    * and before that word is read. */
   if (list->esize == CAPNP_SZ_COMPOSITE) {
     size_t start;
-    uint16_t pwords = list->pwords;
+    uint16_t dwords = list->dwords, pwords = list->pwords;
     /* ListReader::getStructElement: index * step, then nestingLimit - 1.
      * readListPointer already bounds-checked the span, recorded in
      * body_byte, so an element of that list skips the segment walk.
@@ -2322,7 +2323,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
       return capnp_nest_struct_fail(list);
     depth = list->depth_left - 1;
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT, depth);
-    out->dwords = list->dwords;
+    out->dwords = dwords;
     out->pwords = pwords;
     return CAPNP_OK;
   }

@@ -21,7 +21,7 @@
  * Struct-list view: the elements of a list read as structs, checked once.
  *
  * capnp_struct_list_view_open takes any list handle capnp_list_get_struct
- * takes. It returns CAPNP_ERR_KIND for a handle that is not a list, as
+ * takes, including the view's own `list` member. It returns CAPNP_ERR_KIND for a handle that is not a list, as
  * capnp_list_get_struct does. It returns CAPNP_ERR_BOUNDS when the
  * message has no bytes for the handle's segment or when any element of
  * the list would sit outside that segment; a list read through

@@ -214,6 +214,7 @@ The integer readers return =dflt= when the bytes are absent.
   and =CAPNP_ERR_KIND= for an index in range. A composite element's
   =depth_left= is 1 less than the list's. A pointer element follows once,
   at the list's =depth_left=. The segment order is under Limits and errors.
+  =out= may be =list=.
 - =capnp_list_get_text= :: =int capnp_list_get_text(const capnp_ptr_t *list, uint32_t index, const char **out, size_t *len)=.
   =List(Text)= element, or the text at pointer 0 of a composite element.
   The composite form is the upgrade of a pointer list. The read is
@@ -247,7 +248,7 @@ function, with the same address in every file.
   void element returns an empty struct. Bit-list element =i= starts at
   byte =i/8= when nesting remains. =capnp_get_bool= at offset 0 reads the
   low bit of that byte. Nesting and the bounds codes are under Limits and
-  errors.
+  errors. =out= may be =list=.
 
 The struct field readers (=capnp_get_u8= to =capnp_get_bool=),
 =capnp_list_get_struct= and =capnp_list_getp= are also inline in
@@ -389,9 +390,10 @@ The =capnp_message_t= must outlive the view, and caller-owned segment
 bytes must stay valid while the message uses them.
 
 - =capnp_struct_list_view_open= :: =int capnp_struct_list_view_open(const capnp_ptr_t *list, capnp_struct_list_view_t *v)=.
-  Takes any handle =capnp_list_get_struct= takes. A handle that is not a
-  list returns =CAPNP_ERR_KIND=. A segment with no bytes, or a list with
-  an element outside its segment, returns =CAPNP_ERR_BOUNDS=. Lists read
+  Takes any handle =capnp_list_get_struct= takes, =&v->list= included. A
+  handle that is not a list returns =CAPNP_ERR_KIND=. A segment with no
+  bytes, or a list with an element outside its segment, returns
+  =CAPNP_ERR_BOUNDS=. Lists read
   through =capnp_root=, =capnp_getp= and =capnp_list_getp= always fit. A
   list of 1 or more elements with =depth_left= 0 returns
   =CAPNP_ERR_DEPTH=, the code =capnp_list_get_struct= returns for each of
