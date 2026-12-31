@@ -26,7 +26,7 @@ RPC: https://capnproto.org/rpc
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check. A request with a node that fails a SchemaLoader check fails to load as a whole with =CAPNP_ERR_SCHEMA=, and =capnp_dyn_init_ex= returns the 1.6.1 exception description. The checks include a type id that names a node of another kind, and a const value of another kind than its type | =wire=, =codegen=, =verify_161=, =schema_parity=, =load_161= |
+| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check. A request with a node that fails a SchemaLoader check fails to load as a whole with =CAPNP_ERR_SCHEMA=, and =capnp_dyn_init_ex= returns the 1.6.1 exception description. The checks include a type id that names a node of another kind, and a const value of another kind than its type, and a node name that is not valid text | =wire=, =codegen=, =verify_161=, =schema_parity=, =load_161= |
 | Bool, integers, floats | supported | Every width, including =Int64= and =UInt64= past =2^53= | =codegen=, =lists= |
 | Enums | supported | Generated getter stores the enumerant ordinal | =codegen= (=schema/codegen-features.capnp= =Tone=) |
 | Text and Data | supported | NUL rule, interior NUL in list text, raw Data | =list_text=, =codegen= |

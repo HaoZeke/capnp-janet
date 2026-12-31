@@ -2793,6 +2793,66 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   return 0;
 }
 
+/* Text::Reader checks on a name the validator reads from its copy of the
+ * node. The copy is unchecked, so these reads are not charged. */
+static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
+  capnp_ptr_t list;
+  const char *t;
+  size_t n;
+  if (capnp_get_text(s, idx, &t, &n) == CAPNP_OK)
+    return 0;
+  if (capnp_getp(s, idx, &list) != CAPNP_OK) {
+    fault_text(w);
+    return 1;
+  }
+  if (list.kind != CAPNP_PK_LIST)
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected ref->kind() == "
+             "WirePointer::LIST [%d == 1]; Schema mismatch: Message contains "
+             "non-list pointer where text was expected.",
+             list.kind == CAPNP_PK_STRUCT ? CAPNP_WK_STRUCT : CAPNP_WK_CAP);
+  else if (list.esize != CAPNP_SZ_BYTE)
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected ref->listRef.elementSize() == "
+             "ElementSize::BYTE [%d == 2]; Schema mismatch: Message contains "
+             "list pointer of non-bytes where text was expected.",
+             (int)list.esize);
+  else if (list.count == 0)
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected size > ZERO * BYTES [0 > 0]; "
+             "Message contains text that is not NUL-terminated.");
+  else
+    /* KJ prints the byte, then the NUL it expected, which ends the text. */
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected cptr[unboundedSize] == '\\0' "
+             "[%c == ",
+             ((const char *)(list.msg->segs[list.seg].data +
+                             list.word * CAPNP_WORD_BYTES))[list.count - 1]);
+  return 1;
+}
+
+/* The display name, then each member name validateMemberName reads. */
+static int names_bad(schema_walk_t *w, uint16_t which) {
+  free_read_t fr;
+  capnp_ptr_t list, m;
+  uint32_t i, n;
+  int bad;
+  free_read_begin(w->d, &fr);
+  bad = text_bad(w, w->node, 0);
+  if (!bad && (which == ND_STRUCT || which == ND_ENUM || which == ND_IFACE) &&
+      capnp_get_struct_list(w->node, 3, &list) == CAPNP_OK &&
+      list.kind == CAPNP_PK_LIST) {
+    n = capnp_list_len(&list);
+    for (i = 0; i < n && !bad; i++) {
+      if (capnp_list_getp(&list, i, &m) == CAPNP_OK &&
+          m.kind == CAPNP_PK_STRUCT)
+        bad = text_bad(w, &m, 0);
+    }
+  }
+  free_read_end(w->d, &fr);
+  return bad;
+}
+
 /* 0 = the node is in the schema map, 1 = rejected, -1 = alloc. */
 static int consider_other(schema_walk_t *w, uint16_t which) {
   capnp_ptr_t params, slot;
@@ -2970,6 +3030,8 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
         capnp_load_held(node.msg, 1);
     }
     w.node_i = i;
+    if (!rejected && node.kind == CAPNP_PK_STRUCT && names_bad(&w, which))
+      rejected = 1;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
       if (rejected) {
