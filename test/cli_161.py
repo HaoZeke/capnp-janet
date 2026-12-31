@@ -500,6 +500,23 @@ for _name, _text in [
     ("second-message", b"(u8 = 1)\n(u8 = x)"),
 ]:
     CASES.append(("text-extern-" + _name, "uncaught", ENCODE, _text, None))
+# TextCodec requires the root expression to take every token.
+for _name, _text in [
+    ("name", b"(u8 = 1) x"),
+    ("number", b"(u8 = 1) 5"),
+    ("after-bad-value", b"(u8 = x) y"),
+    ("after-parse-error", b"(u8: 1) x"),
+    ("second-message", b"(u8 = 1)\n(u8 = 2) zz"),
+]:
+    CASES.append(("text-extra-" + _name, "uncaught", ENCODE, _text, None))
+QUIET_TEXT = ["convert", "--quiet", "text:binary", SCHEMA, "Root"]
+CASES += [
+    ("text-quiet-extra", "uncaught", QUIET_TEXT, b"u8 = 1", None),
+    ("text-quiet-number", "exact", QUIET_TEXT, b"5", None),
+    ("text-quiet-name", "exact", QUIET_TEXT, b"x", None),
+    ("text-quiet-string", "exact", QUIET_TEXT, b'"a"', None),
+    ("text-quiet-list", "exact", QUIET_TEXT, b"[1]", None),
+]
 
 
 def run(argv, stdin):

@@ -1349,6 +1349,31 @@
   "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
   "stdout": "00000000110000000000000005000b000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
  },
+ "text-extra-after-bad-value": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:95: failed: expected parserInput.getPosition() == tokens.end() [(can't stringify) == (can't stringify)]; Extra tokens in input.\n",
+  "stdout": ""
+ },
+ "text-extra-after-parse-error": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:95: failed: expected parserInput.getPosition() == tokens.end() [(can't stringify) == (can't stringify)]; Extra tokens in input.\n",
+  "stdout": ""
+ },
+ "text-extra-name": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:95: failed: expected parserInput.getPosition() == tokens.end() [(can't stringify) == (can't stringify)]; Extra tokens in input.\n",
+  "stdout": ""
+ },
+ "text-extra-number": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:95: failed: expected parserInput.getPosition() == tokens.end() [(can't stringify) == (can't stringify)]; Extra tokens in input.\n",
+  "stdout": ""
+ },
+ "text-extra-second-message": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:95: failed: expected parserInput.getPosition() == tokens.end() [(can't stringify) == (can't stringify)]; Extra tokens in input.\n",
+  "stdout": "00000000110000000000000005000b000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+ },
  "text-lex-blank": {
   "ok": false,
   "stderr": "capnp-eval: capnp/serialize-text.c++:107: failed: Failed to read input.\n",
@@ -1378,5 +1403,30 @@
   "ok": false,
   "stderr": "capnp-eval: capnp/serialize-text.c++:107: failed: Failed to read input.\n",
   "stdout": ""
+ },
+ "text-quiet-extra": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:95: failed: expected parserInput.getPosition() == tokens.end() [(can't stringify) == (can't stringify)]; Extra tokens in input.\n",
+  "stdout": ""
+ },
+ "text-quiet-list": {
+  "ok": false,
+  "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected expression.isTuple(); Input does not contain a struct.\nCode location: capnp/serialize-text.c++:134\n*** END ERROR ***\n",
+  "stdout": "00000000110000000000000005000b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "text-quiet-name": {
+  "ok": false,
+  "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected expression.isTuple(); Input does not contain a struct.\nCode location: capnp/serialize-text.c++:134\n*** END ERROR ***\n",
+  "stdout": "00000000110000000000000005000b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "text-quiet-number": {
+  "ok": false,
+  "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected expression.isTuple(); Input does not contain a struct.\nCode location: capnp/serialize-text.c++:134\n*** END ERROR ***\n",
+  "stdout": "00000000110000000000000005000b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "text-quiet-string": {
+  "ok": false,
+  "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected expression.isTuple(); Input does not contain a struct.\nCode location: capnp/serialize-text.c++:134\n*** END ERROR ***\n",
+  "stdout": "00000000110000000000000005000b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
  }
 }

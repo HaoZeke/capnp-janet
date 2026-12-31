@@ -14263,12 +14263,11 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
       free_rtype(&rt);
       return CAPNP_ERR_KIND;
     }
-    if (tpeek(&sc) != '(') {
-      dyn_err_scan(d, "text", &sc);
-      free_rtype(&rt);
-      return CAPNP_ERR_KIND;
-    }
     root_v = parse_text_expr(&sc);
+    if (root_v && !sc.fatal && tpeek(&sc) != 0)
+      text_fatal_note(95, "expected parserInput.getPosition() == "
+                          "tokens.end() [(can't stringify) == (can't "
+                          "stringify)]; Extra tokens in input.");
     if (!root_v || sc.fatal || tpeek(&sc) != 0 ||
         (root_v->kind != VK_OBJ &&
          soft_fail("capnp/serialize-text.c++:134",
