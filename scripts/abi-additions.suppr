@@ -210,3 +210,11 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_builder_set_root
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_orphan_truncate
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_orphan_truncate_text

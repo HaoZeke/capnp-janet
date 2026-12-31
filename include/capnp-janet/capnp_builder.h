@@ -201,6 +201,23 @@ CAPNP_JANET_EXPORT int capnp_builder_orphan_free(capnp_orphan_t *o);
 CAPNP_JANET_EXPORT int capnp_builder_disown(const capnp_bptr_t *slot,
                                             capnp_orphan_t *o);
 
+/* Orphan::truncate. A list orphan gets `count` elements, struct elements
+ * for a composite list. Shrinking zeroes the dropped elements; pointer
+ * elements are zeroed without their objects, as in C++. When the list
+ * ends its segment the words are given back on a shrink, or taken in
+ * place on a growth that fits; otherwise the list moves to a new orphan
+ * and the old one is freed. `o` stays the handle and its fields follow
+ * the list. `esize`, `elem_dwords` and `elem_pwords` describe the list
+ * only for a null orphan, which becomes a new list of `count` elements
+ * (unchanged at count 0). A struct orphan returns CAPNP_ERR_KIND. */
+CAPNP_JANET_EXPORT int capnp_builder_orphan_truncate(capnp_orphan_t *o,
+                                                     uint32_t count, int esize,
+                                                     uint16_t elem_dwords,
+                                                     uint16_t elem_pwords);
+/* Orphan<Text>::truncate: `len` bytes and the NUL after them. */
+CAPNP_JANET_EXPORT int capnp_builder_orphan_truncate_text(capnp_orphan_t *o,
+                                                          uint32_t len);
+
 /* Read-back and in-place edits, after the C++ Builder getters.
  *
  * A slot is a pointer word in the used part of the arena: the root from

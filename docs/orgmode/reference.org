@@ -527,6 +527,19 @@ bytes must stay valid while the message uses them.
 - =capnp_builder_orphan_free= :: =int capnp_builder_orphan_free(capnp_orphan_t *o)=.
   Zeros the orphan's words and its pointer children. =adopt= of that
   handle then fails. The segment tail stays where it is.
+- =capnp_builder_orphan_truncate= :: =int capnp_builder_orphan_truncate(capnp_orphan_t *o, uint32_t count, int esize, uint16_t elem_dwords, uint16_t elem_pwords)=.
+  C++ =Orphan<List>::truncate=. The list gets =count= elements, struct
+  elements for a composite list. A shrink zeroes the dropped elements.
+  Dropped pointer elements are zeroed without their objects, as in C++.
+  When the list ends its segment, a shrink gives the words back and a
+  growth that fits takes them in place. Otherwise the list moves to a
+  new allocation and the old one is freed. =o= stays the handle, and its
+  fields follow the list. =esize=, =elem_dwords= and =elem_pwords= are
+  read only for a null orphan, which becomes a new list of =count=
+  elements, or stays null at count 0. A struct orphan returns
+  =CAPNP_ERR_KIND=.
+- =capnp_builder_orphan_truncate_text= :: =int capnp_builder_orphan_truncate_text(capnp_orphan_t *o, uint32_t len)=.
+  C++ =Orphan<Text>::truncate=: =len= bytes and the NUL after them.
 
 * Packed and canonical
 

@@ -4166,9 +4166,10 @@ int capnp_builder_serialize(const capnp_builder_t *b, uint8_t **out,
   return CAPNP_OK;
 }
 
-/* Read-back and in-place upgrade, after WireHelpers::getWritable*Pointer
- * in C++ 1.6.1. Where C++ throws, these return an error. Each word they
- * read is checked against the used length of its segment. */
+/* Read-back, in-place upgrade and orphan truncation, after
+ * WireHelpers::getWritable*Pointer and OrphanBuilder::truncate in C++
+ * 1.6.1. Where C++ throws, these return an error. Each word they read is
+ * checked against the used length of its segment. */
 
 static const uint32_t esize_bits[8] = {0, 1, 8, 16, 32, 64, 0, 0};
 
@@ -4240,6 +4241,22 @@ static void zero_ptr_fars(capnp_builder_t *b, uint32_t seg, size_t word,
     memset(wbytes(b, r->pad_seg, r->pad_word), 0,
            (size_t)r->pad_n * CAPNP_WORD_BYTES);
   store_w(b, seg, word, 0);
+}
+
+static int zero_slot_fars(capnp_builder_t *b, uint32_t seg, size_t word) {
+  struct bref r;
+  uint64_t w = load_w(b, seg, word);
+  if (w == 0)
+    return CAPNP_OK;
+  if (capnp_wp_kind(w) == CAPNP_WK_FAR) {
+    int rc = bref_follow(b, seg, word, &r);
+    if (rc)
+      return rc;
+  } else {
+    memset(&r, 0, sizeof(r));
+  }
+  zero_ptr_fars(b, seg, word, &r);
+  return CAPNP_OK;
 }
 
 /* transferPointer, then the source word is zeroed. */
@@ -4805,4 +4822,284 @@ int capnp_builder_set_root(capnp_builder_t *b, const capnp_ptr_t *src,
   if (root_out)
     *root_out = root;
   return CAPNP_OK;
+}
+
+/* SegmentBuilder::tryExtend: the object ends the used length and the
+ * segment has room for the rest. */
+static int seg_try_extend(capnp_builder_t *b, uint32_t seg, size_t from,
+                          size_t to) {
+  size_t room;
+  if (b->segs[seg].words != from || to < from)
+    return 0;
+  room = malloc_mode(b) ? seg_fit(b, seg) : b->segs[seg].cap;
+  if (room > lim_words(b))
+    room = lim_words(b);
+  if (to > room)
+    return 0;
+  if (to > b->segs[seg].cap && grow_exact(b, seg, to))
+    return 0;
+  if (to > from)
+    memset(wbytes(b, seg, from), 0, (to - from) * CAPNP_WORD_BYTES);
+  b->segs[seg].words = to;
+  return 1;
+}
+
+/* SegmentBuilder::tryTruncate, except that the used length stays past
+ * any live object, such as a zero-word list that names the old end. */
+static void seg_try_truncate(capnp_builder_t *b, uint32_t seg, size_t from,
+                             size_t to) {
+  size_t pin, opin;
+  if (b->segs[seg].words != from || to >= from)
+    return;
+  pin = empty_list_pin(b, seg);
+  orphan_seg_scan(b, seg, &opin);
+  if (opin > pin)
+    pin = opin;
+  if (pin > to)
+    to = pin < from ? pin : from;
+  if (from > to)
+    memset(wbytes(b, seg, to), 0, (from - to) * CAPNP_WORD_BYTES);
+  b->segs[seg].words = to;
+}
+
+/* A far-disowned orphan keeps its landing pad, which orphan free walks,
+ * so the pad's list pointer follows the new length. */
+static void far_tag_set(capnp_builder_t *b, uint64_t far_wire, int esize,
+                        uint32_t count) {
+  uint32_t pseg = capnp_wp_far_seg(far_wire);
+  size_t poff = capnp_wp_far_off(far_wire);
+  if (pseg >= b->nsegs)
+    return;
+  if (capnp_wp_far_two(far_wire)) {
+    if (poff + 1u < b->segs[pseg].words)
+      store_w(b, pseg, poff + 1u, capnp_wp_make_list(0, esize, count));
+  } else if (poff < b->segs[pseg].words) {
+    uint64_t w = load_w(b, pseg, poff);
+    store_w(b, pseg, poff,
+            capnp_wp_make_list(capnp_wp_offset(w), esize, count));
+  }
+}
+
+static void orphan_sync(capnp_orphan_t *o, uint32_t idx) {
+  struct capnp_builder_priv *priv = builder_priv(o->b);
+  struct capnp_oref *rec = &priv->orefs[idx];
+  rec->seg = o->seg;
+  rec->word = o->word;
+  rec->esize = (uint8_t)o->esize;
+  rec->count = o->count;
+  if (rec->far_wire)
+    far_tag_set(o->b, rec->far_wire, o->esize, o->count);
+}
+
+/* `*o = kj::mv(replacement)`: the old orphan is freed and `o` takes the
+ * new one's handle and record. */
+static int orphan_replace(capnp_orphan_t *o, capnp_orphan_t *n) {
+  struct capnp_builder_priv *priv;
+  uint32_t idx;
+  int rc = capnp_builder_orphan_free(o);
+  *o = *n;
+  if (orphan_lookup_index(o, &priv, &idx))
+    priv->orefs[idx].owner_id = (uintptr_t)o;
+  return rc;
+}
+
+/* StructBuilder zeroObject over one element: its pointers, then its words. */
+static int zero_elem(capnp_builder_t *b, uint32_t seg, size_t body,
+                     uint16_t dw, uint16_t pw) {
+  uint16_t j;
+  int rc;
+  for (j = 0; j < pw; j++)
+    if ((rc = clear_word(b, seg, body + dw + j)) != CAPNP_OK)
+      return rc;
+  if ((size_t)dw + pw)
+    memset(wbytes(b, seg, body), 0, ((size_t)dw + pw) * CAPNP_WORD_BYTES);
+  return CAPNP_OK;
+}
+
+static int truncate_composite(capnp_orphan_t *o, uint32_t idx,
+                              uint32_t size) {
+  capnp_builder_t *b = o->b;
+  capnp_orphan_t n;
+  capnp_bptr_t first;
+  uint64_t tag, sw, osw;
+  uint32_t old_n, i;
+  uint16_t dw, pw, j;
+  size_t step, target, old_words;
+  int rc;
+  if (!span_used(b, o->seg, o->word, 1u + (uint64_t)o->count))
+    return CAPNP_ERR_BOUNDS;
+  tag = load_w(b, o->seg, o->word);
+  if (capnp_wp_kind(tag) != CAPNP_WK_STRUCT)
+    return CAPNP_ERR_KIND;
+  dw = capnp_wp_struct_dwords(tag);
+  pw = capnp_wp_struct_pwords(tag);
+  step = (size_t)dw + pw;
+  old_n = tag_elems(tag);
+  target = o->word + 1u;
+  old_words = o->count;
+  sw = (uint64_t)size * step;
+  osw = (uint64_t)old_n * step;
+  if (sw > CAPNP_BUILDER_MAX_SEGMENT_WORDS || osw > old_words)
+    return CAPNP_ERR_BOUNDS;
+  if (size <= old_n) {
+    for (i = size; i < old_n; i++)
+      if ((rc = zero_elem(b, o->seg, target + (size_t)i * step, dw, pw)) !=
+          CAPNP_OK)
+        return rc;
+    store_w(b, o->seg, o->word, capnp_wp_make_struct((int32_t)size, dw, pw));
+    o->count = (uint32_t)sw;
+    orphan_sync(o, idx);
+    seg_try_truncate(b, o->seg, target + old_words, target + (size_t)sw);
+    return CAPNP_OK;
+  }
+  if (sw <= old_words) {
+    memset(wbytes(b, o->seg, target + (size_t)osw), 0,
+           (size_t)(sw - osw) * CAPNP_WORD_BYTES);
+    store_w(b, o->seg, o->word, capnp_wp_make_struct((int32_t)size, dw, pw));
+    return CAPNP_OK;
+  }
+  if (seg_try_extend(b, o->seg, target + old_words, target + (size_t)sw)) {
+    store_w(b, o->seg, o->word, capnp_wp_make_struct((int32_t)size, dw, pw));
+    o->count = (uint32_t)sw;
+    orphan_sync(o, idx);
+    return CAPNP_OK;
+  }
+  if ((rc = capnp_builder_new_orphan_struct_list(b, size, dw, pw, &n,
+                                                 &first)) != CAPNP_OK)
+    return rc;
+  for (i = 0; i < old_n; i++) {
+    size_t src = target + (size_t)i * step;
+    size_t dst = first.word + (size_t)i * step;
+    if (dw)
+      memcpy(wbytes(b, n.seg, dst), wbytes(b, o->seg, src),
+             (size_t)dw * CAPNP_WORD_BYTES);
+    for (j = 0; j < pw; j++)
+      if ((rc = move_ptr(b, n.seg, dst + dw + j, o->seg, src + dw + j)) !=
+          CAPNP_OK)
+        return rc;
+  }
+  return orphan_replace(o, &n);
+}
+
+static int truncate_ptrs(capnp_orphan_t *o, uint32_t idx, uint32_t size) {
+  capnp_builder_t *b = o->b;
+  capnp_orphan_t n;
+  capnp_bptr_t start;
+  uint32_t old = o->count, i;
+  int rc;
+  if (!span_used(b, o->seg, o->word, old))
+    return CAPNP_ERR_BOUNDS;
+  if (size <= old) {
+    for (i = size; i < old; i++)
+      if ((rc = zero_slot_fars(b, o->seg, o->word + i)) != CAPNP_OK)
+        return rc;
+    o->count = size;
+    orphan_sync(o, idx);
+    seg_try_truncate(b, o->seg, o->word + old, o->word + size);
+    return CAPNP_OK;
+  }
+  if (seg_try_extend(b, o->seg, o->word + old, o->word + size)) {
+    o->count = size;
+    orphan_sync(o, idx);
+    return CAPNP_OK;
+  }
+  if ((rc = capnp_builder_new_orphan_list(b, CAPNP_SZ_PTR, size, &n,
+                                          &start)) != CAPNP_OK)
+    return rc;
+  for (i = 0; i < old; i++)
+    if ((rc = move_ptr(b, n.seg, start.word + i, o->seg, o->word + i)) !=
+        CAPNP_OK)
+      return rc;
+  return orphan_replace(o, &n);
+}
+
+static int truncate_data(capnp_orphan_t *o, uint32_t idx, uint32_t size,
+                         int is_text) {
+  capnp_builder_t *b = o->b;
+  capnp_orphan_t n;
+  capnp_bptr_t start;
+  uint32_t bits = esize_bits[o->esize];
+  size_t owords = bits_words((uint64_t)o->count * bits);
+  size_t nwords = bits_words((uint64_t)size * bits);
+  int rc;
+  if (is_text && o->esize != CAPNP_SZ_BYTE)
+    return CAPNP_ERR_KIND;
+  if (!span_used(b, o->seg, o->word, owords))
+    return CAPNP_ERR_BOUNDS;
+  if (size <= o->count) {
+    size_t keep = (size_t)(((uint64_t)size * bits + 7u) / 8u) - (size_t)is_text;
+    memset(wbytes(b, o->seg, o->word) + keep, 0,
+           owords * CAPNP_WORD_BYTES - keep);
+    o->count = size;
+    orphan_sync(o, idx);
+    seg_try_truncate(b, o->seg, o->word + owords, o->word + nwords);
+    return CAPNP_OK;
+  }
+  if (seg_try_extend(b, o->seg, o->word + owords, o->word + nwords)) {
+    o->count = size;
+    orphan_sync(o, idx);
+    return CAPNP_OK;
+  }
+  if ((rc = capnp_builder_new_orphan_list(b, o->esize, size, &n, &start)) !=
+      CAPNP_OK)
+    return rc;
+  if (owords)
+    memcpy(wbytes(b, n.seg, start.word), wbytes(b, o->seg, o->word),
+           owords * CAPNP_WORD_BYTES);
+  return orphan_replace(o, &n);
+}
+
+static int orphan_resize(capnp_orphan_t *o, uint32_t size, int is_text,
+                         int esize, uint16_t edw, uint16_t epw) {
+  capnp_orphan_t n;
+  uint32_t idx;
+  int rc;
+  if (!orphan_lookup_index(o, NULL, &idx))
+    return CAPNP_ERR_ARG;
+  if (size > CAPNP_BUILDER_MAX_SEGMENT_WORDS)
+    return CAPNP_ERR_BOUNDS;
+  if (o->kind == CAPNP_PK_NULL) {
+    if (size == 0)
+      return CAPNP_OK;
+    if (is_text) {
+      if (size >= CAPNP_BUILDER_MAX_SEGMENT_WORDS)
+        return CAPNP_ERR_BOUNDS;
+      rc = capnp_builder_new_orphan_list(o->b, CAPNP_SZ_BYTE, size + 1u, &n,
+                                         NULL);
+    } else if (esize == CAPNP_SZ_COMPOSITE) {
+      rc = capnp_builder_new_orphan_struct_list(o->b, size, edw, epw, &n,
+                                                NULL);
+    } else {
+      rc = capnp_builder_new_orphan_list(o->b, esize, size, &n, NULL);
+    }
+    if (rc)
+      return rc;
+    return orphan_replace(o, &n);
+  }
+  if (o->kind != CAPNP_PK_LIST)
+    return CAPNP_ERR_KIND;
+  if (o->seg >= o->b->nsegs)
+    return CAPNP_ERR_SEGMENT;
+  if (is_text) {
+    if (size >= CAPNP_BUILDER_MAX_SEGMENT_WORDS)
+      return CAPNP_ERR_BOUNDS;
+    size++;
+  }
+  if (o->esize == CAPNP_SZ_COMPOSITE)
+    return truncate_composite(o, idx, size);
+  if (o->esize == CAPNP_SZ_PTR)
+    return truncate_ptrs(o, idx, size);
+  return truncate_data(o, idx, size, is_text);
+}
+
+int capnp_builder_orphan_truncate(capnp_orphan_t *o, uint32_t count,
+                                  int esize, uint16_t elem_dwords,
+                                  uint16_t elem_pwords) {
+  if (esize < CAPNP_SZ_VOID || esize > CAPNP_SZ_COMPOSITE)
+    return CAPNP_ERR_ARG;
+  return orphan_resize(o, count, 0, esize, elem_dwords, elem_pwords);
+}
+
+int capnp_builder_orphan_truncate_text(capnp_orphan_t *o, uint32_t len) {
+  return orphan_resize(o, len, 1, CAPNP_SZ_BYTE, 0, 0);
 }

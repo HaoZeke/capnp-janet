@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  *
- * Builder read-back, list upgrade on write and setRoot.
+ * Builder read-back, list upgrade on write, setRoot and Orphan::truncate.
  * Each case repeats a case of a C++ 1.6.1 program over MallocMessageBuilder
  * and compares the flat bytes, or the error, with builder_edit_oracle.inc.
  */
@@ -658,6 +658,214 @@ static void test_defaults(void) {
   expect_bytes(&b, "df_text");
 }
 
+static void u32_orphan(capnp_builder_t *b, uint32_t n, capnp_orphan_t *o) {
+  capnp_bptr_t s;
+  uint32_t i;
+  CHECK(capnp_builder_new_orphan_list(b, CAPNP_SZ_FOUR, n, o, &s) == CAPNP_OK,
+        "u32 orphan");
+  for (i = 0; i < n; i++)
+    capnp_builder_set_u32(&s, i * 4, i + 1);
+}
+
+static void text_orphan(capnp_builder_t *b, const char *t, capnp_orphan_t *o) {
+  capnp_bptr_t s;
+  uint32_t n = (uint32_t)strlen(t) + 1, i;
+  CHECK(capnp_builder_new_orphan_list(b, CAPNP_SZ_BYTE, n, o, &s) == CAPNP_OK,
+        "text orphan");
+  for (i = 0; i + 1 < n; i++)
+    capnp_builder_set_u8(&s, i, (uint8_t)t[i]);
+}
+
+static void test_truncate_flat(void) {
+  capnp_builder_t b;
+  capnp_bptr_t body, slot, s;
+  capnp_orphan_t o, blocker, keep;
+  uint32_t i;
+
+  start(&b, &body, &slot);
+  u32_orphan(&b, 5, &o);
+  CHECK(capnp_builder_orphan_truncate(&o, 3, 0, 0, 0) == CAPNP_OK,
+        "tr_u32_shrink");
+  CHECK_EQ_U32(o.count, 3, "orphan count follows");
+  CHECK(capnp_builder_adopt(&slot, &o) == CAPNP_OK, "adopt");
+  expect_bytes(&b, "tr_u32_shrink");
+
+  start(&b, &body, &slot);
+  u32_orphan(&b, 3, &o);
+  CHECK(capnp_builder_orphan_truncate(&o, 6, 0, 0, 0) == CAPNP_OK,
+        "tr_u32_grow");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_u32_grow");
+
+  start(&b, &body, &slot);
+  u32_orphan(&b, 3, &o);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_FOUR, 2, &blocker, &s);
+  capnp_builder_set_u32(&s, 0, 0xaaaa);
+  CHECK(capnp_builder_orphan_truncate(&o, 6, 0, 0, 0) == CAPNP_OK,
+        "tr_u32_grow_move");
+  CHECK(capnp_builder_orphan_free(&blocker) == CAPNP_OK, "free blocker");
+  CHECK(capnp_builder_adopt(&slot, &o) == CAPNP_OK, "adopt moved");
+  expect_bytes(&b, "tr_u32_grow_move");
+
+  start(&b, &body, &slot);
+  u32_orphan(&b, 5, &o);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_FOUR, 1, &keep, &s);
+  CHECK(capnp_builder_orphan_truncate(&o, 1, 0, 0, 0) == CAPNP_OK,
+        "tr_u32_shrink_mid");
+  capnp_builder_adopt(&slot, &o);
+  capnp_builder_set_u32(&s, 0, 0xbbbb);
+  CHECK(capnp_builder_adopt(&slot, &keep) == CAPNP_OK, "adopt keep");
+  expect_bytes(&b, "tr_u32_shrink_mid");
+
+  start(&b, &body, &slot);
+  text_orphan(&b, "hello", &o);
+  CHECK(capnp_builder_orphan_truncate_text(&o, 2) == CAPNP_OK,
+        "tr_text_shrink");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_text_shrink");
+
+  start(&b, &body, &slot);
+  text_orphan(&b, "hi", &o);
+  CHECK(capnp_builder_orphan_truncate_text(&o, 9) == CAPNP_OK, "tr_text_grow");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_text_grow");
+
+  start(&b, &body, &slot);
+  text_orphan(&b, "hi", &o);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_FOUR, 1, &blocker, NULL);
+  CHECK(capnp_builder_orphan_truncate_text(&o, 12) == CAPNP_OK,
+        "tr_text_grow_move");
+  capnp_builder_orphan_free(&blocker);
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_text_grow_move");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_BYTE, 10, &o, &s);
+  for (i = 0; i < 10; i++)
+    capnp_builder_set_u8(&s, i, (uint8_t)(i + 1));
+  CHECK(capnp_builder_orphan_truncate(&o, 4, 0, 0, 0) == CAPNP_OK,
+        "tr_data_shrink");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_data_shrink");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_BIT, 10, &o, &s);
+  for (i = 0; i < 10; i++)
+    capnp_builder_set_bool(&s, i, 1);
+  CHECK(capnp_builder_orphan_truncate(&o, 3, 0, 0, 0) == CAPNP_OK,
+        "tr_bool_shrink");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_bool_shrink");
+}
+
+static void test_truncate_ptrs(void) {
+  capnp_builder_t b;
+  capnp_bptr_t body, slot, s, e;
+  capnp_orphan_t o;
+  capnp_blist_t l;
+  uint32_t i;
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_PTR, 3, &o, &s);
+  capnp_builder_set_text(&s, 0, 0, "a", 1);
+  capnp_builder_set_text(&s, 0, 1, "b", 1);
+  capnp_builder_set_text(&s, 0, 2, "c", 1);
+  CHECK(capnp_builder_orphan_truncate(&o, 1, 0, 0, 0) == CAPNP_OK,
+        "tr_ptr_shrink");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_ptr_shrink");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_PTR, 1, &o, &s);
+  capnp_builder_set_text(&s, 0, 0, "a", 1);
+  CHECK(capnp_builder_orphan_truncate(&o, 3, 0, 0, 0) == CAPNP_OK,
+        "tr_ptr_grow_move");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_ptr_grow_move");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_list(&b, CAPNP_SZ_PTR, 2, &o, &s);
+  CHECK(capnp_builder_orphan_truncate(&o, 4, 0, 0, 0) == CAPNP_OK,
+        "tr_ptr_grow");
+  capnp_builder_adopt(&slot, &o);
+  CHECK(capnp_builder_get_list(&slot, CAPNP_SZ_PTR, NULL, &l) == CAPNP_OK &&
+            l.count == 4,
+        "grown pointer list");
+  e = elem(&l, 3);
+  capnp_builder_set_text(&e, 0, 0, "d", 1);
+  expect_bytes(&b, "tr_ptr_grow");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_struct_list(&b, 3, NEW_D, NEW_P, &o, &s);
+  for (i = 0; i < 3; i++) {
+    e = word_after(&s, 3 * i);
+    capnp_builder_set_u64(&e, 0, i + 1);
+  }
+  capnp_builder_set_text(&e, NEW_D, 0, "gone", 4);
+  CHECK(capnp_builder_orphan_truncate(&o, 1, 0, 0, 0) == CAPNP_OK,
+        "tr_struct_shrink");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_struct_shrink");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_struct_list(&b, 1, NEW_D, NEW_P, &o, &s);
+  capnp_builder_set_u64(&s, 0, 1);
+  CHECK(capnp_builder_orphan_truncate(&o, 3, 0, 0, 0) == CAPNP_OK,
+        "tr_struct_grow");
+  capnp_builder_adopt(&slot, &o);
+  capnp_builder_get_struct_list(&slot, NEW_D, NEW_P, NULL, &l);
+  CHECK_EQ_U32(l.count, 3, "grown struct list");
+  e = elem(&l, 2);
+  capnp_builder_set_u64(&e, 8, 5);
+  expect_bytes(&b, "tr_struct_grow");
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_struct_list(&b, 2, NEW_D, NEW_P, &o, &s);
+  capnp_builder_set_u64(&s, 0, 1);
+  e = word_after(&s, 3);
+  capnp_builder_set_text(&e, NEW_D, 0, "t", 1);
+  CHECK(capnp_builder_orphan_truncate(&o, 3, 0, 0, 0) == CAPNP_OK,
+        "tr_struct_grow_move");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_struct_grow_move");
+}
+
+static void test_truncate_other(void) {
+  capnp_builder_t b;
+  capnp_bptr_t body, slot;
+  capnp_orphan_t o;
+
+  start(&b, &body, &slot);
+  capnp_builder_new_orphan_struct(&b, NEW_D, NEW_P, &o, NULL);
+  expect_kind(capnp_builder_orphan_truncate(&o, 1, CAPNP_SZ_BYTE, 0, 0),
+              "tr_struct_orphan");
+  CHECK(o.live, "struct orphan untouched");
+  capnp_builder_free(&b);
+
+  start(&b, &body, &slot);
+  CHECK(capnp_builder_disown(&slot, &o) == CAPNP_OK && o.kind == CAPNP_PK_NULL,
+        "disown null");
+  CHECK(capnp_builder_orphan_truncate(&o, 0, CAPNP_SZ_FOUR, 0, 0) == CAPNP_OK,
+        "tr_null_zero");
+  CHECK(capnp_builder_adopt(&slot, &o) == CAPNP_OK, "adopt null");
+  expect_bytes(&b, "tr_null_zero");
+
+  start(&b, &body, &slot);
+  capnp_builder_disown(&slot, &o);
+  CHECK(capnp_builder_orphan_truncate(&o, 2, CAPNP_SZ_FOUR, 0, 0) == CAPNP_OK,
+        "tr_null_grow");
+  CHECK(o.kind == CAPNP_PK_LIST && o.count == 2, "null orphan became a list");
+  capnp_builder_adopt(&slot, &o);
+  expect_bytes(&b, "tr_null_grow");
+
+  start(&b, &body, &slot);
+  u32_orphan(&b, 2, &o);
+  capnp_builder_adopt(&slot, &o);
+  CHECK(capnp_builder_orphan_truncate(&o, 1, 0, 0, 0) == CAPNP_ERR_ARG,
+        "adopted orphan is not live");
+  capnp_builder_free(&b);
+}
+
 static void test_body_getters(void) {
   capnp_builder_t b;
   capnp_bptr_t body, slot, s;
@@ -696,6 +904,9 @@ int main(void) {
   test_get_blob();
   test_set_root();
   test_defaults();
+  test_truncate_flat();
+  test_truncate_ptrs();
+  test_truncate_other();
   test_body_getters();
   if (g_failures) {
     fprintf(stderr, "%d failures\n", g_failures);
