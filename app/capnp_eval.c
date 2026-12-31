@@ -20,12 +20,14 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 enum {
@@ -498,6 +500,9 @@ static int rebuild_message(const capnp_ptr_t *root, size_t seg_words,
   return rc == CAPNP_OK ? 0 : -1;
 }
 
+/* Nesting limit of a conversion, set by run_convert. */
+static int depth_cap = INT_MAX;
+
 /* C++ canonicalize ends with KJ_ASSERT(isCanonical()), which a copy that
  * wrote null for a corrupt pointer can fail. MessageBuilder::isCanonical
  * has no nesting limit and does not require every word to be read. */
@@ -510,7 +515,7 @@ static int is_canonical(const uint8_t *can, size_t clen) {
   if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK)
     return 0;
   m.traversal_left = UINT64_MAX;
-  m.depth_limit = INT_MAX;
+  m.depth_limit = depth_cap;
   if (capnp_message_is_canonical(&m, &ok) != CAPNP_OK)
     ok = 0;
   capnp_message_free(&m);
@@ -561,6 +566,10 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
     int soft = 0;
     int crc = capnp_canonicalize_recover(root, &bytes, &len, &soft);
     if (crc != CAPNP_OK) {
+      if (crc == CAPNP_ERR_DEPTH)
+        conv_abort_note(e, "capnp/layout.c++: failed: Message is too "
+                           "deeply-nested or contains cycles.  See "
+                           "capnp::ReaderOptions.");
       conv_failed(e, crc);
       break;
     }
@@ -1054,23 +1063,122 @@ static int input_impossible(int fmt, const uint8_t *p, size_t n) {
 }
 
 /* `capnp` lifts the nesting and traversal limits for every conversion,
- * since it is a debugging tool. */
+ * since it is a debugging tool. Only a cycle nests deeper than
+ * depth_cap, which the stack of the conversion thread can hold. */
 static void lift_limits(capnp_message_t *m) {
   m->traversal_left = UINT64_MAX;
-  m->depth_limit = INT_MAX;
+  m->depth_limit = depth_cap;
 }
 
+static int convert_input(capnp_dyn_t *dyn, const char *type_name,
+                         int from_fmt, int to_fmt, int pretty,
+                         size_t seg_words, int quiet, char *in_buf,
+                         size_t in_len);
+
+typedef struct {
+  capnp_dyn_t *dyn;
+  const char *type_name;
+  int from_fmt, to_fmt, pretty, quiet, rc;
+  size_t seg_words, in_len;
+  char *in_buf;
+} convert_job_t;
+
+static void use_alt_stack(void);
+
+static void *convert_thread(void *arg) {
+  convert_job_t *j = (convert_job_t *)arg;
+  use_alt_stack();
+  stack_t off;
+  j->rc = convert_input(j->dyn, j->type_name, j->from_fmt, j->to_fmt,
+                        j->pretty, j->seg_words, j->quiet, j->in_buf,
+                        j->in_len);
+  /* AddressSanitizer unmaps an alternate stack left at thread exit. */
+  memset(&off, 0, sizeof(off));
+  off.ss_flags = SS_DISABLE;
+  sigaltstack(&off, NULL);
+  return NULL;
+}
+
+/* Upper bound on the stack one nesting level takes in any conversion,
+ * with room for sanitizer builds. */
+#define STACK_PER_LEVEL ((uint64_t)32 * 1024)
+#define STACK_BASE ((uint64_t)1024 * 1024)
+
+static int depth_for_stack(uint64_t stack, int want) {
+  uint64_t d = stack > STACK_BASE ? (stack - STACK_BASE) / STACK_PER_LEVEL : 0;
+  if (d < 1)
+    d = 1;
+  return d < (uint64_t)want ? (int)d : want;
+}
+
+/* `capnp` reads a message with no nesting limit, so a cycle or deep
+ * enough nesting overflows its stack (capnp 1.6.1 ends with signal 11
+ * on a message whose pointer refers back to its own struct). Every path
+ * through a message without a cycle reads a different nonzero pointer
+ * word at each level, and each such word takes at least 1 input byte,
+ * so no acyclic message nests deeper than the input is long. The
+ * conversion runs on a thread with a stack for that depth, and reports
+ * a nesting error when the depth is reached. */
 static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                        int from_fmt, int to_fmt, int pretty, size_t seg_words,
                        int quiet) {
-  size_t in_len = 0;
-  char *in_buf;
+  convert_job_t j;
+  struct rlimit rl;
+  uint64_t lowest = 8u * 1024 * 1024, stack, ceiling;
+  int want;
+  pthread_attr_t attr;
+  pthread_t th;
+  memset(&j, 0, sizeof(j));
+  j.in_buf = read_all(stdin, &j.in_len);
+  if (!j.in_buf)
+    return 1;
+  j.dyn = dyn;
+  j.type_name = type_name;
+  j.from_fmt = from_fmt;
+  j.to_fmt = to_fmt;
+  j.pretty = pretty;
+  j.seg_words = seg_words;
+  j.quiet = quiet;
+  want = j.in_len < (size_t)INT_MAX - 2 ? (int)j.in_len + 2 : INT_MAX;
+  if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY &&
+      (uint64_t)rl.rlim_cur > lowest)
+    lowest = (uint64_t)rl.rlim_cur;
+  ceiling = sizeof(size_t) < 8 ? (uint64_t)1 << 30 : (uint64_t)1 << 36;
+  stack = STACK_BASE + (uint64_t)want * STACK_PER_LEVEL;
+  if (stack > ceiling)
+    stack = ceiling;
+  if (stack < lowest)
+    stack = lowest;
+  for (; stack >= 2 * STACK_BASE; stack /= 2) {
+    int rc;
+    if (pthread_attr_init(&attr) != 0)
+      break;
+    rc = pthread_attr_setstacksize(&attr, (size_t)stack);
+    if (rc == 0) {
+      depth_cap = depth_for_stack(stack, want);
+      rc = pthread_create(&th, &attr, convert_thread, &j);
+    }
+    pthread_attr_destroy(&attr);
+    if (rc == 0) {
+      pthread_join(th, NULL);
+      return j.rc;
+    }
+  }
+  stack = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY
+              ? (uint64_t)rl.rlim_cur
+              : lowest;
+  depth_cap = depth_for_stack(stack, want);
+  return convert_input(dyn, type_name, from_fmt, to_fmt, pretty, seg_words,
+                       quiet, j.in_buf, j.in_len);
+}
+
+static int convert_input(capnp_dyn_t *dyn, const char *type_name,
+                         int from_fmt, int to_fmt, int pretty,
+                         size_t seg_words, int quiet, char *in_buf,
+                         size_t in_len) {
   conv_err_t e;
   memset(&e, 0, sizeof(e));
-  capnp_dyn_set_max_depth(INT_MAX);
-  in_buf = read_all(stdin, &in_len);
-  if (!in_buf)
-    return 1;
+  capnp_dyn_set_max_depth(depth_cap);
   /* Without --quiet, `capnp` reads a first buffer to judge the format,
    * so empty input is a premature end of file. */
   if (!quiet && in_len == 0) {
@@ -1278,16 +1386,26 @@ static void crash_handler(int signo) {
 
 /* kj::TopLevelProcessContext reports these signals on an alternate stack,
  * so a stack overflow exits with status 1. */
+static int use_alt_stack_in(char *buf, size_t n) {
+  stack_t st;
+  memset(&st, 0, sizeof(st));
+  st.ss_sp = buf;
+  st.ss_size = n;
+  return sigaltstack(&st, NULL);
+}
+
+/* Each thread needs its own alternate stack. */
+static void use_alt_stack(void) {
+  static char alt_stack[65536];
+  use_alt_stack_in(alt_stack, sizeof(alt_stack));
+}
+
 static void catch_crashes(void) {
   static char alt_stack[65536];
   static const int sigs[] = {SIGSEGV, SIGBUS, SIGFPE, SIGABRT, SIGILL, SIGSYS};
-  stack_t st;
   struct sigaction sa;
   size_t i;
-  memset(&st, 0, sizeof(st));
-  st.ss_sp = alt_stack;
-  st.ss_size = sizeof(alt_stack);
-  if (sigaltstack(&st, NULL) != 0)
+  if (use_alt_stack_in(alt_stack, sizeof(alt_stack)) != 0)
     return;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = crash_handler;

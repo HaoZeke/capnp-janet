@@ -472,8 +472,10 @@ out.write(struct.pack("<II", 0, len(w)) + b"".join(struct.pack("<Q", x) for x in
 EOF
 compare amplified-reads "$NODE" Node "binary"
 
-# A pointer cycle overflows the stack in both. kj reports the signal and
-# exits with status 1, keeping the output of earlier messages.
+# A pointer cycle overflows the stack of capnp 1.6.1, which prints
+# "*** Received signal #11: Segmentation fault" and exits with status 1,
+# keeping the output of earlier messages. capnp-eval keeps that output
+# and status, then reports the nesting error instead of crashing.
 python3 - "$TMP/in.bin" <<'EOF'
 import struct, sys
 ok = [0x0002000100000000, 7, 0, 0]
@@ -482,9 +484,22 @@ out = open(sys.argv[1], "wb")
 for w in (ok, cycle):
     out.write(struct.pack("<II", 0, len(w)) + b"".join(struct.pack("<Q", x) for x in w))
 EOF
-full=1
-compare pointer-cycle "$NODE" Node "text json binary packed canonical"
-full=0
+for fmt in text json binary packed canonical; do
+  ref_rc=0
+  our_rc=0
+  capnp convert -I"$INC" "binary:$fmt" "$NODE" Node <"$TMP/in.bin" \
+    >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
+  "$BIN" convert -I"$INC" "binary:$fmt" "$NODE" Node <"$TMP/in.bin" \
+    >"$TMP/our.out" 2>"$TMP/our.err" || our_rc=$?
+  ref_len=$(wc -c <"$TMP/ref.out")
+  if [[ $ref_rc -ne 1 || $our_rc -ne 1 ]] ||
+    ! cmp -s -n "$ref_len" "$TMP/ref.out" "$TMP/our.out" ||
+    grep -q "Received signal" "$TMP/our.err" ||
+    ! grep -q "too deeply-nested or contains cycles" "$TMP/our.err"; then
+    echo "FAIL pointer-cycle $fmt: status capnp=$ref_rc capnp-eval=$our_rc" >&2
+    fails=$((fails + 1))
+  fi
+done
 
 # Without --quiet, `capnp` refuses empty input and input whose first
 # bytes cannot be in the format; implausible input only warns.

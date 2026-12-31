@@ -665,6 +665,16 @@ if bash.found()
     },
   )
   test(
+    'eval_depth',
+    bash,
+    args: [meson.project_source_root() / 'test/test_eval_depth.sh'],
+    depends: [capnp_eval],
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'bump_hooks',
     bash,
     args: [meson.project_source_root() / 'test/test_bump_hooks.sh'],
