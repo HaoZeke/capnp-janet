@@ -67,6 +67,29 @@
 (assert (= 4294967295 (capnp/get-u32 built 0)) "u32 maximum")
 (assert (= 65535 (capnp/get-u16 built 4)) "u16 maximum")
 
+# Defaults of the 8- and 16-bit field getters are checked against the
+# field width before the XOR.
+(def fb (capnp/new-builder))
+(def fbody (capnp/init-root fb 1 1))
+(capnp/set-u16 fbody 0 0x1234)
+(def flist (capnp/init-struct-list fbody 0 1 1 0))
+(capnp/struct-list-set-u16 flist 0 0 0x1234)
+(def froot (capnp/root (capnp/message-from-buffer (capnp/finish-builder fb))))
+(def fsl (capnp/getp froot 0))
+(each [name get list-get bad good want]
+  [["u8" capnp/get-u8 capnp/list-get-field-u8 [256 -1 0.5 1e10 math/nan] 255 0xcb]
+   ["i8" capnp/get-i8 capnp/list-get-field-i8 [128 -129 0.5] -128 -76]
+   ["u16" capnp/get-u16 capnp/list-get-field-u16 [65536 -1 0.5] 65535 0xedcb]
+   ["i16" capnp/get-i16 capnp/list-get-field-i16 [32768 -32769 0.5] -32768
+    (- 0x1234 32768)]]
+  (each d bad
+    (out-of-range (string/format "get-%s default %q" name d) |(get froot 0 d))
+    (out-of-range (string/format "list-get-field-%s default %q" name d)
+                  |(list-get fsl 0 0 d)))
+  (assert (= want (get froot 0 good)) (string "get-" name " default " good))
+  (assert (= want (list-get fsl 0 0 good))
+          (string "list-get-field-" name " default " good)))
+
 (def conn (capnp/rpc-connect))
 (each cap [-1 4294967296 0.5]
   (out-of-range (string/format "rpc-call cap %q" cap)

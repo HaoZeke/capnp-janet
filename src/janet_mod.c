@@ -466,42 +466,66 @@ static inline uint32_t arg_uint(const Janet *argv, int32_t n) {
   return janet_getuinteger(argv, n);
 }
 
+/* An integer default for a field narrower than 32 bits. */
+static int32_t get_narrow_default(const Janet *argv, int32_t n, int32_t lo,
+                                  int32_t hi, const char *where) {
+  if (!janet_checktype(argv[n], JANET_NUMBER))
+    return janet_getinteger(argv, n);
+  if (!janet_checkint(argv[n]) || janet_unwrap_integer(argv[n]) < lo ||
+      janet_unwrap_integer(argv[n]) > hi)
+    janet_panicf("%s: default out of range, got %v", where, argv[n]);
+  return janet_unwrap_integer(argv[n]);
+}
+
 /* Field readers shared by the struct getters and the struct-list field
  * getters. argv[n] is the offset and argv[n + 1] the optional default. */
 static Janet field_get_u8(const capnp_ptr_t *s, int32_t argc,
-                          const Janet *argv, int32_t n) {
+                          const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  uint8_t dflt = argc > n + 1 ? (uint8_t)janet_getinteger(argv, n + 1) : 0;
+  uint8_t dflt =
+      argc > n + 1 ? (uint8_t)get_narrow_default(argv, n + 1, 0, UINT8_MAX,
+                                                 where)
+                   : 0;
   uint8_t raw = capnp_get_u8(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
 static Janet field_get_i8(const capnp_ptr_t *s, int32_t argc,
-                          const Janet *argv, int32_t n) {
+                          const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  int8_t dflt = argc > n + 1 ? (int8_t)janet_getinteger(argv, n + 1) : 0;
+  int8_t dflt =
+      argc > n + 1 ? (int8_t)get_narrow_default(argv, n + 1, INT8_MIN,
+                                                INT8_MAX, where)
+                   : 0;
   uint8_t raw = capnp_get_u8(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int8_t)(raw ^ (uint8_t)dflt));
 }
 
 static Janet field_get_u16(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  uint16_t dflt = argc > n + 1 ? (uint16_t)janet_getinteger(argv, n + 1) : 0;
+  uint16_t dflt =
+      argc > n + 1 ? (uint16_t)get_narrow_default(argv, n + 1, 0, UINT16_MAX,
+                                                  where)
+                   : 0;
   uint16_t raw = capnp_get_u16(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
 static Janet field_get_i16(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  int16_t dflt = argc > n + 1 ? (int16_t)janet_getinteger(argv, n + 1) : 0;
+  int16_t dflt =
+      argc > n + 1 ? (int16_t)get_narrow_default(argv, n + 1, INT16_MIN,
+                                                 INT16_MAX, where)
+                   : 0;
   uint16_t raw = capnp_get_u16(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int16_t)(raw ^ (uint16_t)dflt));
 }
 
 static Janet field_get_u32(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   uint32_t dflt = argc > n + 1 ? janet_getuinteger(argv, n + 1) : 0;
   uint32_t raw = capnp_get_u32(s, (uint32_t)off, 0);
@@ -509,7 +533,8 @@ static Janet field_get_u32(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_i32(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   int32_t dflt = argc > n + 1 ? janet_getinteger(argv, n + 1) : 0;
   uint32_t raw = capnp_get_u32(s, (uint32_t)off, 0);
@@ -529,7 +554,8 @@ static Janet wrap_i64_lossless(int64_t value) {
 }
 
 static Janet field_get_u64(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   uint64_t dflt = argc > n + 1 ? janet_getuinteger64(argv, n + 1) : 0;
   uint64_t raw = capnp_get_u64(s, (uint32_t)off, 0);
@@ -537,7 +563,8 @@ static Janet field_get_u64(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_i64(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   int64_t dflt = argc > n + 1 ? janet_getinteger64(argv, n + 1) : 0;
   uint64_t bits = capnp_get_u64(s, (uint32_t)off, 0) ^ (uint64_t)dflt;
@@ -547,7 +574,8 @@ static Janet field_get_i64(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_f32(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   float dflt = argc > n + 1 ? (float)janet_getnumber(argv, n + 1) : 0.0f;
   uint32_t dflt_bits;
@@ -560,7 +588,8 @@ static Janet field_get_f32(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_f64(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   double dflt = argc > n + 1 ? janet_getnumber(argv, n + 1) : 0.0;
   uint64_t dflt_bits;
@@ -573,7 +602,8 @@ static Janet field_get_f64(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_bool(const capnp_ptr_t *s, int32_t argc,
-                            const Janet *argv, int32_t n) {
+                            const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t bit = arg_int(argv, n);
   int dflt = argc > n + 1 ? janet_getboolean(argv, n + 1) : 0;
   return janet_wrap_boolean(capnp_get_bool(s, (uint32_t)bit, 0) != dflt);
@@ -606,12 +636,13 @@ static void list_field_elem(int32_t argc, Janet *argv, const char *where,
     capnp_ptr_wrap *p;                                                         \
     janet_arity(argc, 2, 3);                                                   \
     p = get_ptr(argv, 0);                                                      \
-    return field_get_##name(&p->ptr, argc, argv, 1);                           \
+    return field_get_##name(&p->ptr, argc, argv, 1, "capnp/get-" #name);       \
   }                                                                            \
   static Janet cfun_list_get_field_##name(int32_t argc, Janet *argv) {         \
     capnp_ptr_t elem;                                                          \
     list_field_elem(argc, argv, "capnp/list-get-field-" #name, &elem);         \
-    return field_get_##name(&elem, argc, argv, 2);                             \
+    return field_get_##name(&elem, argc, argv, 2,                              \
+                            "capnp/list-get-field-" #name);                    \
   }
 
 DEFINE_FIELD_GETTER(u8)
