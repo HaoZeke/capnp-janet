@@ -1284,6 +1284,71 @@
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: 8-9: Type mismatch; expected Void.\nCode location: (capnp text input):1\n*** END ERROR ***\n",
   "stdout": "00000000110000000000000005000b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
  },
+ "text-extern-absolute": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-after-unknown-field": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-application": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-bool-word": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-embed": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:74: failed: External embeds not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-embed-member": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-enum-unknown": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-enum-void": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-import": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-list-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-member": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-nested": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": ""
+ },
+ "text-extern-second-message": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-text.c++:69: failed: External constants not allowed.\n",
+  "stdout": "00000000110000000000000005000b000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+ },
  "text-lex-blank": {
   "ok": false,
   "stderr": "capnp-eval: capnp/serialize-text.c++:107: failed: Failed to read input.\n",

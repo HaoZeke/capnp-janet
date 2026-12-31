@@ -482,6 +482,24 @@ for _name, _args in [
     ("packed", ["convert", "packed:json", SCHEMA, "Root"]),
 ]:
     CASES.append(("empty-input-" + _name, "uncaught", _args, b"", None))
+# A bare name, member, application, import or embed in a value goes to
+# the resolver of TextCodec, which throws.
+for _name, _text in [
+    ("enum-unknown", b"(color = pink)"),
+    ("bool-word", b"(b = yes)"),
+    ("enum-void", b"(color = void)"),
+    ("member", b"(color = foo.bar)"),
+    ("absolute", b"(color = .Foo)"),
+    ("application", b"(u8 = f(1))"),
+    ("import", b'(u8 = import "x")'),
+    ("embed", b'(data = embed "x")'),
+    ("embed-member", b'(text = embed "x".y)'),
+    ("list-element", b"(ints = [x])"),
+    ("nested", b"(child = (u8 = x))"),
+    ("after-unknown-field", b"(nope = 1, u8 = x)"),
+    ("second-message", b"(u8 = 1)\n(u8 = x)"),
+]:
+    CASES.append(("text-extern-" + _name, "uncaught", ENCODE, _text, None))
 
 
 def run(argv, stdin):

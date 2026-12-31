@@ -9749,6 +9749,9 @@ struct vnode {
   /* Text: a negative integer beyond INT64_MIN, which ValueTranslator
    * drops with "Integer is too big to be negative". */
   int neg_big;
+  /* Text: a VK_EXTERN that is an embed, which the resolver reads as a
+   * file rather than as a constant. */
+  int embed;
 };
 
 static void key_free(char *key) {
@@ -10072,6 +10075,15 @@ static void fatal_note(int json_line, const char *fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(dec_fatal + n, sizeof(dec_fatal) - (size_t)n, fmt, ap);
   va_end(ap);
+}
+
+/* A fatal error that TextCodec::decode throws, at a line of
+ * capnp/serialize-text.c++. */
+static void text_fatal_note(int line, const char *desc) {
+  if (!dec_recover || dec_fatal[0])
+    return;
+  snprintf(dec_fatal, sizeof(dec_fatal),
+           "capnp/serialize-text.c++:%d: failed: %s", line, desc);
 }
 
 /* Parser and Input in compat/json.c++, which read the whole message
@@ -11440,7 +11452,10 @@ static vnode_t *parse_text_base(scan_t *sc) {
       memset(&b, 0, sizeof(b));
       r = parse_text_quoted_one(sc, &b);
       free(b.data);
-      return r ? NULL : new_vnode(VK_EXTERN);
+      if (r || !(v = new_vnode(VK_EXTERN)))
+        return NULL;
+      v->embed = id[0] == 'e';
+      return v;
     }
     if (strcmp(id, "void") == 0) {
       v = new_vnode(VK_VOID);
@@ -12149,6 +12164,15 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
  * compiles it, TV_SKIP drops it with a recoverable error, and TV_FATAL
  * is a name the resolver must look up, which `capnp` cannot do. */
 enum { TV_OK = 0, TV_SKIP = 1, TV_FATAL = 2 };
+
+/* The ExternalResolver of TextCodec throws for every constant or embed. */
+static int text_extern(const vnode_t *v) {
+  if (v->embed)
+    text_fatal_note(74, "External embeds not allowed.");
+  else
+    text_fatal_note(69, "External constants not allowed.");
+  return TV_FATAL;
+}
 enum { TR_VOID, TR_BOOL, TR_INT, TR_FLOAT, TR_TEXT, TR_DATA };
 
 static int text_matches(int r, uint16_t which, uint16_t list_depth) {
@@ -12185,13 +12209,13 @@ static int text_verdict(capnp_dyn_t *d, uint16_t which, uint16_t list_depth,
     uint16_t ord;
     if (is_enum && vnode_to_enum(d, type_id, v, 0, &ord) == 0)
       return TV_OK;
-    return TV_FATAL;
+    return text_extern(v);
   }
   case VK_VOID:
   case VK_BOOL:
   case VK_FLOAT:
     if (v->ident && is_enum)
-      return TV_FATAL;
+      return text_extern(v);
     r = v->kind == VK_VOID ? TR_VOID : v->kind == VK_BOOL ? TR_BOOL : TR_FLOAT;
     break;
   case VK_INT:
@@ -12206,7 +12230,7 @@ static int text_verdict(capnp_dyn_t *d, uint16_t which, uint16_t list_depth,
     r = is_data ? TR_DATA : TR_TEXT;
     break;
   case VK_EXTERN:
-    return TV_FATAL;
+    return text_extern(v);
   case VK_BYTES:
     return is_data ? TV_OK : TV_SKIP;
   case VK_LIST:
