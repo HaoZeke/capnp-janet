@@ -89,19 +89,20 @@ static char *read_all_stdin(size_t *out_len) {
   if (!buf)
     return NULL;
   for (;;) {
-    size_t got;
-    if (n + 4096 > cap) {
-      cap *= 2;
-      char *nb = realloc(buf, cap);
+    size_t got, want;
+    if (n == cap) {
+      char *nb = cap > SIZE_MAX / 2 ? NULL : realloc(buf, cap * 2);
       if (!nb) {
         free(buf);
         return NULL;
       }
       buf = nb;
+      cap *= 2;
     }
-    got = fread(buf + n, 1, 4096, stdin);
+    want = cap - n;
+    got = fread(buf + n, 1, want, stdin);
     n += got;
-    if (got < 4096)
+    if (got < want)
       break;
   }
   *out_len = n;

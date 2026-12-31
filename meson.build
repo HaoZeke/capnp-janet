@@ -707,6 +707,25 @@ if bash.found()
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
   )
+  read_guard_deps = [capnp_eval, capnpc_janet, dump_request]
+  if host_machine.system() == 'linux'
+    read_guard_deps += shared_module(
+      'read_guard_shim',
+      'test/read_guard_shim.c',
+      dependencies: libdl,
+      override_options: ['b_sanitize=none'],
+    )
+  endif
+  test(
+    'read_guard',
+    bash,
+    args: [meson.project_source_root() / 'test/test_read_guard.sh'],
+    depends: read_guard_deps,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
   test(
     'random_parity',
     bash,

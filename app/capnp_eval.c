@@ -65,7 +65,9 @@ static char *read_all(FILE *f, size_t *len) {
     size_t got;
     if (n == cap) {
       size_t ncap = cap ? cap * 2 : 4096;
-      char *p = (char *)realloc(buf, ncap + 1);
+      char *p = cap > (SIZE_MAX - 1) / 2
+                    ? NULL
+                    : (char *)realloc(buf, ncap + 1);
       if (!p) {
         free(buf);
         return NULL;
