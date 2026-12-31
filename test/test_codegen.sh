@@ -225,6 +225,7 @@ if command -v janet >/dev/null 2>&1 && [[ -f "$MODULE" ]]; then
   fi
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_builder_smoke.janet"
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_consts.janet"
+  "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_annotations.janet"
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_iface.janet"
   cp "$ROOT/examples/note.capnp" "$ROOT/examples/item.capnp" "$TMP/"
   capnp compile "-o$PLUGIN" note.capnp item.capnp
