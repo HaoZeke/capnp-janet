@@ -246,6 +246,11 @@ _Static_assert(sizeof(struct capnp_dyn) ==
                        sizeof(uint64_t),
                "loader allocation size");
 
+/* Set when a buffer or list growth fails, so the public encoder can
+ * report allocation failure instead of a type error. One slot per
+ * thread: two encoders must not share it. */
+static _Thread_local int encode_oom;
+
 static int buf_add(buf_t *b, const char *s, size_t n) {
   if (b->n + n + 1 > b->cap) {
     size_t c = b->cap ? b->cap * 2u : 128u;
@@ -253,8 +258,10 @@ static int buf_add(buf_t *b, const char *s, size_t n) {
     while (c < b->n + n + 1)
       c *= 2u;
     p = (char *)realloc(b->data, c);
-    if (!p)
+    if (!p) {
+      encode_oom = 1;
       return -1;
+    }
     b->data = p;
     b->cap = c;
   }
@@ -4216,11 +4223,6 @@ static void free_pieces(piece_list_t *pl) {
   free(pl->lens);
   memset(pl, 0, sizeof(*pl));
 }
-
-/* Set when a list growth malloc fails, so the public encoder can
- * report allocation failure instead of a type error. One slot per
- * thread: two encoders must not share it. */
-static _Thread_local int encode_oom;
 
 static int add_piece(piece_list_t *pl, char *s, size_t len) {
   if (pl->count == pl->cap) {
