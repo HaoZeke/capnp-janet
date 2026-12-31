@@ -349,6 +349,6 @@ These differences stay because the C++ 1.6.1 behavior is a crash, undefined beha
   =test_canonical.c= checks a chain of 20000 levels on a 256 KiB thread stack against the 1.6.1 result at that depth.
 - A type with more than 256 list levels.
   =capnp_dyn_init= fails it with =nestingLimit > 0=.
-  1.6.1 has no limit of its own and overflows its stack at about 1382 levels.
+  1.6.1 has no limit of its own, and =capnp convert= from source overflows an 8 MiB stack at about 1382 levels.
 - Schemas that =capnp compile= rejects.
   =capnp-eval= reads the schema through =capnp compile=, so a schema file with an error in the named node fails where =capnp= 1.6.1 prints the error and still evaluates the node, such as a const with a type error printed as =0=.
