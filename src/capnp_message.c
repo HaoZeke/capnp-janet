@@ -1306,7 +1306,10 @@ uint64_t capnp_msg_ptr_words(const capnp_message_t *m) {
       f->word += f->step;
     } else if (!f->step)
       f->word++;
-    f->left--;
+    /* A spent frame is popped before its last pointer pushes a child, so
+     * a chain through last pointers keeps 1 frame per level. */
+    if (!--f->left)
+      sp--;
     if (pword >= m->segs[seg].words)
       continue;
     if (bits[base[seg] + pword / 64u] & (1ull << (pword % 64u)))
