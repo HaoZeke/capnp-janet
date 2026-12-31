@@ -182,6 +182,14 @@ for spec in 0000000000000000 000000000000000000 00000000000000000000000000000000
   compare "canonical-null-root-quiet-${#spec}" "$PARITY" Parity "text flat"
   extra=()
 done
+# An empty list whose offset runs past the segment lands at the segment
+# end, which isCanonical accepts as the next word in preorder.
+for spec in 00000000000001000100001002000000 00000000000001000108000004000000 \
+  00000000010001001e3c05bb8fb0edeb0100008003000000; do
+  python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' \
+    "$spec" >"$TMP/in.bin"
+  compare "canonical-empty-list-at-end-${#spec}" "$PARITY" Parity "binary canonical"
+done
 in_fmt=binary
 full=0
 # A root union discriminant of 0xffff names no member, so C++ prints

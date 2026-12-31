@@ -415,22 +415,20 @@ static int rebuild_message(const capnp_ptr_t *root, size_t seg_words,
 }
 
 /* C++ canonicalize ends with KJ_ASSERT(isCanonical()), which a copy that
- * wrote null for a corrupt pointer can fail. */
+ * wrote null for a corrupt pointer can fail. MessageBuilder::isCanonical
+ * has no nesting limit and does not require every word to be read. */
 static int is_canonical(const uint8_t *can, size_t clen) {
   capnp_segment_t seg;
   capnp_message_t m = {0};
-  uint8_t *again = NULL;
-  size_t alen = 0;
-  int ok;
+  int ok = 0;
   seg.data = can;
   seg.words = clen / CAPNP_WORD_BYTES;
   if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK)
     return 0;
   m.traversal_left = UINT64_MAX;
   m.depth_limit = INT_MAX;
-  ok = capnp_canonicalize(&m, &again, &alen) == CAPNP_OK && alen == clen &&
-       memcmp(again, can, clen) == 0;
-  free(again);
+  if (capnp_message_is_canonical(&m, &ok) != CAPNP_OK)
+    ok = 0;
   capnp_message_free(&m);
   return ok;
 }
@@ -1014,14 +1012,9 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
     }
     lift_limits(&m);
     if (from_fmt == FMT_CANONICAL) {
-      uint8_t *can = NULL;
-      size_t clen = 0;
-      size_t wbytes = seg.words * CAPNP_WORD_BYTES;
-      int canon = seg.words == 1 && capnp_load_le64(raw) == 0;
-      if (!canon)
-        canon = capnp_canonicalize(&m, &can, &clen) == CAPNP_OK &&
-                clen == wbytes && memcmp(can, raw, wbytes) == 0;
-      free(can);
+      int canon = 0;
+      if (capnp_message_is_canonical(&m, &canon) != CAPNP_OK)
+        canon = 0;
       if (!canon) {
         capnp_message_free(&m);
         free(raw);

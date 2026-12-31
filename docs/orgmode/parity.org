@@ -70,6 +70,7 @@ kind, and a far landing pad that is not followed return
 =MessageReader::isCanonical= reads the last pointer of each struct with
 =isNull()=, which follows far pointers. That read charges the landing
 pad and throws on a bad pad. =capnp_message_is_canonical= does the same.
+=capnp-eval convert= checks =canonical= input with it.
 
 When =capnp_canonicalize= returns 0 and C++ 1.6.1
 =AnyStruct::canonicalize= returns, the bytes match. A zero-size struct
