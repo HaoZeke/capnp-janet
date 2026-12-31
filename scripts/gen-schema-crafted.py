@@ -225,6 +225,24 @@ def members_as(which, es, elems):
     return make
 
 
+def many_members(which, n):
+    # A struct, enum or interface with n members named m0, m1, ... in
+    # code order. Fields are Void, and methods take and return struct S.
+    def make():
+        r = Req(2)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        s = r.node(1, 0x5555, "a:B", which)
+        size = {ND_STRUCT: FIELD, ND_ENUM: ENUMERANT, ND_IFACE: METHOD}[which]
+        for i, m in enumerate(r.members(s, n, size)):
+            r.m.put_at(m, 0, "H", i)
+            r.m.text(r.ptr(m, size, 0), "m%d" % i)
+            if which == ND_IFACE:
+                r.m.put_at(m, 8, "Q", 0x5554)
+                r.m.put_at(m, 16, "Q", 0x5554)
+        return r.bytes()
+    return make
+
+
 def nodes_as_pointers(elems):
     # The request's node list is a list of pointers.
     def make():
@@ -559,6 +577,11 @@ LARGE = {
     # where the binding passes 65535 lists. The pad raises the walk
     # budget past that.
     "generic-list-chain-wrap": generic_list_chain(263, 250, pad=9000000),
+    # 1.6.1 loads each of these. A duplicate name check that read every
+    # earlier name on the counter spent the traversal limit on them.
+    "many-fields": many_members(ND_STRUCT, 8000),
+    "many-enumerants": many_members(ND_ENUM, 8000),
+    "many-methods": many_members(ND_IFACE, 4000),
 }
 
 

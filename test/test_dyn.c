@@ -1027,7 +1027,10 @@ static int cmd_json_trip(const char *req, const char *type, const char *json,
   size_t len = 0, mn = 0, tn = 0;
   char *text = NULL;
   int rc = 1, drc;
-  if (load_file(req, &buf, &len) || capnp_dyn_init(&d, buf, len) != CAPNP_OK) {
+  char err[512];
+  if (load_file(req, &buf, &len) ||
+      capnp_dyn_init_ex(&d, buf, len, err, sizeof(err)) != CAPNP_OK) {
+    fprintf(stderr, "%s: load failed: %s\n", req, d ? "" : err);
     free(buf);
     return 1;
   }

@@ -794,6 +794,11 @@ static void free_charp(char **p) {
     free(*p);
 }
 
+static void free_u8p(uint8_t **p) {
+  if (p)
+    free(*p);
+}
+
 static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
   uint32_t i;
   if (!d)
@@ -1265,17 +1270,40 @@ static const char *reject_by_id(const capnp_dyn_t *d, uint64_t id) {
   return NULL;
 }
 
-/* True when an earlier member of this list already uses name. */
-static int prior_member_name(const capnp_ptr_t *list, uint32_t idx,
-                             const char *name) {
-  uint32_t j;
-  for (j = 0; j < idx; j++) {
-    capnp_ptr_t prev;
-    if (capnp_list_get_struct(list, j, &prev) != CAPNP_OK)
-      continue;
-    if (strcmp(node_text(&prev, 0), name) == 0)
+/* The member names seen so far in 1 list. The names point into the
+ * request, so the set copies nothing. Each name is read once, so a list
+ * of n members costs O(n) reads and no extra traversal. */
+typedef struct {
+  const char **slot;
+  uint32_t mask;
+} name_set_t;
+
+static int name_set_init(name_set_t *ns, uint32_t n) {
+  uint32_t cap = 16;
+  while (cap / 2u < n && cap < (1u << 31))
+    cap *= 2u;
+  ns->slot = (const char **)calloc(cap, sizeof(*ns->slot));
+  ns->mask = cap - 1u;
+  return ns->slot ? 0 : -1;
+}
+
+static void name_set_free(name_set_t *ns) {
+  free(ns->slot);
+  ns->slot = NULL;
+}
+
+/* 1 when name is already in the set; otherwise adds it and gives 0. */
+static int name_set_seen(name_set_t *ns, const char *name) {
+  uint64_t h = 14695981039346656037ull;
+  const unsigned char *c;
+  uint32_t i;
+  for (c = (const unsigned char *)name; *c; c++)
+    h = (h ^ *c) * 1099511628211ull;
+  for (i = (uint32_t)h & ns->mask; ns->slot[i]; i = (i + 1u) & ns->mask) {
+    if (strcmp(ns->slot[i], name) == 0)
       return 1;
   }
+  ns->slot[i] = name;
   return 0;
 }
 
@@ -1716,6 +1744,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   {
     uint8_t *saw = NULL;
     uint8_t *saw_disc = NULL;
+    name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
     uint32_t next_ord = 0;
     uint32_t non_disc = st->disc_count;
     if (n > 0) {
@@ -1729,6 +1758,11 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         free(saw);
         return CAPNP_ERR_ALLOC;
       }
+    }
+    if (name_set_init(&names, n)) {
+      free(saw);
+      free(saw_disc);
+      return CAPNP_ERR_ALLOC;
     }
     for (i = 0; i < n; i++) {
       capnp_ptr_t f, typ;
@@ -1744,7 +1778,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       fname = node_text(&f, 0);
       /* validateMemberName, then codeOrder, then the slot span. */
-      if (prior_member_name(&fields, i, fname)) {
+      if (name_set_seen(&names, fname)) {
         char msg[384];
         snprintf(msg, sizeof(msg),
                  "no schema node loaded; duplicate name; name = %s", fname);
@@ -2030,8 +2064,9 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   n = capnp_list_len(&enumerants);
   if (n > 0) {
     uint8_t *saw = (uint8_t *)calloc((size_t)n, 1);
+    name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
     en->vals = (dyn_enum_val_t *)calloc(n, sizeof(dyn_enum_val_t));
-    if (!en->vals || !saw) {
+    if (!en->vals || !saw || name_set_init(&names, n)) {
       free(en->vals);
       en->vals = NULL;
       free(saw);
@@ -2052,7 +2087,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         d->nenums--;
         return CAPNP_OK;
       }
-      if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
+      if (name_set_seen(&names, node_text(&ev, 0))) {
         char msg[384];
         snprintf(msg, sizeof(msg),
                  "no schema node loaded; duplicate name; name = %s",
@@ -2880,6 +2915,8 @@ static int ann_fault(capnp_dyn_t *d, char **slot) {
 
 __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   capnp_ptr_t prefix, supers, methods, params, sc, brand;
+  uint8_t *saw __attribute__((cleanup(free_u8p))) = NULL;
+  name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
   uint32_t i, n;
   int rc;
   /* Pointers are charged in slot order, the order a copy walks them.
@@ -2947,43 +2984,33 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   if (methods.kind != CAPNP_PK_LIST)
     return 0;
   n = capnp_list_len(&methods);
+  if (n == 0)
+    return 0;
+  saw = (uint8_t *)calloc((size_t)n, 1);
+  if (!saw || name_set_init(&names, n))
+    return -1;
   for (i = 0; i < n; i++) {
     capnp_ptr_t m;
     uint16_t co;
-    uint32_t j;
     if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK) {
       fault_text(w);
       return 1;
     }
-    for (j = 0; j < i; j++) {
-      capnp_ptr_t prev;
-      if (capnp_list_get_struct(&methods, j, &prev) == CAPNP_OK &&
-          strcmp(node_text(&prev, 0), node_text(&m, 0)) == 0) {
-        snprintf(w->err, w->errn,
-                 "no schema node loaded; duplicate name; name = %s",
-                 node_text(&m, 0));
-        return 1;
-      }
+    if (name_set_seen(&names, node_text(&m, 0))) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; duplicate name; name = %s",
+               node_text(&m, 0));
+      return 1;
     }
     co = capnp_get_u16(&m, 0, 0);
-    if ((uint32_t)co >= n) {
+    if ((uint32_t)co >= n || saw[co]) {
       snprintf(w->err, w->errn,
                "no schema node loaded; expected method.getCodeOrder() < "
                "methods.size() && !sawCodeOrder[method.getCodeOrder()]; "
                "invalid codeOrder");
       return 1;
     }
-    for (j = 0; j < i; j++) {
-      capnp_ptr_t prev;
-      if (capnp_list_get_struct(&methods, j, &prev) == CAPNP_OK &&
-          capnp_get_u16(&prev, 0, 0) == co) {
-        snprintf(w->err, w->errn,
-                 "no schema node loaded; expected method.getCodeOrder() < "
-                 "methods.size() && !sawCodeOrder[method.getCodeOrder()]; "
-                 "invalid codeOrder");
-        return 1;
-      }
-    }
+    saw[co] = 1;
     rc = validate_type_id(w, capnp_get_u64(&m, 8, 0), ND_STRUCT);
     if (!rc)
       rc = validate_type_id(w, capnp_get_u64(&m, 16, 0), ND_STRUCT);

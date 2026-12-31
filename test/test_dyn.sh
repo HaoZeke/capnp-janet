@@ -459,6 +459,16 @@ done
 "$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
 "$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
 
+# Members are checked for a duplicate name or code order in 1 pass.
+# 1.6.1 loads these requests, which hold 8000 fields, 8000 enumerants
+# and 4000 methods.
+if command -v python3 >/dev/null; then
+  for c in many-fields many-enumerants many-methods; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write $c "$TMP/$c.bin"
+    "$BIN" json-trip "$TMP/$c.bin" S '{}' '{}'
+  done
+fi
+
 # Each generic level below binds its parameter in 250 more lists.
 # A binding past 65535 lists fails the JSON walk like a spent binding
 # budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read
