@@ -833,7 +833,8 @@ static int read_stream_message(kj_stream_t *st, int packed,
 
 /* computeUnpackedSizeInWords: its checks cannot be recovered from. */
 static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
-  size_t pos = 0, total = 0;
+  size_t pos = 0;
+  uint64_t total = 0;
   while (pos < n) {
     unsigned tag = p[pos], count = 0, bit;
     for (bit = 0; bit < 8; bit++)
@@ -857,7 +858,9 @@ static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
       pos += words * CAPNP_WORD_BYTES;
     }
   }
-  *out = total;
+  if (total > SIZE_MAX / CAPNP_WORD_BYTES)
+    return -1;
+  *out = (size_t)total;
   return 0;
 }
 
