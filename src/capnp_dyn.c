@@ -799,10 +799,286 @@ static void free_u8p(uint8_t **p) {
     free(*p);
 }
 
-static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
+/* uint64 key to uint64 value, open addressing with linear probing. */
+typedef struct {
+  uint64_t *key;
+  uint64_t *val;
+  uint8_t *used;
+  uint32_t mask;
+  uint32_t n;
+} id_map_t;
+
+static uint32_t id_hash(uint64_t k) {
+  k ^= k >> 33;
+  k *= 0xff51afd7ed558ccdull;
+  k ^= k >> 33;
+  k *= 0xc4ceb9fe1a85ec53ull;
+  k ^= k >> 33;
+  return (uint32_t)k;
+}
+
+static void id_map_free(id_map_t *m) {
+  free(m->key);
+  free(m->val);
+  free(m->used);
+  memset(m, 0, sizeof(*m));
+}
+
+static uint64_t *id_map_get(const id_map_t *m, uint64_t k) {
   uint32_t i;
+  if (!m->used)
+    return NULL;
+  for (i = id_hash(k) & m->mask; m->used[i]; i = (i + 1u) & m->mask) {
+    if (m->key[i] == k)
+      return &m->val[i];
+  }
+  return NULL;
+}
+
+static void id_map_ins(id_map_t *m, uint64_t k, uint64_t v) {
+  uint32_t i = id_hash(k) & m->mask;
+  while (m->used[i])
+    i = (i + 1u) & m->mask;
+  m->used[i] = 1;
+  m->key[i] = k;
+  m->val[i] = v;
+  m->n++;
+}
+
+static int id_map_put(id_map_t *m, uint64_t k, uint64_t v) {
+  uint64_t *p = id_map_get(m, k);
+  if (p) {
+    *p = v;
+    return 0;
+  }
+  if (!m->used || (m->n + 1u) * 2u > m->mask + 1u) {
+    id_map_t g;
+    uint32_t cap = m->used ? (m->mask + 1u) * 2u : 64u, i;
+    if (m->used && m->mask >= (1u << 30))
+      return -1;
+    g.key = (uint64_t *)malloc((size_t)cap * sizeof(uint64_t));
+    g.val = (uint64_t *)malloc((size_t)cap * sizeof(uint64_t));
+    g.used = (uint8_t *)calloc(cap, 1);
+    g.mask = cap - 1u;
+    g.n = 0;
+    if (!g.key || !g.val || !g.used) {
+      id_map_free(&g);
+      return -1;
+    }
+    for (i = 0; m->used && i <= m->mask; i++) {
+      if (m->used[i])
+        id_map_ins(&g, m->key[i], m->val[i]);
+    }
+    id_map_free(m);
+    *m = g;
+  }
+  id_map_ins(m, k, v);
+  return 0;
+}
+
+static void id_map_del(id_map_t *m, uint64_t k) {
+  uint64_t *p = id_map_get(m, k);
+  uint32_t i, j;
+  if (!p)
+    return;
+  i = (uint32_t)(p - m->val);
+  for (j = (i + 1u) & m->mask; m->used[j]; j = (j + 1u) & m->mask) {
+    uint32_t h = id_hash(m->key[j]) & m->mask;
+    /* Entry j stays when its home slot lies cyclically in (i, j]. */
+    if (i <= j ? (h > i && h <= j) : (h > i || h <= j))
+      continue;
+    m->key[i] = m->key[j];
+    m->val[i] = m->val[j];
+    i = j;
+  }
+  m->used[i] = 0;
+  m->n--;
+}
+
+#define IX_NONE UINT32_MAX
+/* A table below this many rows is scanned and gets no index, so loading
+ * a schema of common size allocates no per-node table. */
+#define IX_MIN 1024u
+
+/* Table rows [0, n) by id. The value holds the first row in its high
+ * half and the last row in its low half; prev links the rows that share
+ * an id. Rows are only appended or popped from the end. */
+typedef struct {
+  id_map_t map;
+  uint32_t *prev;
+  uint32_t n;
+  uint32_t cap;
+} tab_ix_t;
+
+static void tab_ix_free(tab_ix_t *ix) {
+  id_map_free(&ix->map);
+  free(ix->prev);
+  memset(ix, 0, sizeof(*ix));
+}
+
+static int tab_ix_sync(tab_ix_t *ix, const char *base, size_t stride,
+                       size_t id_off, uint32_t count) {
+  while (ix->n < count) {
+    uint32_t k = ix->n;
+    uint64_t id, *v;
+    memcpy(&id, base + (size_t)k * stride + id_off, sizeof(id));
+    if (k == ix->cap) {
+      uint32_t ncap = ix->cap ? ix->cap * 2u : 64u;
+      uint32_t *np;
+      if (ix->cap > UINT32_MAX / 2u)
+        return -1;
+      np = (uint32_t *)realloc(ix->prev, (size_t)ncap * sizeof(*np));
+      if (!np)
+        return -1;
+      ix->prev = np;
+      ix->cap = ncap;
+    }
+    v = id_map_get(&ix->map, id);
+    if (v) {
+      ix->prev[k] = (uint32_t)*v;
+      *v = (*v & ~(uint64_t)UINT32_MAX) | k;
+    } else {
+      ix->prev[k] = IX_NONE;
+      if (id_map_put(&ix->map, id, (uint64_t)k << 32 | k))
+        return -1;
+    }
+    ix->n++;
+  }
+  return 0;
+}
+
+static void tab_ix_pop(tab_ix_t *ix, uint64_t id, uint32_t k) {
+  uint64_t *v;
+  if (k >= ix->n)
+    return;
+  v = id_map_get(&ix->map, id);
+  if (v) {
+    if (ix->prev[k] == IX_NONE)
+      id_map_del(&ix->map, id);
+    else
+      *v = (*v & ~(uint64_t)UINT32_MAX) | ix->prev[k];
+  }
+  ix->n = k;
+}
+
+/* Id lookups for 1 schema walk. Each table is indexed when first looked
+ * up and kept in step after that, so a walk over n nodes stays near
+ * linear. An index that cannot grow is dropped, and its lookups go back
+ * to a scan with the same result. */
+typedef struct {
+  const capnp_dyn_t *d;
+  tab_ix_t s;
+  tab_ix_t e;
+  id_map_t nodes;
+  id_map_t aux;
+  const void *aux_w;
+  uint32_t naux;
+  id_map_t ph;
+  uint32_t nph;
+  id_map_t gs;
+  const void *gs_head;
+  id_map_t scopes;
+  uint32_t nscopes;
+  int s_off, e_off, nodes_off, aux_off, ph_off, gs_off, scopes_off;
+  int nodes_built, gs_on;
+} walk_ix_t;
+
+static _Thread_local walk_ix_t *walk_ix;
+
+static walk_ix_t *walk_ix_for(const capnp_dyn_t *d) {
+  return walk_ix && walk_ix->d == d ? walk_ix : NULL;
+}
+
+static void walk_ix_free(walk_ix_t *ix) {
+  tab_ix_free(&ix->s);
+  tab_ix_free(&ix->e);
+  id_map_free(&ix->nodes);
+  id_map_free(&ix->aux);
+  id_map_free(&ix->ph);
+  id_map_free(&ix->gs);
+  id_map_free(&ix->scopes);
+}
+
+/* First and last struct row with id. 0 when the index is unavailable. */
+static int struct_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first,
+                       uint32_t *last) {
+  walk_ix_t *ix = walk_ix_for(d);
+  uint64_t *v;
+  if (!ix || ix->s_off || (!ix->s.n && d->nstructs < IX_MIN))
+    return 0;
+  if (tab_ix_sync(&ix->s, (const char *)d->structs, sizeof(dyn_struct_t),
+                  offsetof(dyn_struct_t, id), d->nstructs)) {
+    tab_ix_free(&ix->s);
+    ix->s_off = 1;
+    return 0;
+  }
+  v = id_map_get(&ix->s.map, id);
+  *first = v ? (uint32_t)(*v >> 32) : IX_NONE;
+  *last = v ? (uint32_t)*v : IX_NONE;
+  return 1;
+}
+
+static int enum_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first) {
+  walk_ix_t *ix = walk_ix_for(d);
+  uint64_t *v;
+  if (!ix || ix->e_off || (!ix->e.n && d->nenums < IX_MIN))
+    return 0;
+  if (tab_ix_sync(&ix->e, (const char *)d->enums, sizeof(dyn_enum_t),
+                  offsetof(dyn_enum_t, id), d->nenums)) {
+    tab_ix_free(&ix->e);
+    ix->e_off = 1;
+    return 0;
+  }
+  v = id_map_get(&ix->e.map, id);
+  *first = v ? (uint32_t)(*v >> 32) : IX_NONE;
+  return 1;
+}
+
+static struct capnp_load_st *load_ids(const capnp_dyn_t *d);
+
+/* First request node with id, as a scan that skips unreadable nodes
+ * finds it. 0 when the index is unavailable. The build is not charged:
+ * 1.6.1 finds a node by id in a map. */
+static int node_first(const capnp_dyn_t *d, uint64_t id, uint32_t *out) {
+  walk_ix_t *ix = walk_ix_for(d);
+  uint64_t *v;
+  if (!ix || ix->nodes_off ||
+      (!ix->nodes_built && capnp_list_len(&d->nodes_list) < IX_MIN))
+    return 0;
+  if (!ix->nodes_built) {
+    capnp_message_t *m = (capnp_message_t *)&d->msg;
+    struct capnp_load_st *ld = load_ids(d), keep = *ld;
+    uint64_t left = m->traversal_left;
+    uint32_t i, n = capnp_list_len(&d->nodes_list);
+    m->traversal_left = UINT64_MAX;
+    for (i = 0; i < n && !ix->nodes_off; i++) {
+      capnp_ptr_t node;
+      uint64_t nid;
+      if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK)
+        continue;
+      nid = capnp_get_u64(&node, 0, 0);
+      if (!id_map_get(&ix->nodes, nid) && id_map_put(&ix->nodes, nid, i)) {
+        id_map_free(&ix->nodes);
+        ix->nodes_off = 1;
+      }
+    }
+    m->traversal_left = left;
+    *ld = keep;
+    if (ix->nodes_off)
+      return 0;
+    ix->nodes_built = 1;
+  }
+  v = id_map_get(&ix->nodes, id);
+  *out = v ? (uint32_t)*v : IX_NONE;
+  return 1;
+}
+
+static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
+  uint32_t i, first;
   if (!d)
     return NULL;
+  if (struct_rows(d, id, &first, &i))
+    return i == IX_NONE ? NULL : &d->structs[i];
   i = d->nstructs;
   while (i > 0) {
     i--;
@@ -814,11 +1090,20 @@ static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
 
 static dyn_enum_t *find_enum_id(capnp_dyn_t *d, uint64_t id) {
   uint32_t i;
+  if (enum_rows(d, id, &i))
+    return i == IX_NONE ? NULL : &d->enums[i];
   for (i = 0; i < d->nenums; i++) {
     if (d->enums[i].id == id)
       return &d->enums[i];
   }
   return NULL;
+}
+
+static void pop_enum(capnp_dyn_t *d) {
+  walk_ix_t *ix = walk_ix_for(d);
+  if (ix && !ix->e_off)
+    tab_ix_pop(&ix->e, d->enums[d->nenums - 1].id, d->nenums - 1);
+  d->nenums--;
 }
 
 static dyn_struct_t *find_struct_by_simple_name(const capnp_dyn_t *d,
@@ -1193,8 +1478,11 @@ static void free_param_names(dyn_struct_t *st) {
 /* Drop the struct just added by load_struct_node. Sibling nodes stay. */
 static void drop_last_struct(capnp_dyn_t *d) {
   dyn_struct_t *st;
+  walk_ix_t *ix = walk_ix_for(d);
   if (!d->nstructs)
     return;
+  if (ix && !ix->s_off)
+    tab_ix_pop(&ix->s, d->structs[d->nstructs - 1].id, d->nstructs - 1);
   st = &d->structs[--d->nstructs];
   release_fields(st);
   free(st->disc_opts.name);
@@ -1384,13 +1672,35 @@ static struct capnp_load_st *load_ids(const capnp_dyn_t *d) {
   return (struct capnp_load_st *)&d->load;
 }
 
+static void note_pending(capnp_dyn_t *d) {
+  struct capnp_load_st *ld = load_ids(d);
+  if (ld && ld->early < UINT32_MAX)
+    ld->early++;
+}
+
+/* 1 when no struct row has scope id. 0 when some row may have it or the
+ * set is unavailable. Rows popped since the last sync stay in the set. */
+static int no_scope_row(const capnp_dyn_t *d, uint64_t id) {
+  walk_ix_t *ix = walk_ix_for(d);
+  if (!ix || ix->scopes_off || (!ix->nscopes && d->nstructs < IX_MIN))
+    return 0;
+  if (ix->nscopes > d->nstructs)
+    ix->nscopes = d->nstructs;
+  for (; ix->nscopes < d->nstructs; ix->nscopes++) {
+    if (id_map_put(&ix->scopes, d->structs[ix->nscopes].scope_id, 1)) {
+      id_map_free(&ix->scopes);
+      ix->scopes_off = 1;
+      return 0;
+    }
+  }
+  return id_map_get(&ix->scopes, id) == NULL;
+}
+
 static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
                                 uint16_t pw) {
-  struct capnp_load_st *ld = load_ids(d);
   dyn_struct_t *sc = find_struct_id(d, id);
   if (!sc) {
-    if (ld && ld->early < UINT32_MAX)
-      ld->early++;
+    note_pending(d);
     return;
   }
   /* A group shares its enclosing scope's storage. The requested size is
@@ -1405,8 +1715,7 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
       return;
     up = find_struct_id(d, sc->scope_id);
     if (!up) {
-      if (ld && ld->early < UINT32_MAX)
-        ld->early++;
+      note_pending(d);
       return;
     }
     sc = up;
@@ -1416,7 +1725,7 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
 static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
   struct capnp_load_st *ld = load_ids(d);
   uint32_t i;
-  if (!d || !st || !ld || ld->early == 0)
+  if (!d || !st || !ld || ld->early == 0 || no_scope_row(d, st->id))
     return;
   for (i = 0; i < d->nstructs; i++) {
     dyn_struct_t *g = &d->structs[i];
@@ -1446,6 +1755,11 @@ static int ref_has(const capnp_dyn_t *d, uint64_t id) {
 
 static void clear_load_ids(capnp_dyn_t *d) {
   struct capnp_load_st *ld = load_ids(d);
+  walk_ix_t *ix = walk_ix_for(d);
+  if (ix) {
+    id_map_free(&ix->ph);
+    ix->nph = 0;
+  }
   if (!ld)
     return;
   free(ld->ph);
@@ -1464,7 +1778,14 @@ static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
     if (ld && ld->load_i < n)
       n = ld->load_i;
   }
-  for (i = 0; i < n; i++) {
+  if (node_first(d, id, &i)) {
+    if (i == IX_NONE || i >= n)
+      return 0;
+    n = i + 1u;
+  } else {
+    i = 0;
+  }
+  for (; i < n; i++) {
     capnp_ptr_t node;
     if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK)
       continue;
@@ -1479,9 +1800,24 @@ static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
 
 static int is_ph(const capnp_dyn_t *d, uint64_t id) {
   struct capnp_load_st *ld = load_ids(d);
+  walk_ix_t *ix = walk_ix_for(d);
   uint32_t i;
   if (!ld)
     return 0;
+  if (ix && !ix->ph_off && (ix->nph || ld->nph >= IX_MIN)) {
+    if (ld->nph < ix->nph) {
+      id_map_free(&ix->ph);
+      ix->nph = 0;
+    }
+    for (; ix->nph < ld->nph; ix->nph++) {
+      if (id_map_put(&ix->ph, ld->ph[ix->nph], 1))
+        break;
+    }
+    if (ix->nph == ld->nph)
+      return id_map_get(&ix->ph, id) != NULL;
+    id_map_free(&ix->ph);
+    ix->ph_off = 1;
+  }
   for (i = 0; i < ld->nph; i++)
     if (ld->ph[i] == id)
       return 1;
@@ -1564,9 +1900,30 @@ static int finish_load(capnp_dyn_t *d, dyn_struct_t *st) {
 }
 
 static dyn_gscope_t *find_gscope(const capnp_dyn_t *d, uint64_t group_id) {
+  walk_ix_t *ix = walk_ix_for(d);
   dyn_gscope_t *g;
   if (!d)
     return NULL;
+  if (ix && !ix->gs_off && !ix->gs_on) {
+    uint32_t k = 0;
+    for (g = d->gscopes; g && k < IX_MIN; g = g->next)
+      k++;
+    ix->gs_on = k == IX_MIN;
+  }
+  if (ix && !ix->gs_off && ix->gs_on) {
+    uint64_t *v;
+    for (g = d->gscopes; g && g != ix->gs_head; g = g->next) {
+      if (id_map_put(&ix->gs, g->group_id, (uint64_t)(uintptr_t)g))
+        break;
+    }
+    if (g == ix->gs_head) {
+      ix->gs_head = d->gscopes;
+      v = id_map_get(&ix->gs, group_id);
+      return v ? (dyn_gscope_t *)(uintptr_t)*v : NULL;
+    }
+    id_map_free(&ix->gs);
+    ix->gs_off = 1;
+  }
   for (g = d->gscopes; g; g = g->next)
     if (g->group_id == group_id)
       return g;
@@ -2026,7 +2383,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_ERR_ALLOC;
   }
   if (capnp_get_struct_list(node, 5, &params)) {
@@ -2035,7 +2392,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_OK;
   }
   if (params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
@@ -2047,7 +2404,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_OK;
   }
   if (capnp_get_struct_list(node, 3, &enumerants)) {
@@ -2056,7 +2413,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_OK;
   }
   if (enumerants.kind != CAPNP_PK_LIST)
@@ -2084,7 +2441,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         free(en->short_name);
         en->name = NULL;
         en->short_name = NULL;
-        d->nenums--;
+        pop_enum(d);
         return CAPNP_OK;
       }
       if (name_set_seen(&names, node_text(&ev, 0))) {
@@ -2099,7 +2456,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         free(en->short_name);
         en->name = NULL;
         en->short_name = NULL;
-        d->nenums--;
+        pop_enum(d);
         return CAPNP_OK;
       }
       co = capnp_get_u16(&ev, 0, 0);
@@ -2117,7 +2474,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         free(en->short_name);
         en->name = NULL;
         en->short_name = NULL;
-        d->nenums--;
+        pop_enum(d);
         return CAPNP_OK;
       }
       saw[co] = 1;
@@ -2219,7 +2576,8 @@ static void drop_last_enum(capnp_dyn_t *d) {
   dyn_enum_t *en;
   if (!d->nenums)
     return;
-  en = &d->enums[--d->nenums];
+  pop_enum(d);
+  en = &d->enums[d->nenums];
   free_enum_vals(en);
   free(en->name);
   free(en->short_name);
@@ -2227,7 +2585,22 @@ static void drop_last_enum(capnp_dyn_t *d) {
 }
 
 static aux_id_t *aux_find(const schema_walk_t *w, uint64_t id) {
+  walk_ix_t *ix = walk_ix_for(w->d);
   uint32_t i;
+  if (ix && !ix->aux_off && ix->aux_w == w &&
+      (ix->naux || w->naux >= IX_MIN)) {
+    uint64_t *v;
+    for (; ix->naux < w->naux; ix->naux++) {
+      if (id_map_put(&ix->aux, w->aux[ix->naux].id, ix->naux))
+        break;
+    }
+    if (ix->naux == w->naux) {
+      v = id_map_get(&ix->aux, id);
+      return v ? &w->aux[*v] : NULL;
+    }
+    id_map_free(&ix->aux);
+    ix->aux_off = 1;
+  }
   for (i = 0; i < w->naux; i++) {
     if (w->aux[i].id == id)
       return &w->aux[i];
@@ -2282,27 +2655,18 @@ static int aux_add(schema_walk_t *w, uint64_t id, uint16_t which,
  * enum table. That keeps a long run of structs linear. */
 static int prior_kind(const schema_walk_t *w, uint64_t id, uint16_t self,
                       uint16_t *which) {
-  uint32_t i;
   aux_id_t *ex = aux_find(w, id);
   if (ex) {
     *which = ex->which;
     return 1;
   }
-  if (self != ND_STRUCT) {
-    for (i = 0; i < w->d->nstructs; i++) {
-      if (w->d->structs[i].id == id) {
-        *which = ND_STRUCT;
-        return 1;
-      }
-    }
+  if (self != ND_STRUCT && find_struct_id(w->d, id)) {
+    *which = ND_STRUCT;
+    return 1;
   }
-  if (self != ND_ENUM) {
-    for (i = 0; i < w->d->nenums; i++) {
-      if (w->d->enums[i].id == id) {
-        *which = ND_ENUM;
-        return 1;
-      }
-    }
+  if (self != ND_ENUM && find_enum_id(w->d, id)) {
+    *which = ND_ENUM;
+    return 1;
   }
   return 0;
 }
@@ -2324,6 +2688,8 @@ static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
  * validateTypeId prints for a loaded node. */
 static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
   uint32_t i, n = capnp_list_len(&w->d->nodes_list);
+  if (node_first(w->d, id, &i))
+    return i;
   for (i = 0; i < n; i++) {
     capnp_ptr_t node;
     if (capnp_list_get_struct(&w->d->nodes_list, i, &node) != CAPNP_OK)
@@ -2337,23 +2703,32 @@ static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
 /* Struct table, then enum table, then the walk's aux list. */
 static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
                    int *placeholder, uint32_t *src) {
-  uint32_t i;
+  uint32_t i, last;
   aux_id_t *ex;
-  for (i = 0; i < w->d->nstructs; i++) {
-    if (w->d->structs[i].id == id) {
-      *which = ND_STRUCT;
-      *placeholder = 0;
-      *src = node_src_for_id(w, id);
-      return 1;
-    }
+  int hit = 0;
+  if (struct_rows(w->d, id, &i, &last))
+    hit = i != IX_NONE;
+  else {
+    for (i = 0; i < w->d->nstructs && !hit; i++)
+      hit = w->d->structs[i].id == id;
   }
-  for (i = 0; i < w->d->nenums; i++) {
-    if (w->d->enums[i].id == id) {
-      *which = ND_ENUM;
-      *placeholder = 0;
-      *src = node_src_for_id(w, id);
-      return 1;
-    }
+  if (hit) {
+    *which = ND_STRUCT;
+    *placeholder = 0;
+    *src = node_src_for_id(w, id);
+    return 1;
+  }
+  if (enum_rows(w->d, id, &i))
+    hit = i != IX_NONE;
+  else {
+    for (i = 0; i < w->d->nenums && !hit; i++)
+      hit = w->d->enums[i].id == id;
+  }
+  if (hit) {
+    *which = ND_ENUM;
+    *placeholder = 0;
+    *src = node_src_for_id(w, id);
+    return 1;
   }
   ex = aux_find(w, id);
   if (!ex)
@@ -3190,6 +3565,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
   /* Per call, on the stack. 512 bytes holds a bounds sentence. */
   char err[512];
   aux_id_t scratch[16];
+  walk_ix_t ix, *outer_ix = walk_ix;
   uint32_t i, n, nrej = d->nrejects;
   int rc = 0;
   if (out && outn)
@@ -3205,6 +3581,10 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
   w.caux = 16;
   w.err = err;
   w.errn = sizeof(err);
+  memset(&ix, 0, sizeof(ix));
+  ix.d = d;
+  ix.aux_w = &w;
+  walk_ix = &ix;
   n = capnp_list_len(&d->nodes_list);
   err[0] = 0;
   load_oom = 0;
@@ -3384,6 +3764,8 @@ copy_err:
   snprintf(out, outn, "%s", err);
 done:
   capnp_amp_clear(&d->msg);
+  walk_ix = outer_ix;
+  walk_ix_free(&ix);
   if (w.heap_aux)
     free(w.aux);
   return rc;

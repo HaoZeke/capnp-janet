@@ -243,6 +243,42 @@ def many_members(which, n):
     return make
 
 
+def many_nodes(shape, n):
+    # Struct S, then n structs or consts with distinct ids. A "groups"
+    # struct has 1 group field naming a group id no node has. A "structs"
+    # struct has 1 pointer field whose type names the last struct. An
+    # "orphan" request puts a group whose scope no node has before n
+    # empty structs.
+    def make():
+        r = Req(n + 1)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        for k in range(n):
+            if shape == "orphan":
+                s = r.node(k + 1, 0xE000 + k, "h:P%d" % k, ND_STRUCT,
+                           scope=0 if k else 0xFFFF0)
+                if not k:
+                    r.set_group(s)
+                continue
+            if shape == "consts":
+                c = r.node(k + 1, 0xD000 + k, "h:C%d" % k, ND_CONST)
+                r.m.struct(r.ptr(c, NODE, 3), TYPE)
+                r.m.struct(r.ptr(c, NODE, 4), VALUE)
+                continue
+            s = r.node(k + 1, 0xE000 + k, "h:G%d" % k, ND_STRUCT)
+            (f,) = r.members(s, 1, FIELD)
+            if shape == "groups":
+                r.group_field(f, "g", 0, 0x100000 + k)
+                continue
+            r.m.put_at(s, 24, "H", 1)
+            r.m.text(r.ptr(f, FIELD, 0), "f")
+            t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(t, 0, "H", TY_STRUCT)
+            r.m.put_at(t, 8, "Q", 0xE000 + n - 1)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        return r.bytes()
+    return make
+
+
 def nodes_as_pointers(elems):
     # The request's node list is a list of pointers.
     def make():
@@ -582,6 +618,12 @@ LARGE = {
     "many-fields": many_members(ND_STRUCT, 8000),
     "many-enumerants": many_members(ND_ENUM, 8000),
     "many-methods": many_members(ND_IFACE, 4000),
+    # 1.6.1 finds a node by id in a map and loads each of these in under
+    # 4 seconds. A scan per lookup took 166 seconds on the groups request.
+    "many-groups": many_nodes("groups", 64000),
+    "many-consts": many_nodes("consts", 64000),
+    "many-structs": many_nodes("structs", 64000),
+    "many-after-orphan": many_nodes("orphan", 256000),
 }
 
 

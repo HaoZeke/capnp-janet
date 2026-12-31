@@ -469,6 +469,16 @@ if command -v python3 >/dev/null; then
   done
 fi
 
+# Each request holds 64000 or more structs or consts, and 1.6.1 loads
+# each in under 4 seconds. The limit fails a load that scans the
+# structs or nodes per lookup.
+if command -v python3 >/dev/null && command -v timeout >/dev/null; then
+  for c in many-groups many-consts many-structs many-after-orphan; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write $c "$TMP/$c.bin"
+    timeout 60 "$BIN" json-trip "$TMP/$c.bin" S '{}' '{}'
+  done
+fi
+
 # Each generic level below binds its parameter in 250 more lists.
 # A binding past 65535 lists fails the JSON walk like a spent binding
 # budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read
