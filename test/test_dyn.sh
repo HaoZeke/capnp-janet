@@ -501,6 +501,11 @@ done
 "$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
 "$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
 
+# Of 2 struct nodes with 1 id, 1.6.1 keeps the one with more fields,
+# whichever comes first.
+"$BIN" json-trip "$CRAFTED/dup-older.bin" S '{"f0":1,"f1":5}' '{"f0": 1, "f1": 5}'
+"$BIN" json-trip "$CRAFTED/dup-newer.bin" S '{"f0":1,"f1":5}' '{"f0": 1, "f1": 5}'
+
 # Members are checked for a duplicate name or code order in 1 pass.
 # 1.6.1 loads these requests, which hold 8000 fields, 8000 enumerants
 # and 4000 methods.

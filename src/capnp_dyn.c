@@ -135,6 +135,7 @@ typedef struct {
   uint64_t scope_id;
   uint32_t nvals;
   dyn_enum_val_t *vals;
+  capnp_ptr_t node_ptr;
 } dyn_enum_t;
 
 typedef struct {
@@ -2537,6 +2538,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   }
   en = &d->enums[d->nenums++];
   memset(en, 0, sizeof(*en));
+  en->node_ptr = *node;
   en->id = capnp_get_u64(node, 0, 0);
   en->scope_id = capnp_get_u64(node, 16, 0);
   rc = store_type_names(node, &en->name, &en->short_name);
@@ -3942,6 +3944,395 @@ static int consider_other(schema_walk_t *w, uint16_t which) {
   return 0;
 }
 
+/* SchemaLoader's CompatibilityChecker for a node whose id has a loaded
+ * node of the same kind. Each check reads the 2 nodes uncharged, as 1.6.1
+ * reads its own copies. A change of a field to or from a group, and of a
+ * list element to or from a struct, makes 1.6.1 load a node it builds
+ * for that struct id. That load is not done here. */
+enum { CO_EQUAL, CO_OLDER, CO_NEWER, CO_BAD };
+
+typedef struct {
+  int c;
+  char *err;
+  size_t n;
+} compat_t;
+
+static const char k_mixed[] =
+    "no schema node loaded; Schema node contains some changes that are "
+    "upgrades and some that are downgrades.  All changes must be in the "
+    "same direction for compatibility.";
+
+static int co_dir(compat_t *co, int newer) {
+  if (co->c == CO_EQUAL) {
+    co->c = newer ? CO_NEWER : CO_OLDER;
+  } else if (co->c == (newer ? CO_OLDER : CO_NEWER)) {
+    snprintf(co->err, co->n, "%s", k_mixed);
+    co->c = CO_BAD;
+    return 1;
+  }
+  return 0;
+}
+
+static int co_cmp(compat_t *co, uint64_t have, uint64_t repl) {
+  return repl == have ? 0 : co_dir(co, repl > have);
+}
+
+static int co_fail(compat_t *co, const char *cond, unsigned long long a,
+                   unsigned long long b, const char *what) {
+  snprintf(co->err, co->n, "no schema node loaded; expected %s [%llu == %llu]; %s",
+           cond, a, b, what);
+  co->c = CO_BAD;
+  return 1;
+}
+
+static uint32_t co_len(const capnp_ptr_t *s, uint16_t slot, capnp_ptr_t *list) {
+  if (capnp_getp(s, slot, list) != CAPNP_OK)
+    return 0;
+  return dep_list_len(list);
+}
+
+static void co_el(const capnp_ptr_t *list, uint32_t i, capnp_ptr_t *out) {
+  if (walk_list_struct(list, i, out) != CAPNP_OK)
+    memset(out, 0, sizeof(*out));
+}
+
+static void co_ptr(const capnp_ptr_t *s, uint16_t slot, capnp_ptr_t *out) {
+  if (capnp_getp(s, slot, out) != CAPNP_OK || out->kind != CAPNP_PK_STRUCT)
+    memset(out, 0, sizeof(*out));
+}
+
+static int co_to_data(const capnp_ptr_t *t) {
+  capnp_ptr_t el;
+  uint16_t k = schema_u16(t, 0);
+  if (k == TY_TEXT)
+    return 1;
+  if (k != TY_LIST)
+    return 0;
+  co_ptr(t, 0, &el);
+  k = schema_u16(&el, 0);
+  return k == TY_I8 || k == TY_U8;
+}
+
+static int co_to_any(const capnp_ptr_t *t) {
+  uint16_t k = schema_u16(t, 0);
+  return k < TY_TEXT || k == TY_ENUM ? 0 : 1;
+}
+
+static int co_type(compat_t *co, capnp_ptr_t t, capnp_ptr_t r) {
+  int in_list = 0;
+  for (;;) {
+    uint16_t k = schema_u16(&t, 0), rk = schema_u16(&r, 0);
+    uint64_t a, b;
+    if (k != rk) {
+      if (rk == TY_DATA && co_to_data(&t))
+        return co_dir(co, 1);
+      if (k == TY_DATA && co_to_data(&r))
+        return co_dir(co, 0);
+      if (rk == TY_ANY && co_to_any(&t))
+        return co_dir(co, 1);
+      if (k == TY_ANY && co_to_any(&r))
+        return co_dir(co, 0);
+      if (in_list && (k == TY_STRUCT || rk == TY_STRUCT))
+        return 0;
+      snprintf(co->err, co->n, "no schema node loaded; a type was changed");
+      co->c = CO_BAD;
+      return 1;
+    }
+    a = capnp_get_u64(&t, 8, 0);
+    b = capnp_get_u64(&r, 8, 0);
+    switch (k) {
+    case TY_LIST:
+      co_ptr(&t, 0, &t);
+      co_ptr(&r, 0, &r);
+      in_list = 1;
+      continue;
+    case TY_ENUM:
+      return b == a ? 0
+                    : co_fail(co, "replacement.getEnum().getTypeId() == "
+                                  "type.getEnum().getTypeId()",
+                              b, a, "type changed enum type");
+    case TY_STRUCT:
+      return b == a ? 0
+                    : co_fail(co, "replacement.getStruct().getTypeId() == "
+                                  "type.getStruct().getTypeId()",
+                              b, a, "type changed to incompatible struct type");
+    case TY_IFACE:
+      return b == a ? 0
+                    : co_fail(co, "replacement.getInterface().getTypeId() == "
+                                  "type.getInterface().getTypeId()",
+                              b, a,
+                              "type changed to incompatible interface type");
+    default:
+      return 0;
+    }
+  }
+}
+
+/* Value and Type share the kind numbers. */
+static int64_t co_sint(const capnp_ptr_t *v, uint16_t k) {
+  if (k == TY_I8)
+    return (int8_t)capnp_get_u8(v, 2, 0);
+  if (k == TY_I16)
+    return (int16_t)capnp_get_u16(v, 2, 0);
+  if (k == TY_I32)
+    return (int32_t)capnp_get_u32(v, 4, 0);
+  return (int64_t)capnp_get_u64(v, 8, 0);
+}
+
+static uint64_t co_uint(const capnp_ptr_t *v, uint16_t k) {
+  if (k == TY_U8)
+    return capnp_get_u8(v, 2, 0);
+  if (k == TY_U32)
+    return capnp_get_u32(v, 4, 0);
+  if (k == TY_U64)
+    return capnp_get_u64(v, 8, 0);
+  return capnp_get_u16(v, 2, 0);
+}
+
+static int co_default(compat_t *co, const capnp_ptr_t *v,
+                      const capnp_ptr_t *r) {
+  static const char *const names[] = {"Void",   "Bool",   "Int8",   "Int16",
+                                      "Int32",  "Int64",  "Uint8",  "Uint16",
+                                      "Uint32", "Uint64", "Float32", "Float64"};
+  uint16_t k = schema_u16(v, 0), rk = schema_u16(r, 0);
+  char cond[96], a[40], b[40];
+  int same = 1;
+  if (k != rk) {
+    snprintf(co->err, co->n,
+             "no schema node loaded; expected value.which() == "
+             "replacement.which() [%u == %u]",
+             (unsigned)k, (unsigned)rk);
+    co->c = CO_BAD;
+    return 1;
+  }
+  switch (k) {
+  case TY_BOOL: {
+    int x = capnp_get_bool(v, 16, 0), y = capnp_get_bool(r, 16, 0);
+    same = x == y;
+    snprintf(a, sizeof(a), "%s", x ? "true" : "false");
+    snprintf(b, sizeof(b), "%s", y ? "true" : "false");
+    break;
+  }
+  case TY_I8:
+  case TY_I16:
+  case TY_I32:
+  case TY_I64: {
+    int64_t x = co_sint(v, k), y = co_sint(r, k);
+    same = x == y;
+    snprintf(a, sizeof(a), "%lld", (long long)x);
+    snprintf(b, sizeof(b), "%lld", (long long)y);
+    break;
+  }
+  case TY_U8:
+  case TY_U16:
+  case TY_U32:
+  case TY_U64:
+  case TY_ENUM: {
+    uint64_t x = co_uint(v, k), y = co_uint(r, k);
+    same = x == y;
+    snprintf(a, sizeof(a), "%llu", (unsigned long long)x);
+    snprintf(b, sizeof(b), "%llu", (unsigned long long)y);
+    break;
+  }
+  case TY_F32: {
+    float x = capnp_get_f32(v, 4, 0), y = capnp_get_f32(r, 4, 0);
+    same = x == y;
+    snprintf(a, sizeof(a), "%.9g", (double)x);
+    snprintf(b, sizeof(b), "%.9g", (double)y);
+    break;
+  }
+  case TY_F64: {
+    double x = capnp_get_f64(v, 8, 0), y = capnp_get_f64(r, 8, 0);
+    same = x == y;
+    snprintf(a, sizeof(a), "%.17g", x);
+    snprintf(b, sizeof(b), "%.17g", y);
+    break;
+  }
+  default:
+    return 0;
+  }
+  if (same)
+    return 0;
+  snprintf(cond, sizeof(cond), "value.get%s() == replacement.get%s()",
+           k == TY_ENUM ? "Enum" : names[k], k == TY_ENUM ? "Enum" : names[k]);
+  snprintf(co->err, co->n,
+           "no schema node loaded; expected %s [%s == %s]; default value changed",
+           cond, a, b);
+  co->c = CO_BAD;
+  return 1;
+}
+
+static int co_field(compat_t *co, const capnp_ptr_t *f, const capnp_ptr_t *r) {
+  uint16_t dv = (uint16_t)(capnp_get_u16(f, 2, 0) ^ 0xffffu);
+  uint16_t rdv = (uint16_t)(capnp_get_u16(r, 2, 0) ^ 0xffffu);
+  uint16_t fw = schema_u16(f, 8), rw = schema_u16(r, 8);
+  capnp_ptr_t a, b;
+  dv = dv == 0xffffu ? 0 : dv;
+  rdv = rdv == 0xffffu ? 0 : rdv;
+  if (dv != rdv)
+    return co_fail(co, "discriminant == replacementDiscriminant", dv, rdv,
+                   "Field discriminant changed.");
+  if (fw == 1 && rw == 1) {
+    uint64_t g = capnp_get_u64(f, 16, 0), rg = capnp_get_u64(r, 16, 0);
+    return g == rg ? 0
+                   : co_fail(co, "field.getGroup().getTypeId() == "
+                                 "replacement.getGroup().getTypeId()",
+                             g, rg, "group id changed");
+  }
+  if (fw != 0 || rw != 0)
+    return 0;
+  co_ptr(f, 2, &a);
+  co_ptr(r, 2, &b);
+  if (co_type(co, a, b))
+    return 1;
+  co_ptr(f, 3, &a);
+  co_ptr(r, 3, &b);
+  if (co_default(co, &a, &b))
+    return 1;
+  if (capnp_get_u32(f, 4, 0) != capnp_get_u32(r, 4, 0))
+    return co_fail(co, "slot.getOffset() == replacementSlot.getOffset()",
+                   capnp_get_u32(f, 4, 0), capnp_get_u32(r, 4, 0),
+                   "field position changed");
+  return 0;
+}
+
+static int co_u64_cmp(const void *a, const void *b) {
+  uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+  return x < y ? -1 : x > y;
+}
+
+static int co_supers(compat_t *co, const capnp_ptr_t *node,
+                     const capnp_ptr_t *repl) {
+  capnp_ptr_t la, lb, el;
+  uint32_t na = co_len(node, 4, &la), nb = co_len(repl, 4, &lb), i, j;
+  uint64_t *ids;
+  int rc = 0;
+  if (!na && !nb)
+    return 0;
+  ids = (uint64_t *)malloc(((size_t)na + nb) * sizeof(*ids));
+  if (!ids)
+    return -1;
+  for (i = 0; i < na; i++) {
+    co_el(&la, i, &el);
+    ids[i] = capnp_get_u64(&el, 0, 0);
+  }
+  for (i = 0; i < nb; i++) {
+    co_el(&lb, i, &el);
+    ids[na + i] = capnp_get_u64(&el, 0, 0);
+  }
+  qsort(ids, na, sizeof(*ids), co_u64_cmp);
+  qsort(ids + na, nb, sizeof(*ids), co_u64_cmp);
+  for (i = 0, j = 0; i < na || j < nb;) {
+    if (i == na) {
+      rc = co_dir(co, 1);
+      break;
+    } else if (j == nb) {
+      rc = co_dir(co, 0);
+      break;
+    } else if (ids[i] < ids[na + j]) {
+      rc = co_dir(co, 0);
+      i++;
+    } else if (ids[i] > ids[na + j]) {
+      rc = co_dir(co, 1);
+      j++;
+    } else {
+      i++;
+      j++;
+    }
+    if (rc)
+      break;
+  }
+  free(ids);
+  return rc;
+}
+
+/* CO_EQUAL, CO_OLDER or CO_NEWER, CO_BAD with the 1.6.1 text in err, or
+ * -1 when out of memory. */
+static int node_compat(capnp_dyn_t *d, const capnp_ptr_t *node,
+                       const capnp_ptr_t *repl, char *err, size_t n) {
+  compat_t co;
+  free_read_t fr;
+  capnp_ptr_t la, lb, a, b;
+  uint32_t na, nb, i;
+  uint16_t which = schema_u16(node, 12);
+  int rc = 0;
+  co.c = CO_EQUAL;
+  co.err = err;
+  co.n = n;
+  free_read_begin(d, &fr);
+  if (co_cmp(&co, co_len(node, 5, &la), co_len(repl, 5, &lb)))
+    goto out;
+  if (which == ND_STRUCT) {
+    uint16_t dc = schema_u16(node, 30), rdc = schema_u16(repl, 30);
+    if (co_cmp(&co, schema_u16(node, 14), schema_u16(repl, 14)) ||
+        co_cmp(&co, schema_u16(node, 24), schema_u16(repl, 24)) ||
+        co_cmp(&co, dc, rdc))
+      goto out;
+    if (dc > 0 && rdc > 0 &&
+        capnp_get_u32(node, 32, 0) != capnp_get_u32(repl, 32, 0)) {
+      co_fail(&co, "replacement.getDiscriminantOffset() == "
+                   "structNode.getDiscriminantOffset()",
+              capnp_get_u32(repl, 32, 0), capnp_get_u32(node, 32, 0),
+              "union discriminant position changed");
+      goto out;
+    }
+    na = co_len(node, 3, &la);
+    nb = co_len(repl, 3, &lb);
+    if (co_cmp(&co, na, nb))
+      goto out;
+    for (i = 0; i < na && i < nb; i++) {
+      co_el(&la, i, &a);
+      co_el(&lb, i, &b);
+      if (co_field(&co, &a, &b))
+        goto out;
+    }
+    if (capnp_get_bool(node, 224, 0)) {
+      if (!capnp_get_bool(repl, 224, 0))
+        co_dir(&co, 0);
+      else if (capnp_get_u64(repl, 16, 0) != capnp_get_u64(node, 16, 0))
+        co_fail(&co, "replacementScopeId == scopeId",
+                capnp_get_u64(repl, 16, 0), capnp_get_u64(node, 16, 0),
+                "group node's scope changed");
+    } else if (capnp_get_bool(repl, 224, 0)) {
+      co_dir(&co, 1);
+    }
+  } else if (which == ND_ENUM) {
+    co_cmp(&co, co_len(node, 3, &la), co_len(repl, 3, &lb));
+  } else if (which == ND_IFACE) {
+    rc = co_supers(&co, node, repl);
+    if (rc)
+      goto out;
+    na = co_len(node, 3, &la);
+    nb = co_len(repl, 3, &lb);
+    if (co_cmp(&co, na, nb))
+      goto out;
+    for (i = 0; i < na && i < nb; i++) {
+      uint64_t p, rp;
+      co_el(&la, i, &a);
+      co_el(&lb, i, &b);
+      p = capnp_get_u64(&a, 8, 0);
+      rp = capnp_get_u64(&b, 8, 0);
+      if (p != rp) {
+        co_fail(&co, "method.getParamStructType() == "
+                     "replacement.getParamStructType()",
+                p, rp, "Updated method has different parameters.");
+        break;
+      }
+      p = capnp_get_u64(&a, 16, 0);
+      rp = capnp_get_u64(&b, 16, 0);
+      if (p != rp) {
+        co_fail(&co, "method.getResultStructType() == "
+                     "replacement.getResultStructType()",
+                p, rp, "Updated method has different results.");
+        break;
+      }
+    }
+  }
+out:
+  free_read_end(d, &fr);
+  return rc < 0 ? -1 : co.c;
+}
+
 static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
   snprintf(err, n,
            "no schema node loaded; expected node.which() == "
@@ -4020,7 +4411,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     uint16_t which, prev = 0;
     uint64_t id;
     uint64_t name_budget;
-    int bad = 0, rejected = 0;
+    int bad = 0, rejected = 0, new_src = 0;
     if (load_oom) {
       rc = -1;
       goto done;
@@ -4094,6 +4485,10 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       rejected = 1;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
+      capnp_ptr_t old_node;
+      dyn_enum_t *old_en = NULL;
+      uint32_t old_ei = 0;
+      memset(&old_node, 0, sizeof(old_node));
       if (rejected) {
         if (want && err[0] && schema_named(d, &node, want, name_budget))
           goto copy_err;
@@ -4102,6 +4497,9 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       if (live) {
         if (which == ND_STRUCT) {
           uint32_t before = d->nstructs;
+          dyn_struct_t *old = find_struct_id(d, id);
+          if (old)
+            old_node = old->node_ptr;
           if (load_struct_node(d, &node)) {
             rc = -1;
             goto done;
@@ -4114,6 +4512,11 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
           }
         } else {
           uint32_t before = d->nenums;
+          old_en = find_enum_id(d, id);
+          if (old_en) {
+            old_node = old_en->node_ptr;
+            old_ei = (uint32_t)(old_en - d->enums);
+          }
           if (load_enum_node(d, &node)) {
             rc = -1;
             goto done;
@@ -4143,6 +4546,18 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       if (kept && which == ND_STRUCT) {
         dyn_struct_t *ks = find_struct_id(d, id);
         int kr = ks ? validate_field_kinds(&w, ks) : 0;
+        if (ks && !kr && old_node.kind == CAPNP_PK_STRUCT) {
+          int c = node_compat(d, &old_node, &node, err, sizeof(err));
+          if (c < 0)
+            kr = -1;
+          else if (c == CO_BAD)
+            kr = 1;
+          else if (c != CO_NEWER) {
+            drop_last_struct(d);
+            kept = 0;
+            ks = NULL;
+          }
+        }
         if (ks && !kr)
           kr = node_deps_bad(&w, which);
         if (kr < 0) {
@@ -4156,6 +4571,21 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
           }
           kept = 0;
         }
+      }
+      if (kept && which == ND_ENUM && old_node.kind == CAPNP_PK_STRUCT) {
+        int c = node_compat(d, &old_node, &node, err, sizeof(err));
+        if (c < 0) {
+          rc = -1;
+          goto done;
+        }
+        if (c == CO_NEWER) {
+          dyn_enum_t t = d->enums[old_ei];
+          d->enums[old_ei] = d->enums[d->nenums - 1];
+          d->enums[d->nenums - 1] = t;
+        } else {
+          kept = 0;
+        }
+        drop_last_enum(d);
       }
       if (kept && (which == ND_STRUCT || which == ND_ENUM)) {
         aux_id_t *ex = aux_find(&w, id);
@@ -4182,6 +4612,24 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       bad = 1;
     }
     if (!bad) {
+      aux_id_t *ox = aux_find(&w, id);
+      capnp_ptr_t on;
+      if (ox && ox->which == which && !ox->placeholder && ox->src != i &&
+          capnp_list_get_struct(&d->nodes_list, ox->src, &on) == CAPNP_OK) {
+        int c = node_compat(d, &on, &node, err, sizeof(err));
+        if (c < 0) {
+          rc = -1;
+          goto done;
+        }
+        if (c == CO_BAD)
+          bad = 1;
+        else if (c != CO_NEWER)
+          continue;
+        else
+          new_src = 1;
+      }
+    }
+    if (!bad) {
       bad = node_deps_bad(&w, which);
       if (bad < 0) {
         rc = -1;
@@ -4193,6 +4641,8 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
         rc = -1;
         goto done;
       }
+      if (new_src)
+        aux_find(&w, id)->src = i;
     } else if (want && err[0] && schema_named(d, &node, want, name_budget))
       goto copy_err;
   }

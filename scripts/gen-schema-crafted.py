@@ -1093,6 +1093,117 @@ def cap_slot(where):
     return r.bytes()
 
 
+VAL_AT = {"bool": ("B", 2), "int8": ("b", 2), "int16": ("h", 2),
+          "int32": ("i", 4), "int64": ("q", 8), "uint8": ("B", 2),
+          "uint16": ("H", 2), "uint32": ("I", 4), "uint64": ("Q", 8),
+          "enum": ("H", 2)}
+
+
+def dup_type(r, at, typ):
+    # Type typ at pointer word at: a PRIMS name, "text", "data", "any",
+    # "list-<typ>", or "<enum|struct|iface>:<id>". Returns the kind.
+    t = r.m.struct(at, TYPE)
+    if typ.startswith("list-"):
+        r.m.put_at(t, 0, "H", TY_LIST)
+        dup_type(r, r.ptr(t, TYPE, 0), typ[5:])
+        return TY_LIST
+    if ":" in typ:
+        kind, tid = typ.split(":")
+        w = {"enum": TY_ENUM, "struct": TY_STRUCT, "iface": TY_IFACE}[kind]
+        r.m.put_at(t, 8, "Q", int(tid, 16))
+    else:
+        w = (PRIMS + ("text", "data", None, None, None, None, "any")).index(typ)
+    r.m.put_at(t, 0, "H", w)
+    return w
+
+
+def dup_struct(r, i, nid, spec):
+    # Struct node i from spec: dw, pw, dc and do (discriminant count and
+    # offset), np (parameter count), group (scope id) and fields. Each
+    # field is (type or "group:<id>", offset, discriminant, default).
+    n = r.node(i, nid, spec.get("name", "a:S"), ND_STRUCT,
+               scope=spec.get("group", 0))
+    r.m.put_at(n, 14, "H", spec.get("dw", 1))
+    r.m.put_at(n, 24, "H", spec.get("pw", 1))
+    r.m.put_at(n, 30, "H", spec.get("dc", 0))
+    r.m.put_at(n, 32, "I", spec.get("do", 0))
+    if "group" in spec:
+        r.set_group(n)
+    if spec.get("np"):
+        r.m.put_at(n, 36, "B", 1)
+        ps = r.m.comp(r.ptr(n, NODE, 5), spec["np"], (0, 1))
+        for k, p in enumerate(ps):
+            r.m.text(p, "T%d" % k)
+    fs = spec.get("fields", [])
+    for k, (f, (typ, off, disc, dv)) in enumerate(
+            zip(r.members(n, len(fs), FIELD), fs)):
+        r.field_name(f, "f%d" % k, k)
+        r.m.put_at(f, 2, "H", 0xFFFF ^ disc)
+        if typ.startswith("group:"):
+            r.m.put_at(f, 8, "H", 1)
+            r.m.put_at(f, 16, "Q", int(typ[6:], 16))
+            continue
+        r.m.put_at(f, 4, "I", off)
+        w = dup_type(r, r.ptr(f, FIELD, 2), typ)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", w)
+        kind = typ.split(":")[0]
+        if dv and kind in VAL_AT:
+            fmt, byte = VAL_AT[kind]
+            r.m.put_at(v, byte, fmt, dv)
+
+
+def dup_iface(r, i, nid, spec):
+    # Interface node i from spec: np, supers (ids) and methods, each
+    # (param struct id, result struct id).
+    n = r.node(i, nid, "a:I", ND_IFACE)
+    if spec.get("np"):
+        r.m.put_at(n, 36, "B", 1)
+        ps = r.m.comp(r.ptr(n, NODE, 5), spec["np"], (0, 1))
+        for k, p in enumerate(ps):
+            r.m.text(p, "T%d" % k)
+    sups = spec.get("supers", [])
+    for s, sid in zip(r.m.comp(r.ptr(n, NODE, 4), len(sups), (1, 1)), sups):
+        r.m.put_at(s, 0, "Q", sid)
+    ms = spec.get("methods", [])
+    for k, (mt, (ps, rs)) in enumerate(zip(r.members(n, len(ms), METHOD), ms)):
+        r.m.text(r.ptr(mt, METHOD, 0), "m%d" % k)
+        r.m.put_at(mt, 0, "H", k)
+        r.m.put_at(mt, 8, "Q", ps)
+        r.m.put_at(mt, 16, "Q", rs)
+
+
+def dup_enum(r, i, nid, spec):
+    n = r.node(i, nid, "a:E", ND_ENUM)
+    if spec.get("np"):
+        r.m.put_at(n, 36, "B", 1)
+        ps = r.m.comp(r.ptr(n, NODE, 5), spec["np"], (0, 1))
+        for k, p in enumerate(ps):
+            r.m.text(p, "T%d" % k)
+    es = r.members(n, spec.get("n", 1), ENUMERANT)
+    for k, e in enumerate(es):
+        r.m.put_at(e, 0, "H", k)
+        r.m.text(r.ptr(e, ENUMERANT, 0), "e%d" % k)
+
+
+def dup_node(a, b, kind="struct", extra=()):
+    # 2 nodes with id 0x7001 from specs a and b, then the struct specs in
+    # extra with ids 0x7011 and up.
+    def make():
+        r = Req(2 + len(extra))
+        mk = {"struct": dup_struct, "iface": dup_iface, "enum": dup_enum}[kind]
+        mk(r, 0, 0x7001, a)
+        mk(r, 1, 0x7001, b)
+        for k, s in enumerate(extra):
+            dup_struct(r, 2 + k, 0x7011 + k, s)
+        return r.bytes()
+    return make
+
+
+def fld(typ, dv=0, off=0, disc=0xFFFF):
+    return (typ, off, disc, dv)
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -1205,6 +1316,76 @@ CASES = {
     "cap-ann-value-ptr": lambda: cap_slot("ann-value-ptr"),
     "cap-file-params": lambda: cap_slot("file-params"),
     "cap-then-oob": lambda: cap_slot("then-oob"),
+    # 2 nodes with 1 id. 1.6.1 keeps the first unless the second is newer
+    # and fails when the 2 are not compatible.
+    "dup-same": dup_node({"fields": [fld("int32")]}, {"fields": [fld("int32")]}),
+    "dup-newer": dup_node({"fields": [fld("int32")]},
+                          {"fields": [fld("int32"), fld("int32", off=1)]}),
+    "dup-older": dup_node({"fields": [fld("int32"), fld("int32", off=1)]},
+                          {"fields": [fld("int32")]}),
+    "dup-type-changed": dup_node({"fields": [fld("int32")]},
+                                 {"fields": [fld("int64")]}),
+    "dup-mixed": dup_node({"dw": 1, "pw": 1, "fields": [fld("int32")]},
+                          {"dw": 2, "pw": 0, "fields": [fld("int32")]}),
+    "dup-params-mixed": dup_node({"fields": [fld("int32"), fld("int32", off=1)]},
+                                 {"np": 1, "fields": [fld("int32")]}),
+    "dup-disc-pos": dup_node(
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=0), fld("int32", disc=1)]},
+        {"dc": 2, "do": 3, "fields": [fld("int32", disc=0), fld("int32", disc=1)]}),
+    "dup-field-disc": dup_node(
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=0), fld("int32", disc=1)]},
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=1), fld("int32", disc=0)]}),
+    "dup-field-to-union": dup_node(
+        {"fields": [fld("int32")]},
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=0), fld("int32", disc=1)]}),
+    "dup-field-pos": dup_node({"fields": [fld("int32")]},
+                              {"fields": [fld("int32", off=1)]}),
+    "dup-default": dup_node({"fields": [fld("int32", 1)]},
+                            {"fields": [fld("int32", 2)]}),
+    "dup-default-bool": dup_node({"fields": [fld("bool", 1)]},
+                                 {"fields": [fld("bool", 0)]}),
+    "dup-enum-type": dup_node({"fields": [fld("enum:7011")]},
+                              {"fields": [fld("enum:7012")]}),
+    "dup-struct-type": dup_node({"fields": [fld("struct:7011")]},
+                                {"fields": [fld("struct:7012")]}),
+    "dup-iface-type": dup_node({"fields": [fld("iface:7011")]},
+                               {"fields": [fld("iface:7012")]}),
+    "dup-list-type": dup_node({"fields": [fld("list-int32")]},
+                              {"fields": [fld("list-int64")]}),
+    "dup-text-to-data": dup_node({"fields": [fld("text")]},
+                                 {"fields": [fld("data")]}),
+    "dup-data-to-text": dup_node({"fields": [fld("data")]},
+                                 {"fields": [fld("text")]}),
+    "dup-bytes-to-data": dup_node({"fields": [fld("list-uint8")]},
+                                  {"fields": [fld("data")]}),
+    "dup-text-to-any": dup_node({"fields": [fld("text")]},
+                                {"fields": [fld("any")]}),
+    "dup-int-to-any": dup_node({"fields": [fld("int32")]},
+                               {"fields": [fld("any")]}),
+    "dup-text-to-data-older": dup_node(
+        {"fields": [fld("text"), fld("int32")]},
+        {"fields": [fld("data")]}),
+    "dup-group-id": dup_node({"fields": [fld("group:7011")]},
+                             {"fields": [fld("group:7012")]}),
+    "dup-group-to-slot": dup_node({"fields": [fld("group:7011")]},
+                                  {"fields": [fld("int32")]}),
+    "dup-list-to-struct": dup_node({"fields": [fld("list-int32")]},
+                                   {"fields": [fld("list-struct:7011")]}),
+    "dup-group-scope": dup_node({"group": 0x7011, "fields": [fld("int32")]},
+                                {"group": 0x7012, "fields": [fld("int32")]}),
+    "dup-to-group": dup_node({"fields": [fld("int32")]},
+                             {"group": 0x7011, "fields": [fld("int32")]}),
+    "dup-enum-newer": dup_node({"n": 1}, {"n": 2}, kind="enum"),
+    "dup-enum-mixed": dup_node({"n": 2}, {"n": 1, "np": 1}, kind="enum"),
+    "dup-iface-params": dup_node({"methods": [(0x7011, 0x7012)]},
+                                 {"methods": [(0x7013, 0x7012)]}, kind="iface"),
+    "dup-iface-results": dup_node({"methods": [(0x7011, 0x7012)]},
+                                  {"methods": [(0x7011, 0x7013)]}, kind="iface"),
+    "dup-iface-mixed": dup_node({"methods": [(0x7011, 0x7012)] * 2},
+                                {"supers": [0x7021],
+                                 "methods": [(0x7011, 0x7012)]}, kind="iface"),
+    "dup-iface-supers": dup_node({"supers": [0x7021, 0x7023]},
+                                 {"supers": [0x7022]}, kind="iface"),
 }
 
 

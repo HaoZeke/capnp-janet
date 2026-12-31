@@ -75,6 +75,39 @@ schema-crafted/dep-field-which2-tag.bin	ok
 schema-crafted/dep-param-bind-any.bin	err	Supposedly-unreachable branch executed.
 schema-crafted/dep-result-bind-tag.bin	err	Supposedly-unreachable branch executed.
 schema-crafted/dep-super-bind-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dup-bytes-to-data.bin	err	expected value.which() == replacement.which() [14 == 13]
+schema-crafted/dup-data-to-text.bin	err	expected value.which() == replacement.which() [13 == 12]
+schema-crafted/dup-default-bool.bin	err	expected value.getBool() == replacement.getBool() [true == false]; default value changed
+schema-crafted/dup-default.bin	err	expected value.getInt32() == replacement.getInt32() [1 == 2]; default value changed
+schema-crafted/dup-disc-pos.bin	err	expected replacement.getDiscriminantOffset() == structNode.getDiscriminantOffset() [3 == 2]; union discriminant position changed
+schema-crafted/dup-enum-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-enum-newer.bin	ok
+schema-crafted/dup-enum-type.bin	err	expected replacement.getEnum().getTypeId() == type.getEnum().getTypeId() [28690 == 28689]; type changed enum type
+schema-crafted/dup-field-disc.bin	err	expected discriminant == replacementDiscriminant [0 == 1]; Field discriminant changed.
+schema-crafted/dup-field-pos.bin	err	expected slot.getOffset() == replacementSlot.getOffset() [0 == 1]; field position changed
+schema-crafted/dup-field-to-union.bin	ok
+schema-crafted/dup-group-id.bin	err	expected field.getGroup().getTypeId() == replacement.getGroup().getTypeId() [28689 == 28690]; group id changed
+schema-crafted/dup-group-scope.bin	err	expected replacementScopeId == scopeId [28690 == 28689]; group node's scope changed
+schema-crafted/dup-group-to-slot.bin	ok
+schema-crafted/dup-iface-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-iface-params.bin	err	expected method.getParamStructType() == replacement.getParamStructType() [28689 == 28691]; Updated method has different parameters.
+schema-crafted/dup-iface-results.bin	err	expected method.getResultStructType() == replacement.getResultStructType() [28690 == 28691]; Updated method has different results.
+schema-crafted/dup-iface-supers.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-iface-type.bin	err	expected replacement.getInterface().getTypeId() == type.getInterface().getTypeId() [28690 == 28689]; type changed to incompatible interface type
+schema-crafted/dup-int-to-any.bin	err	a type was changed
+schema-crafted/dup-list-to-struct.bin	ok
+schema-crafted/dup-list-type.bin	err	a type was changed
+schema-crafted/dup-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-newer.bin	ok
+schema-crafted/dup-older.bin	ok
+schema-crafted/dup-params-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-same.bin	ok
+schema-crafted/dup-struct-type.bin	err	expected replacement.getStruct().getTypeId() == type.getStruct().getTypeId() [28690 == 28689]; type changed to incompatible struct type
+schema-crafted/dup-text-to-any.bin	err	expected value.which() == replacement.which() [12 == 18]
+schema-crafted/dup-text-to-data-older.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-text-to-data.bin	err	expected value.which() == replacement.which() [12 == 13]
+schema-crafted/dup-to-group.bin	ok
+schema-crafted/dup-type-changed.bin	err	a type was changed
 schema-crafted/enumerant-ann-ptr-name.bin	ok
 schema-crafted/enumerants-ptr-codeorder.bin	err	expected enumerant.getCodeOrder() < enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; invalid codeOrder; enumerant.getName() = b
 schema-crafted/enumerants-ptr-dup.bin	err	duplicate name; name = a
@@ -138,6 +171,7 @@ schema-parity/brand-bit.bin	err	Found bit list where struct list was expected; u
 schema-parity/brand-depth-32.bin	ok
 schema-parity/brand-fzero.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
 schema-parity/brand-oob.bin	err	expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/dup-node-id.bin	err	a type was changed
 schema-parity/encode-conform.bin	ok
 schema-parity/encode-conform.req	ok
 schema-parity/encode-kinds-child.bin	ok
