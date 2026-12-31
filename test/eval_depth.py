@@ -178,22 +178,14 @@ def tiny_runs(ev, res, kib):
     return rc == 0
 
 
-def bounded_limit(ev, res, kib):
-    """The limit in KiB that tests capnp-eval as kib KiB would natively.
+def limit_unenforced(res, kib):
+    """None when a child of this process runs under kib KiB of res.
 
-    Returns (limit, None), or (None, why) when no limit says anything
-    about capnp-eval here. AddressSanitizer maps terabytes of shadow
-    memory at startup, which counts against RLIMIT_AS and RLIMIT_DATA.
-    macOS accepts RLIMIT_AS without enforcing it. A user-mode emulator
-    runs capnp-eval inside its own process, so the limit also covers the
-    emulator's own mappings; the smallest limit under which the emulator
-    converts 1 small binary message, which needs no thread stack, is added
-    to kib.
+    Otherwise the reason it does not. macOS accepts RLIMIT_AS without
+    enforcing it. qemu-user accepts RLIMIT_AS and RLIMIT_DATA from the
+    program it runs and ignores them, so inside a container where qemu
+    runs every program, Python and capnp-eval alike, no limit applies.
     """
-    with open(ev, "rb") as f:
-        if b"__asan_init" in f.read():
-            return None, ("AddressSanitizer maps more address space than "
-                          "any limit this test can set")
     name = "RLIMIT_AS" if res == resource.RLIMIT_AS else "RLIMIT_DATA"
     probe = ("import resource, sys\n"
              "try:\n"
@@ -207,12 +199,39 @@ def bounded_limit(ev, res, kib):
                                     2 * kib * 1024))
     rc = subprocess.run([sys.executable, "-c", probe]).returncode
     if rc == 4:
-        return None, "%s cannot be set here" % name
+        return "%s cannot be set here" % name
     if rc != 3:
-        return None, "%s is not enforced here" % name
+        return "%s is not enforced here" % name
+    return None
+
+
+def bounded_limit(ev, res, kib):
+    """The limit in KiB that tests capnp-eval as kib KiB would natively.
+
+    Returns (limit, None), or (None, why) when no limit says anything
+    about capnp-eval here. AddressSanitizer maps terabytes of shadow
+    memory at startup, which counts against RLIMIT_AS and RLIMIT_DATA.
+    A user-mode emulator that enforces the limit runs capnp-eval inside
+    its own process, so the limit also covers the emulator's own
+    mappings; the smallest limit under which the emulator converts 1
+    small binary message, which needs no thread stack, is added to kib.
+    The ELF machines of Python and capnp-eval match under an emulator
+    that runs both, so a native run must also convert that message
+    within 32 MiB, where capnp-eval needs 9 MiB of RLIMIT_AS and
+    qemu-s390x needs 216 MiB.
+    """
+    with open(ev, "rb") as f:
+        if b"__asan_init" in f.read():
+            return None, ("AddressSanitizer maps more address space than "
+                          "any limit this test can set")
+    why = limit_unenforced(res, kib)
+    if why:
+        return None, why
+    name = "RLIMIT_AS" if res == resource.RLIMIT_AS else "RLIMIT_DATA"
     host = elf_machine(sys.executable)
     guest = elf_machine(ev)
-    if host is None or guest is None or host == guest:
+    if ((host is None or guest is None or host == guest)
+            and tiny_runs(ev, res, 32 * 1024)):
         return kib, None
     lo, hi = 0, 8 * 1024 * 1024
     if not tiny_runs(ev, res, hi):
@@ -349,8 +368,10 @@ def main():
     # Sanitizer builds reserve more address space than this, which the
     # probe run detects.
     vm = 1536 * 1024
-    probe = run("", short, chain(10, False), limit_vm(vm))
-    if probe[0] != 0:
+    why = limit_unenforced(resource.RLIMIT_AS, vm)
+    if why:
+        print("skip deep-struct-50000-vm (%s)" % why)
+    elif run("", short, chain(10, False), limit_vm(vm))[0] != 0:
         print("skip deep-struct-50000-vm (capnp-eval needs more than "
               "%d KiB of address space)" % vm)
     else:
