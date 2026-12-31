@@ -850,6 +850,45 @@ static int cmd_grow(const char *req, const char *msg_path) {
   return 0;
 }
 
+/* Evaluates the same struct const count times on one loader. Every result
+ * must equal the first. */
+static int cmd_repeat(const char *req, const char *expr, const char *count) {
+  capnp_dyn_t *d = NULL;
+  uint8_t *buf = NULL, *first = NULL;
+  size_t len = 0, fn = 0;
+  long i, n = strtol(count, NULL, 10);
+  int rc = 1;
+  if (load_file(req, &buf, &len) || capnp_dyn_init(&d, buf, len) != CAPNP_OK) {
+    free(buf);
+    return 1;
+  }
+  for (i = 0; i < n; i++) {
+    uint8_t *out = NULL;
+    size_t on = 0;
+    if (capnp_dyn_eval_struct(d, expr, &out, &on) != CAPNP_OK) {
+      fprintf(stderr, "eval %ld of %ld failed: %s\n", i + 1, n, capnp_dyn_error(d));
+      goto done;
+    }
+    if (!first) {
+      first = out;
+      fn = on;
+      continue;
+    }
+    if (on != fn || memcmp(out, first, on) != 0) {
+      fprintf(stderr, "eval %ld of %ld differs from the first\n", i + 1, n);
+      free(out);
+      goto done;
+    }
+    free(out);
+  }
+  rc = first ? 0 : 1;
+done:
+  free(first);
+  capnp_dyn_free(d);
+  free(buf);
+  return rc;
+}
+
 int main(int argc, char **argv) {
   if (argc == 4 && strcmp(argv[1], "read") == 0)
     return cmd_read(argv[2], argv[3]);
@@ -871,6 +910,8 @@ int main(int argc, char **argv) {
     return cmd_reject(argv[2], argv[3], argv[4], argv[5], argv[6]);
   if (argc == 4 && strcmp(argv[1], "disc") == 0)
     return cmd_disc(argv[2], argv[3]);
+  if (argc == 5 && strcmp(argv[1], "repeat") == 0)
+    return cmd_repeat(argv[2], argv[3], argv[4]);
   fprintf(stderr, "usage: test_dyn <mode> ...\n");
   return 2;
 }

@@ -403,4 +403,15 @@ printf '%s\n' '{"u_tag":"b_tag","bNum":9}' | capnp convert -I"$INC" json:binary 
 printf '%s\n' '{"u_tag":"b_tag","bNum":9}' | "$CLI" convert -I"$INC" json:binary "$ROOT/schema/parity.capnp" Parity >"$TMP/onetag-our.bin"
 cmp "$TMP/onetag-ref.bin" "$TMP/onetag-our.bin"
 
+# One loader evaluates a 65536 word const 400 times. Each call reads
+# 65536 words of the request, so a counter kept across calls would pass
+# the 8 Mi word traversal limit at call 128. capnp has no such limit.
+{
+  echo '@0xe4a8c0ffee2600b4;'
+  echo 'struct Big { x @0 :List(UInt64); n @1 :UInt32; }'
+  printf 'const big :Big = (x = [%s7], n = 3);\n' "$(printf '7,%.0s' $(seq 65535))"
+} >"$TMP/bigconst.capnp"
+capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
+"$BIN" repeat "$TMP/bigconst.bin" big 400
+
 echo "ok dyn"

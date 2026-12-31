@@ -233,6 +233,9 @@ struct capnp_dyn {
   dyn_gscope_t *gscopes;
   /* capnp_msg_ptr_words of the request. Bounds type and brand nesting. */
   uint64_t ptr_words;
+  /* Traversal counter at the end of init. Each public call starts from
+   * it, so schema reads in one call do not shorten the next. */
+  uint64_t call_budget;
 };
 
 /* Member sizes. 368 counts the error buffer and the load record. */
@@ -243,7 +246,7 @@ _Static_assert(sizeof(struct capnp_dyn) ==
                        sizeof(char *) + sizeof(uint64_t) + sizeof(const char *) +
                        sizeof(size_t) + sizeof(dyn_reject_t *) +
                        sizeof(uint32_t) * 2 + sizeof(dyn_gscope_t *) +
-                       sizeof(uint64_t),
+                       sizeof(uint64_t) * 2,
                "loader allocation size");
 
 /* Set when a buffer or list growth fails, so the public encoder can
@@ -3178,6 +3181,7 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     memset(&nodes, 0, sizeof(nodes));
     d->nodes_list = nodes;
     clear_load_ids(d);
+    d->call_budget = d->msg.traversal_left;
     *out = d;
     return CAPNP_OK;
   }
@@ -3236,6 +3240,7 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
     }
   }
   clear_load_ids(d);
+  d->call_budget = d->msg.traversal_left;
   *out = d;
   return CAPNP_OK;
 }
@@ -3246,6 +3251,10 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on) {
   return dyn_init(out, request, len, copy_on, 0, NULL, 0);
+}
+
+static void dyn_call_begin(const capnp_dyn_t *d) {
+  ((capnp_dyn_t *)d)->msg.traversal_left = d->call_budget;
 }
 
 __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
@@ -3963,6 +3972,7 @@ int capnp_dyn_which(const capnp_dyn_t *d, const capnp_ptr_t *s,
   uint32_t i;
   if (!d || !s || !type_name || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK)
     return CAPNP_ERR_KIND;
   free_rtype(&rt);
@@ -3987,6 +3997,7 @@ int capnp_dyn_get_bool(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -4011,6 +4022,7 @@ int capnp_dyn_get_i64(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -4037,6 +4049,7 @@ int capnp_dyn_get_u64(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -4064,6 +4077,7 @@ int capnp_dyn_get_f64(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -4140,6 +4154,7 @@ int capnp_dyn_get_text(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -4173,6 +4188,7 @@ int capnp_dyn_get_ptr(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -7675,6 +7691,7 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   }
   *out = NULL;
   *len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   encode_oom = 0;
   encode_wire_err = CAPNP_OK;
@@ -11890,6 +11907,7 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *out_len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   d->bad_src = NULL;
   d->bad_n = 0;
@@ -12036,7 +12054,10 @@ int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
   capnp_ptr_t root, files, file;
   uint64_t file_id;
   uint32_t i, cnt;
-  if (!d || !name || capnp_root(&d->msg, &root) != CAPNP_OK ||
+  if (!d || !name)
+    return 1;
+  dyn_call_begin(d);
+  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
       capnp_getp(&root, 1, &files) != CAPNP_OK ||
       files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
       capnp_list_getp(&files, 0, &file) != CAPNP_OK ||
@@ -12646,6 +12667,7 @@ int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   prev_drop = drop_json_ann;
   if (json)
@@ -12678,6 +12700,7 @@ int capnp_dyn_eval_struct(capnp_dyn_t *d, const char *expr, uint8_t **out,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *out_len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   value_depth = dyn_max_depth;
   rc = resolve_eval_expr(d, expr, &ev);
