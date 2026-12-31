@@ -975,7 +975,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/set-list-void= :: =(capnp/set-list-void body pointer-index count)=.
 - =capnp/build-message= :: =(capnp/build-message dwords pwords fields)=.
   =fields= is an array of =[:u16 :u32 :u64 :f64 :bool :text]= triples
-  =[kind offset value]=. Other kinds are rejected.
+  =[kind offset value]=. Other kinds are rejected. For =:text= the offset
+  is a pointer index from 0 to 65535, and a larger index panics. The index
+  is not checked against =pwords=.
 - =capnp/rpc-connect= :: =(capnp/rpc-connect)=. A client vat. Outgoing
   frames queue until =capnp/rpc-flush=.
 - =capnp/rpc-flush= :: =(capnp/rpc-flush conn)=. Array of framed messages
