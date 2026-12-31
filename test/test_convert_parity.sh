@@ -66,16 +66,21 @@ fi
 
 # compare NAME SCHEMA ROOT FORMATS: converts $TMP/in.bin from $in_fmt with
 # "${extra[@]}". With full=1 the output has to match on failure too.
+# A non-empty ref_as_kib limits the address space of capnp to that many KiB.
 extra=()
 in_fmt=binary
 full=0
+ref_as_kib=
 compare() {
   local name="$1" schema="$2" root="$3" fmts="$4" fmt ref_rc our_rc rec
   for fmt in $fmts; do
     ref_rc=0
     our_rc=0
-    capnp convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" "$root" \
-      <"$TMP/in.bin" >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
+    (
+      if [[ -n $ref_as_kib ]]; then ulimit -v "$ref_as_kib"; fi
+      exec capnp convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" \
+        "$root"
+    ) <"$TMP/in.bin" >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
     rec=${cast_rec["$name $fmt"]:-}
     if [[ -n $rec ]]; then
       cast_seen["$name $fmt"]=1
@@ -443,11 +448,15 @@ body = struct.pack("<Q", 0x0000000200000002) + b"\0" * 64
 open(sys.argv[1], "wb").write(hdr + body)' "$TMP/in.bin"
 # macOS, and qemu-user for the programs it runs, accept the limit and do
 # not enforce it.
+as_limit=1
+if (ulimit -v 1048576 2>/dev/null || exit 0
+  python3 -c 'bytearray(2 << 30)') >/dev/null 2>&1; then
+  as_limit=0
+fi
 if grep -q __asan_init "$BIN"; then
   echo "skip segments-2^32-words: AddressSanitizer cannot start under a" \
     "1 GiB RLIMIT_AS" >&2
-elif (ulimit -v 1048576 2>/dev/null || exit 0
-  python3 -c 'bytearray(2 << 30)') >/dev/null 2>&1; then
+elif ((!as_limit)); then
   echo "skip segments-2^32-words: a 1 GiB RLIMIT_AS is not enforced here" >&2
 else
   rc=0
@@ -469,6 +478,17 @@ fi
 # Streams read as kj reads them: a short read zero-fills, a packed stream
 # that ends inside a word fails at once, and later segments are read only
 # when a pointer reaches them.
+# stream-4 declares a second segment of 2^29 words that the root never
+# reaches. C++ allocates the whole message, 4 GiB here, before it reads
+# segment 0, so a 64-bit capnp prints the message and then fails to skip
+# the missing words. A 32-bit process cannot allocate the message, and
+# capnp-eval then ends the run with no output, as capnp does under a
+# 1 GiB address space. A 32-bit capnp-eval compares with capnp under that
+# limit.
+bin32=0
+if [[ $(od -An -tx1 -N5 "$BIN" | tr -d ' \n') == 7f454c4601 ]]; then
+  bin32=1
+fi
 i=0
 for spec in binary:000000000400000000000000010000002a00000000000000 \
   binary:0000000002000000000000000100000007000000000000000000000003000000 \
@@ -481,7 +501,19 @@ for spec in binary:000000000400000000000000010000002a00000000000000 \
   in_fmt=${spec%%:*}
   python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' \
     "${spec#*:}" >"$TMP/in.bin"
+  if ((i == 4 && bin32)); then
+    if ((as_limit)); then
+      ref_as_kib=1048576
+    else
+      echo "FAIL stream-4: a 32-bit capnp-eval needs a 1 GiB RLIMIT_AS" \
+        "for capnp, which this host does not enforce" >&2
+      fails=$((fails + 1))
+      i=$((i + 1))
+      continue
+    fi
+  fi
   compare "stream-$((i++))" "$PARITY" Parity "text binary"
+  ref_as_kib=
 done
 full=0
 in_fmt=binary
