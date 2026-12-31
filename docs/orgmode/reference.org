@@ -1183,7 +1183,8 @@ nil. An in-range index of a primitive list panics.
 - =capnp/rpc-dial-tcp= :: =(capnp/rpc-dial-tcp host port)=.
 - =capnp/rpc-dial-unix= :: =(capnp/rpc-dial-unix path)=.
 - =capnp/rpc-recv= :: =(capnp/rpc-recv conn)=. 1 socket frame, then handle.
-  Panics without reading while unanswered calls exceed the flow limit.
+  Panics without reading while the Call words of calls not yet returned
+  exceed the flow limit.
 - =capnp/rpc-set-flow-limit= :: =(capnp/rpc-set-flow-limit conn words)=.
   =capnp_rpc_set_flow_limit= on the connection.
 - =capnp/rpc-answer-cap= :: =(capnp/rpc-answer-cap conn question-id)=.
