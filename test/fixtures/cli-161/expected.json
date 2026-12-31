@@ -49,6 +49,31 @@
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected n >= minBytes [8 >= 16]; Premature EOF\nCode location: kj/io.c++:54\n*** END ERROR ***\n",
   "stdout": "7b227538223a20302c2022693136223a20302c2022753332223a20302c2022693634223a202230222c2022663332223a20302c2022663634223a20302c202262223a2066616c73652c2022636f6c6f72223a2022726564222c20226e6f6e65223a206e756c6c7d0a"
  },
+ "empty-input-binary": {
+  "ok": false,
+  "stderr": "capnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
+ "empty-input-decode": {
+  "ok": false,
+  "stderr": "capnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
+ "empty-input-encode": {
+  "ok": false,
+  "stderr": "capnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
+ "empty-input-json": {
+  "ok": false,
+  "stderr": "capnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
+ "empty-input-packed": {
+  "ok": false,
+  "stderr": "capnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
  "encode-bare-nested-type": {
   "ok": false,
   "stderr": "",

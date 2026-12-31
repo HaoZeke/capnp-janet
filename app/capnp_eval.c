@@ -1585,7 +1585,8 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
   /* Without --quiet, `capnp` reads a first buffer to judge the format,
    * so empty input is a premature end of file. */
   if (!quiet && in_len == 0) {
-    fprintf(stderr, "capnp-eval: premature EOF\n");
+    fprintf(stderr, "capnp-eval: kj/io.c++:118: failed: expected result.size() "
+                    "> 0 [0 > 0]; Premature EOF\n");
     free(in_buf);
     return 1;
   }

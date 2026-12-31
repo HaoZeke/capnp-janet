@@ -472,6 +472,16 @@ for _name, _args, _data in [
     ("json-text", FROM_JSON, b"(u8 = 1)"),
 ]:
     CASES.append(("format-impossible-" + _name, "usage", _args, _data, None))
+# Without --quiet, the first read for the format check fails on empty
+# input.
+for _name, _args in [
+    ("encode", ENCODE),
+    ("json", FROM_JSON),
+    ("decode", ["decode", SCHEMA, "Root"]),
+    ("binary", ["convert", "binary:text", SCHEMA, "Root"]),
+    ("packed", ["convert", "packed:json", SCHEMA, "Root"]),
+]:
+    CASES.append(("empty-input-" + _name, "uncaught", _args, b"", None))
 
 
 def run(argv, stdin):
