@@ -860,7 +860,7 @@ def readme_goal_problems(text):
 
 
 # The peer's member declarations name the vat-network type and the RPC
-# system type. A 1.4.0 include tree, when one is present, is where the
+# system type. A 1.6.1 include tree, when one is present, is where the
 # class spellings are read. The docs have to carry both names.
 PEER_TYPE_PAGES = (
     "docs/orgmode/parity.org",
@@ -869,10 +869,10 @@ PEER_TYPE_PAGES = (
     "docs/source/llms-full.txt",
 )
 
-CAPNP_14_INCLUDES = (
-    "/tmp/capnp-1.4.0/include",
-    "/tmp/capnproto-1.4.0/c++/src",
-    "/opt/capnp-1.4.0/include",
+CAPNP_16_INCLUDES = (
+    "/tmp/capnp-1.6.1/include",
+    "/tmp/capnproto-1.6.1/c++/src",
+    "/opt/capnp-1.6.1/include",
     "/usr/local/include",
 )
 
@@ -899,26 +899,29 @@ def peer_type_names():
     return network, rpc
 
 
-def capnp_14_include():
+def capnp_16_include():
     roots = []
-    env = os.environ.get("CAPNP_1_4_INCLUDE", "")
+    env = os.environ.get("CAPNP_1_6_INCLUDE", "")
     if env:
         roots.append(pathlib.Path(env))
-    roots.extend(pathlib.Path(item) for item in CAPNP_14_INCLUDES)
+    prefix = os.environ.get("CONDA_PREFIX", "")
+    if prefix:
+        roots.append(pathlib.Path(prefix) / "include")
+    roots.extend(pathlib.Path(item) for item in CAPNP_16_INCLUDES)
     for root in roots:
         for common in (root / "capnp" / "common.h", root / "common.h"):
             if not common.is_file():
                 continue
             text = common.read_text(errors="replace")
             major = re.search(r"#define\s+CAPNP_VERSION_MAJOR\s+1\b", text)
-            minor = re.search(r"#define\s+CAPNP_VERSION_MINOR\s+4\b", text)
+            minor = re.search(r"#define\s+CAPNP_VERSION_MINOR\s+6\b", text)
             if major and minor:
                 return common.parent
     return None
 
 
 def header_class_spellings(names):
-    include = capnp_14_include()
+    include = capnp_16_include()
     if include is None:
         return None
     spellings = {}
@@ -931,7 +934,7 @@ def header_class_spellings(names):
         spelling = spellings.get(name)
         if spelling is None:
             raise SystemExit(
-                "Cap'n Proto 1.4.0 headers do not declare class %s" % name
+                "Cap'n Proto 1.6.1 headers do not declare class %s" % name
             )
         resolved.append(spelling)
     return tuple(resolved)
