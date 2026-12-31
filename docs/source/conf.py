@@ -17,7 +17,7 @@ extensions = [
 ]
 
 templates_path = ["_templates"]
-exclude_patterns = ["_build"]
+exclude_patterns = ["_build", "skills"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
@@ -284,35 +284,25 @@ def _write_discovery_artifacts(app, exception):
         "\n\n---\n\n".join(sections) + "\n", encoding="utf-8"
     )
 
-    candidates = [
-        (
-            "capnp-janet-guide",
-            "llms.txt",
-            "Install, Janet and C embed usage, wire format, RPC, badges, and verified BibTeX for capnp-janet.",
-        ),
-        (
-            "capnp-janet-full-reference",
-            "llms-full.txt",
-            "Complete concatenated capnp-janet manual in Markdown with C and Janet API reference, wire format, and parity tables.",
-        ),
-    ]
+    skill_src = Path(__file__).resolve().parent / "skills" / "capnp-janet" / "SKILL.md"
+    well_known_root = out_dir / ".well-known"
+    well_known = well_known_root / "agent-skills"
+    skill_dir = well_known / "capnp-janet"
+    skill_dir.mkdir(parents=True, exist_ok=True)
     skills = []
-    for name, rel_path, description in candidates:
-        file_path = out_dir / rel_path
-        if not file_path.is_file():
-            continue
-        digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    if skill_src.is_file():
+        skill_dest = skill_dir / "SKILL.md"
+        shutil.copy2(skill_src, skill_dest)
+        digest = hashlib.sha256(skill_dest.read_bytes()).hexdigest()
         skills.append(
             {
-                "name": name,
-                "type": "guide",
-                "description": description,
-                "url": f"{base_url}/{rel_path}",
+                "name": "capnp-janet",
+                "type": "skill-md",
+                "description": "Use capnp-janet, a native Cap'n Proto runtime and schema compiler plugin for Janet and standalone C embedders.",
+                "url": f"{base_url}/.well-known/agent-skills/capnp-janet/SKILL.md",
                 "digest": f"sha256:{digest}",
             }
         )
-    well_known = out_dir / ".well-known" / "agent-skills"
-    well_known.mkdir(parents=True, exist_ok=True)
     payload = {
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
         "skills": skills,
@@ -321,6 +311,44 @@ def _write_discovery_artifacts(app, exception):
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+
+    api_catalog = {
+        "linkset": [
+            {
+                "anchor": f"{base_url}/",
+                "service-doc": [
+                    {"href": f"{base_url}/llms.txt", "type": "text/markdown"},
+                    {"href": f"{base_url}/llms-full.txt", "type": "text/markdown"},
+                    {
+                        "href": f"{base_url}/.well-known/agent-skills/capnp-janet/SKILL.md",
+                        "type": "text/markdown",
+                    },
+                ],
+                "describedby": [
+                    {"href": f"{base_url}/codemeta.json", "type": "application/ld+json"},
+                    {"href": f"{base_url}/CITATION.cff", "type": "text/yaml"},
+                    {
+                        "href": f"{base_url}/.well-known/agent-skills/index.json",
+                        "type": "application/json",
+                    },
+                    {"href": f"{base_url}/badge-endpoint.json", "type": "application/json"},
+                ],
+            }
+        ]
+    }
+    (well_known_root / "api-catalog").write_text(
+        json.dumps(api_catalog, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    security_txt = (
+        "Contact: mailto:security@rgoswami.me\n"
+        "Contact: https://github.com/HaoZeke/capnp-janet/security/advisories/new\n"
+        f"Canonical: {base_url}/.well-known/security.txt\n"
+        "Expires: 2027-12-31T23:59:59.000Z\n"
+        "Preferred-Languages: en\n"
+    )
+    (well_known_root / "security.txt").write_text(security_txt, encoding="utf-8")
 
 
 def setup(app):
