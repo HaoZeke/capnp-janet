@@ -21,7 +21,7 @@ RPC: https://capnproto.org/rpc
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check | =wire=, =codegen=, =verify_161= |
+| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check. A struct, enum or interface node that fails a SchemaLoader check is left out, and decoding that type, or a type that uses it, reports the 1.6.1 exception description after "no schema node loaded; " | =wire=, =codegen=, =verify_161=, =schema_parity= |
 | Bool, integers, floats | supported | Every width, including =Int64= and =UInt64= past =2^53= | =codegen=, =lists= |
 | Enums | supported | Generated getter stores the enumerant ordinal | =codegen= (=schema/codegen-features.capnp= =Tone=) |
 | Text and Data | supported | NUL rule, interior NUL in list text, raw Data | =list_text=, =codegen= |

@@ -103,6 +103,17 @@ static void expect_unknown(const char *name, int rc, const char *err) {
     fail(name, err && err[0] ? err : "node still loaded");
 }
 
+/* The node failed SchemaLoader validation. @text is the 1.6.1
+ * exception description, from loading the fixture node with
+ * capnp::SchemaLoader::load in Cap'n Proto C++ 1.6.1. */
+static void expect_reject(const char *name, int rc, const char *err,
+                          const char *text) {
+  static const char prefix[] = "no schema node loaded; ";
+  if (rc == 0 || !err || strncmp(err, prefix, sizeof(prefix) - 1) != 0 ||
+      strcmp(err + sizeof(prefix) - 1, text) != 0)
+    fail(name, err && err[0] ? err : "node still loaded");
+}
+
 static void join_path(char *dst, size_t n, const char *dir, const char *file) {
   snprintf(dst, n, "%s/%s", dir, file);
 }
@@ -123,8 +134,10 @@ static void check_g1(const char *dir) {
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g1 slots", rc, err);
   decode(d, "UnionU", "(a = 1)", &rc, &err);
-  if (!unknown_type(rc, err))
-    fail("g1", err && err[0] ? err : "wrapped discriminant loaded");
+  expect_reject("g1", rc, err,
+                "expected (static_cast<uint64_t>(structNode."
+                "getDiscriminantOffset()) + 1) * 16 <= dataSizeInBits "
+                "[68719476736 <= 64]; union discriminant is out-of-bounds");
   capnp_dyn_free(d);
 }
 
@@ -142,7 +155,9 @@ static void check_g2(const char *dir) {
     return;
   }
   decode(d, "UnionU", "(a = 1)", &rc, &err);
-  expect_unknown("g2 union", rc, err);
+  expect_reject("g2 union", rc, err,
+                "expected structNode.getDiscriminantCount() != 1 [1 != 1]; "
+                "union must have at least two members");
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g2 slots", rc, err);
   capnp_dyn_free(d);
@@ -162,7 +177,7 @@ static void check_g3(const char *dir) {
     return;
   }
   decode(d, "SlotS", "(x = 1)", &rc, &err);
-  expect_unknown("g3 slots", rc, err);
+  expect_reject("g3 slots", rc, err, "duplicate name; name = x");
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g3 union", rc, err);
   capnp_dyn_free(d);
@@ -182,7 +197,9 @@ static void check_g4(const char *dir) {
     return;
   }
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  expect_unknown("g4 slots", rc, err);
+  expect_reject("g4 slots", rc, err,
+                "expected field.getCodeOrder() < sawCodeOrder.size() && "
+                "!sawCodeOrder[field.getCodeOrder()]; invalid codeOrder");
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g4 union", rc, err);
   capnp_dyn_free(d);
@@ -202,7 +219,11 @@ static void check_g5(const char *dir) {
     return;
   }
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  expect_unknown("g5 slots", rc, err);
+  expect_reject("g5 slots", rc, err,
+                "expected fieldBits * (offset + 1) <= dataSizeInBits && "
+                "fieldIsPointer * (offset + 1) <= pointerCount; field offset "
+                "out-of-bounds; offset = 100; dataSizeInBits = 64; "
+                "pointerCount = 0");
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g5 union", rc, err);
   capnp_dyn_free(d);
@@ -222,8 +243,7 @@ static void check_g6(const char *dir) {
     return;
   }
   decode(d, "Just", "(e = cyan)", &rc, &err);
-  if (rc == 0)
-    fail("g6", "Just decoded with duplicate enumerants");
+  expect_reject("g6", rc, err, "duplicate name; name = cyan");
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g6 slots", rc, err);
   capnp_dyn_free(d);
@@ -245,8 +265,11 @@ static void check_g10(const char *dir) {
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g10 union", rc, err);
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  if (!unknown_type(rc, err))
-    fail("g10", err && err[0] ? err : "wrapped field offset loaded");
+  expect_reject("g10", rc, err,
+                "expected fieldBits * (offset + 1) <= dataSizeInBits && "
+                "fieldIsPointer * (offset + 1) <= pointerCount; field offset "
+                "out-of-bounds; offset = 4294967295; dataSizeInBits = 64; "
+                "pointerCount = 0");
   capnp_dyn_free(d);
 }
 
@@ -1857,6 +1880,36 @@ static void check_zcomp_words(const char *dir) {
 }
 
 /* The 4200000-element void superclass list reads one empty body. */
+/* scripts/gen-struct-reject-probe.sh writes the fixture and prints these
+ * descriptions from Cap'n Proto C++ 1.6.1. */
+static void check_struct_reject(const char *dir) {
+  char path[512];
+  capnp_dyn_t *d = NULL;
+  int rc;
+  const char *err = "";
+  join_path(path, sizeof(path), dir, "struct-reject.bin");
+  rc = load_dyn(path, &d);
+  if (rc != 0) {
+    fail("struct-reject", "init failed");
+    capnp_dyn_free(d);
+    return;
+  }
+  decode(d, "Keep", "(a = 1, b = 2)", &rc, &err);
+  expect_ok("struct-reject keep", rc, err);
+  decode(d, "TooMany", "(a = 1)", &rc, &err);
+  expect_reject("TooMany", rc, err,
+                "expected structNode.getDiscriminantCount() <= fields.size() "
+                "[3 <= 2]; struct can't have more union fields than total "
+                "fields");
+  decode(d, "Mismatch", "(a = 1)", &rc, &err);
+  expect_reject("Mismatch", rc, err,
+                "expected nonDiscriminantPos < fields.size() [2 < 2]; "
+                "discriminantCount did not match fields");
+  decode(d, "DupMethod", "()", &rc, &err);
+  expect_reject("DupMethod", rc, err, "duplicate name; name = ping");
+  capnp_dyn_free(d);
+}
+
 static void check_void_charge(const char *dir) {
   char path[512];
   char why[80];
@@ -1893,6 +1946,7 @@ int main(int argc, char **argv) {
   check_g5(dir);
   check_g6(dir);
   check_g10(dir);
+  check_struct_reject(dir);
   check_validate(dir);
   check_validate_keep(dir);
   check_schema_loader(dir);

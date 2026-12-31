@@ -1163,18 +1163,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->pwords = capnp_get_u16(node, 24, 0);
   apply_pending_groups(d, st);
   st->disc_count = capnp_get_u16(node, 30, 0);
-  {
-    /* (discriminantOffset + 1) * 16. The product is 64-bit so a large
-     * offset cannot wrap into the data section. */
-    uint64_t disc_off = capnp_get_u32(node, 32, 0);
-    uint64_t data_bits = (uint64_t)st->dwords * 64u;
-    if (st->disc_count == 1 ||
-        (st->disc_count > 0 && (disc_off + 1u) * 16u > data_bits)) {
-      drop_last_struct(d);
-      return CAPNP_OK;
-    }
-    st->disc_byte = (uint32_t)(disc_off * 2u);
-  }
+  st->disc_byte = (uint32_t)(capnp_get_u32(node, 32, 0) * 2u);
   st->is_group = capnp_get_bool(node, 224, 0);
   if (load_struct_annotations(node, st))
     return CAPNP_ERR_ALLOC;
@@ -1202,6 +1191,38 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     drop_last_struct(d);
     return CAPNP_OK;
   }
+  n = fields.kind == CAPNP_PK_LIST ? capnp_list_len(&fields) : 0;
+  if (st->disc_count > 0) {
+    /* (discriminantOffset + 1) * 16. The product is 64-bit so a large
+     * offset cannot wrap into the data section. */
+    uint64_t disc_off = capnp_get_u32(node, 32, 0);
+    unsigned data_bits = (unsigned)st->dwords * 64u;
+    char msg[384];
+    msg[0] = 0;
+    if (st->disc_count == 1)
+      snprintf(msg, sizeof(msg),
+               "no schema node loaded; expected "
+               "structNode.getDiscriminantCount() != 1 [1 != 1]; union must "
+               "have at least two members");
+    else if (st->disc_count > n)
+      snprintf(msg, sizeof(msg),
+               "no schema node loaded; expected "
+               "structNode.getDiscriminantCount() <= fields.size() [%u <= "
+               "%u]; struct can't have more union fields than total fields",
+               (unsigned)st->disc_count, (unsigned)n);
+    else if ((disc_off + 1u) * 16u > data_bits)
+      snprintf(msg, sizeof(msg),
+               "no schema node loaded; expected "
+               "(static_cast<uint64_t>(structNode.getDiscriminantOffset()) + "
+               "1) * 16 <= dataSizeInBits [%llu <= %u]; union discriminant "
+               "is out-of-bounds",
+               (unsigned long long)((disc_off + 1u) * 16u), data_bits);
+    if (msg[0]) {
+      note_reject(d, st->name, st->id, msg);
+      drop_last_struct(d);
+      return CAPNP_OK;
+    }
+  }
   if (fields.kind != CAPNP_PK_LIST) {
     if (st->is_group && st->scope_id == 0) {
       note_reject(d, st->name, st->id,
@@ -1212,11 +1233,11 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     }
     return finish_load(d, st);
   }
-  n = capnp_list_len(&fields);
   {
     uint8_t *saw = NULL;
     uint8_t *saw_disc = NULL;
     uint32_t next_ord = 0;
+    uint32_t non_disc = st->disc_count;
     if (n > 0) {
       saw = (uint8_t *)calloc((size_t)n, 1);
       if (!saw)
@@ -1239,6 +1260,10 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       fname = node_text(&f, 0);
       /* validateMemberName, then codeOrder, then the slot span. */
       if (prior_member_name(&fields, i, fname)) {
+        char msg[384];
+        snprintf(msg, sizeof(msg),
+                 "no schema node loaded; duplicate name; name = %s", fname);
+        note_reject(d, st->name, st->id, msg);
         free(saw);
         free(saw_disc);
         drop_last_struct(d);
@@ -1260,6 +1285,10 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       df->code_order = capnp_get_u16(&f, 0, 0);
       if ((uint32_t)df->code_order >= n || saw[df->code_order]) {
+        note_reject(d, st->name, st->id,
+                    "no schema node loaded; expected field.getCodeOrder() < "
+                    "sawCodeOrder.size() && "
+                    "!sawCodeOrder[field.getCodeOrder()]; invalid codeOrder");
         free(saw);
         free(saw_disc);
         drop_last_struct(d);
@@ -1303,6 +1332,22 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       if (df->disc != 0xffffu && saw_disc)
         saw_disc[df->disc] = 1;
+      if (df->disc == 0xffffu) {
+        if (non_disc >= n) {
+          char msg[384];
+          snprintf(msg, sizeof(msg),
+                   "no schema node loaded; expected nonDiscriminantPos < "
+                   "fields.size() [%u < %u]; discriminantCount did not match "
+                   "fields",
+                   (unsigned)non_disc, (unsigned)n);
+          note_reject(d, st->name, st->id, msg);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        non_disc++;
+      }
       fwhich = capnp_get_u16(&f, 8, 0);
       if (load_field_annotations(&f, df)) {
         free(saw);
@@ -1331,8 +1376,14 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           return CAPNP_OK;
         }
         if (!group_ref_ok(d, df->group_id, st->id)) {
-          note_reject(d, st->name, st->id,
-                      "group field's type is not a group scoped to this struct");
+          char msg[384];
+          snprintf(msg, sizeof(msg),
+                   "no schema node loaded; expected "
+                   "loader.isGroupReferenceValid(groupId, nodeId); group "
+                   "field's type is not a group scoped to this struct; "
+                   "groupId = %llu",
+                   (unsigned long long)df->group_id);
+          note_reject(d, st->name, st->id, msg);
           free(saw);
           free(saw_disc);
           drop_last_struct(d);
@@ -1379,6 +1430,15 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       df->offset = capnp_get_u32(&f, 4, 0);
       if (slot_offset_oob(st, &f, df->offset)) {
+        char msg[384];
+        snprintf(msg, sizeof(msg),
+                 "no schema node loaded; expected fieldBits * (offset + 1) <= "
+                 "dataSizeInBits && fieldIsPointer * (offset + 1) <= "
+                 "pointerCount; field offset out-of-bounds; offset = %u; "
+                 "dataSizeInBits = %u; pointerCount = %u",
+                 (unsigned)df->offset, (unsigned)st->dwords * 64u,
+                 (unsigned)st->pwords);
+        note_reject(d, st->name, st->id, msg);
         free(saw);
         free(saw_disc);
         drop_last_struct(d);
@@ -1491,6 +1551,11 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       if (capnp_list_getp(&enumerants, i, &ev) != CAPNP_OK)
         continue;
       if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
+        char msg[384];
+        snprintf(msg, sizeof(msg),
+                 "no schema node loaded; duplicate name; name = %s",
+                 node_text(&ev, 0));
+        note_reject(d, en->name, en->id, msg);
         free(saw);
         free_enum_vals(en);
         free(en->name);
@@ -2281,6 +2346,16 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     if (capnp_list_getp(&methods, i, &m) != CAPNP_OK ||
         m.kind != CAPNP_PK_STRUCT)
       continue;
+    for (j = 0; j < i; j++) {
+      capnp_ptr_t prev;
+      if (capnp_list_getp(&methods, j, &prev) == CAPNP_OK &&
+          strcmp(node_text(&prev, 0), node_text(&m, 0)) == 0) {
+        snprintf(w->err, w->errn,
+                 "no schema node loaded; duplicate name; name = %s",
+                 node_text(&m, 0));
+        return 1;
+      }
+    }
     co = capnp_get_u16(&m, 0, 0);
     if ((uint32_t)co >= n) {
       snprintf(w->err, w->errn,
