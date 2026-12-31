@@ -2015,6 +2015,9 @@ static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
   *load_ids(d) = r->load;
 }
 
+static int member_name_bad(capnp_dyn_t *d, const capnp_ptr_t *m, char *msg,
+                           size_t n);
+
 static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_struct_t *st;
   capnp_ptr_t fields, params;
@@ -2161,8 +2164,18 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         drop_last_struct(d);
         return CAPNP_OK;
       }
-      fname = node_text(&f, 0);
       /* validateMemberName, then codeOrder, then the slot span. */
+      {
+        char msg[384];
+        if (member_name_bad(d, &f, msg, sizeof(msg))) {
+          note_reject(d, st->name, st->id, msg);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+      }
+      fname = node_text(&f, 0);
       if (name_set_seen(&names, fname)) {
         char msg[384];
         snprintf(msg, sizeof(msg),
@@ -2474,6 +2487,20 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         en->short_name = NULL;
         pop_enum(d);
         return CAPNP_OK;
+      }
+      {
+        char msg[384];
+        if (member_name_bad(d, &ev, msg, sizeof(msg))) {
+          note_reject(d, en->name, en->id, msg);
+          free(saw);
+          free_enum_vals(en);
+          free(en->name);
+          free(en->short_name);
+          en->name = NULL;
+          en->short_name = NULL;
+          pop_enum(d);
+          return CAPNP_OK;
+        }
       }
       if (name_set_seen(&names, node_text(&ev, 0))) {
         char msg[384];
@@ -3385,6 +3412,8 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
       fault_text(w);
       return 1;
     }
+    if (member_name_bad(w->d, &m, w->err, w->errn))
+      return 1;
     if (name_set_seen(&names, node_text(&m, 0))) {
       snprintf(w->err, w->errn,
                "no schema node loaded; duplicate name; name = %s",
@@ -3464,25 +3493,29 @@ static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
   return *slot ? 0 : -1;
 }
 
-/* The display name, then each member name validateMemberName reads. */
-static int names_bad(schema_walk_t *w, uint16_t which) {
+/* The display name. Each member name is read where validateMemberName
+ * reads it, after the struct checks and the earlier members. */
+static int display_name_bad(schema_walk_t *w) {
   free_read_t fr;
-  capnp_ptr_t list, m;
-  uint32_t i, n;
   int bad;
   free_read_begin(w->d, &fr);
   bad = text_bad(w, w->node, 0);
-  if (!bad && (which == ND_STRUCT || which == ND_ENUM || which == ND_IFACE) &&
-      capnp_get_struct_list(w->node, 3, &list) == CAPNP_OK &&
-      list.kind == CAPNP_PK_LIST) {
-    n = capnp_list_len(&list);
-    for (i = 0; i < n && !bad; i++) {
-      if (capnp_list_get_struct(&list, i, &m) == CAPNP_OK &&
-          m.kind == CAPNP_PK_STRUCT)
-        bad = text_bad(w, &m, 0);
-    }
-  }
   free_read_end(w->d, &fr);
+  return bad;
+}
+
+static int member_name_bad(capnp_dyn_t *d, const capnp_ptr_t *m, char *msg,
+                           size_t n) {
+  schema_walk_t walk;
+  free_read_t fr;
+  int bad;
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = n;
+  free_read_begin(d, &fr);
+  bad = text_bad(&walk, m, 0);
+  free_read_end(d, &fr);
   return bad;
 }
 
@@ -3676,7 +3709,7 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
         capnp_load_held(node.msg, 1);
     }
     w.node_i = i;
-    if (!rejected && node.kind == CAPNP_PK_STRUCT && names_bad(&w, which))
+    if (!rejected && node.kind == CAPNP_PK_STRUCT && display_name_bad(&w))
       rejected = 1;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;

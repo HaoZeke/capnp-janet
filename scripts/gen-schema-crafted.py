@@ -209,13 +209,16 @@ def wide_list_kind_near_limit():
     return r.bytes()
 
 
-def members_as(which, es, elems):
+def members_as(which, es, elems, disc=0):
     # A struct, enum or interface whose member list is a list of es
     # elements. Pointer elements are texts, or a struct pointer for None.
-    # Data elements are the given integers.
+    # Data elements are the given integers. disc is the struct's
+    # discriminantCount.
     def make():
         r = Req(1)
         s = r.node(0, 0x5555, "a:B", which)
+        if disc:
+            r.m.put_at(s, 30, "H", disc)
         at = r.ptr(s, NODE, 3)
         if es == PTR:
             t = r.m.alloc(len(elems))
@@ -231,6 +234,29 @@ def members_as(which, es, elems):
             for i, e in enumerate(elems):
                 r.m.put_at(t, i * width, {1: "B", 2: "H", 4: "I", 8: "Q"}[width], e)
             r.m.lptr(at, t, es, len(elems))
+        return r.bytes()
+    return make
+
+
+def bad_second_name(which, size, first_code, disc=0):
+    # 2 members. The first has codeOrder first_code and name "a". The
+    # second has codeOrder 1 and a name with no NUL. 1.6.1 checks the
+    # discriminant count and the first member's codeOrder before it reads
+    # the second name.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x5555, "a:B", which)
+        if disc:
+            r.m.put_at(s, 30, "H", disc)
+        a, b = r.members(s, 2, size)
+        r.m.put_at(a, 0, "H", first_code)
+        r.m.text(r.ptr(a, size, 0), "a")
+        r.m.put_at(b, 0, "H", 1)
+        r.m.text(r.ptr(b, size, 0), "bad", nul=False)
+        if which == ND_IFACE:
+            for m in (a, b):
+                r.m.put_at(m, 8, "Q", 0x5555)
+                r.m.put_at(m, 16, "Q", 0x5555)
         return r.bytes()
     return make
 
@@ -685,6 +711,14 @@ CASES = {
     "list-struct-is-enum-near-limit": wide_list_kind_near_limit,
     "fields-void-huge": members_void_huge,
     "fields-ptr-name-no-nul": members_as(ND_STRUCT, PTR, [("abc", False)]),
+    # Member names are checked in member order, after the struct checks
+    # and the codeOrder of each earlier member, as in 1.6.1.
+    "fields-ptr-name-no-nul-disc": members_as(ND_STRUCT, PTR, [("abc", False)],
+                                              disc=256),
+    "order-field-codeorder": bad_second_name(ND_STRUCT, FIELD, 5),
+    "order-struct-disccount": bad_second_name(ND_STRUCT, FIELD, 0, disc=5),
+    "order-enumerant-codeorder": bad_second_name(ND_ENUM, ENUMERANT, 5),
+    "order-method-codeorder": bad_second_name(ND_IFACE, METHOD, 5),
     "fields-ptr-dup": members_as(ND_STRUCT, PTR, [("a", True), ("a", True)]),
     "fields-ptr-struct": members_as(ND_STRUCT, PTR, [None]),
     "fields-four-dup": members_as(ND_STRUCT, FOUR, [0, 1]),

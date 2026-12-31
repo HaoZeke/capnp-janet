@@ -44,6 +44,7 @@ schema-crafted/field-unknown-which-offset.bin	ok
 schema-crafted/fields-four-codeorder.bin	err	expected field.getCodeOrder() < sawCodeOrder.size() && !sawCodeOrder[field.getCodeOrder()]; invalid codeOrder
 schema-crafted/fields-four-dup.bin	err	duplicate name; name = 
 schema-crafted/fields-ptr-dup.bin	err	duplicate name; name = a
+schema-crafted/fields-ptr-name-no-nul-disc.bin	err	expected structNode.getDiscriminantCount() <= fields.size() [256 <= 1]; struct can't have more union fields than total fields
 schema-crafted/fields-ptr-name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [c == 
 schema-crafted/fields-ptr-struct.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
 schema-crafted/fields-void-huge.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
@@ -68,6 +69,10 @@ schema-crafted/methods-ptr-name-no-nul.bin	err	expected cptr[unboundedSize] == '
 schema-crafted/nodes-ptr-files.bin	ok
 schema-crafted/nodes-ptr-name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [p == 
 schema-crafted/nodes-ptr-struct.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
+schema-crafted/order-enumerant-codeorder.bin	err	expected enumerant.getCodeOrder() < enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; invalid codeOrder; enumerant.getName() = a
+schema-crafted/order-field-codeorder.bin	err	expected field.getCodeOrder() < sawCodeOrder.size() && !sawCodeOrder[field.getCodeOrder()]; invalid codeOrder
+schema-crafted/order-method-codeorder.bin	err	expected method.getCodeOrder() < methods.size() && !sawCodeOrder[method.getCodeOrder()]; invalid codeOrder
+schema-crafted/order-struct-disccount.bin	err	expected structNode.getDiscriminantCount() <= fields.size() [5 <= 2]; struct can't have more union fields than total fields
 schema-crafted/ref-group-enum.bin	err	expected loader.isGroupReferenceValid(groupId, nodeId); group field's type is not a group scoped to this struct; groupId = 4097
 schema-crafted/slot-type-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/slot-type-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
