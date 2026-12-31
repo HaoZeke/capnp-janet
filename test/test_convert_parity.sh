@@ -452,6 +452,7 @@ elif (ulimit -v 1048576 2>/dev/null || exit 0
 else
   rc=0
   (
+    fails_before=$fails
     ulimit -v 1048576
     compare "segments-2^32-words" "$NODE" Node "text binary"
     err=$("$BIN" convert binary:text "$NODE" Node <"$TMP/in.bin" 2>&1 \
@@ -460,7 +461,7 @@ else
       echo "FAIL segments-2^32-words: allocated less than the message" >&2
       fails=$((fails + 1))
     fi
-    exit "$fails"
+    exit $((fails - fails_before))
   ) || rc=$?
   fails=$((fails + rc))
 fi
