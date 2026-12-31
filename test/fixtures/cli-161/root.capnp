@@ -45,3 +45,9 @@ struct Holder {
     a @0 :UInt8;
   }
 }
+
+interface Iface {
+  interface Sub {
+    const sc :UInt8 = 5;
+  }
+}

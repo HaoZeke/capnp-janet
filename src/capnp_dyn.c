@@ -11606,8 +11606,11 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
   if (read_ident_eval(&p, prefix, sizeof(prefix)))
     return CAPNP_ERR_KIND;
 
-  /* Longest prefix matching a CONST or STRUCT node */
+  /* Longest prefix matching a CONST or STRUCT node. An interface only
+   * scopes the names under it. */
   for (;;) {
+    found = 0;
+    st = NULL;
     if (find_schema_node_by_name(d, prefix, ND_CONST, &node) == CAPNP_OK) {
       found = ND_CONST;
     } else if ((st = find_struct_by_simple_name(d, prefix)) != NULL) {
@@ -11617,12 +11620,14 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
       const char *save = p;
       char next_id[160];
       char trial[320];
+      capnp_ptr_t scope;
       p++;
       if (read_ident_eval(&p, next_id, sizeof(next_id)) == 0 &&
           strlen(prefix) + 1 + strlen(next_id) < sizeof(prefix)) {
         snprintf(trial, sizeof(trial), "%s.%s", prefix, next_id);
         if (find_schema_node_by_name(d, trial, ND_CONST, &node) == CAPNP_OK ||
-            find_struct_by_simple_name(d, trial) != NULL) {
+            find_struct_by_simple_name(d, trial) != NULL ||
+            find_schema_node_by_name(d, trial, ND_IFACE, &scope) == CAPNP_OK) {
           memcpy(prefix, trial, strlen(trial) + 1);
           continue;
         }

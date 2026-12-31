@@ -162,6 +162,7 @@ CASES += [
     ("eval-index-2p64-plus-1", "exact", ["eval", SCHEMA, "nums[18446744073709551617]"], b"",
      None),
     ("eval-bare-nested-const", "status", ["eval", SCHEMA, "k"], b"", "'k' is not defined"),
+    ("eval-interface-scope", "exact", ["eval", SCHEMA, "Iface.Sub.sc"], b"", None),
     ("eval-scoped-const", "exact", ["eval", SCHEMA, "Holder.k"], b"", None),
     ("encode-bare-nested-type", "status", ENCODE[:2] + ["Inner"], b"(a = 1)",
      "Not defined: Inner"),

@@ -64,6 +64,11 @@
   "stderr": "",
   "stdout": "320a"
  },
+ "eval-interface-scope": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "350a"
+ },
  "eval-scoped-const": {
   "ok": true,
   "stderr": "",
