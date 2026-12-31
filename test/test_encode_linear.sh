@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The text encoder copies each output byte a bounded number of times.
+# The text and JSON encoders copy each output byte a bounded number of times.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${CAPNP_JANET_BUILD:-$ROOT/build}"

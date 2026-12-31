@@ -1,7 +1,7 @@
-/* The text encoder copies each output byte a bounded number of times,
- * however deep the message nests. A chain of 100000 structs, linked
- * through a struct field and through a 1-element struct list, must
- * encode with at most 2 bytes appended or moved per output byte.
+/* The text and JSON encoders copy each output byte a bounded number of
+ * times, however deep the message nests. A chain of 100000 structs,
+ * linked through a struct field and through a 1-element struct list,
+ * must encode with at most 2 bytes appended or moved per output byte.
  *
  * Usage: test_encode_linear <CodeGeneratorRequest for deep.capnp>
  */
@@ -71,7 +71,8 @@ typedef struct {
   int fails;
 } job_t;
 
-static void check(job_t *j, uint32_t n, int via_list, int pretty) {
+static void check(job_t *j, uint32_t n, int via_list, int pretty,
+                  int json) {
   size_t mlen = 0, olen = 0;
   uint8_t *msg = chain(n, via_list, &mlen);
   capnp_message_t m = {0};
@@ -90,16 +91,20 @@ static void check(job_t *j, uint32_t n, int via_list, int pretty) {
   before = capnp_dyn_encode_bytes_copied();
   rc = capnp_root(&m, &root);
   if (rc == CAPNP_OK)
-    rc = pretty ? capnp_dyn_encode_text(j->d, "N", &root, &out, &olen)
-                : capnp_dyn_encode_text_short(j->d, "N", &root, &out, &olen);
+    rc = json ? (pretty ? capnp_dyn_encode_json(j->d, "N", &root, &out, &olen)
+                        : capnp_dyn_encode_json_short(j->d, "N", &root, &out,
+                                                      &olen))
+         : pretty ? capnp_dyn_encode_text(j->d, "N", &root, &out, &olen)
+                  : capnp_dyn_encode_text_short(j->d, "N", &root, &out, &olen);
   if (rc != CAPNP_OK) {
-    printf("FAIL n=%u list=%d pretty=%d: rc %d\n", n, via_list, pretty, rc);
+    printf("FAIL n=%u list=%d pretty=%d json=%d: rc %d\n", n, via_list,
+           pretty, json, rc);
     j->fails++;
   } else {
     uint64_t copied = capnp_dyn_encode_bytes_copied() - before;
     int ok = copied <= 2 * (uint64_t)olen;
-    printf("%s n=%u list=%d pretty=%d: %zu bytes out, %llu copied\n",
-           ok ? "ok  " : "FAIL", n, via_list, pretty, olen,
+    printf("%s n=%u list=%d pretty=%d json=%d: %zu bytes out, %llu copied\n",
+           ok ? "ok  " : "FAIL", n, via_list, pretty, json, olen,
            (unsigned long long)copied);
     if (!ok)
       j->fails++;
@@ -111,10 +116,13 @@ static void check(job_t *j, uint32_t n, int via_list, int pretty) {
 
 static void *run(void *arg) {
   job_t *j = (job_t *)arg;
-  check(j, 100000, 0, 0);
-  check(j, 100000, 1, 0);
-  check(j, 2000, 0, 1);
-  check(j, 2000, 1, 1);
+  int json;
+  for (json = 0; json <= 1; json++) {
+    check(j, 100000, 0, 0, json);
+    check(j, 100000, 1, 0, json);
+    check(j, 2000, 0, 1, json);
+    check(j, 2000, 1, 1, json);
+  }
   return NULL;
 }
 

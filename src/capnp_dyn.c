@@ -5333,124 +5333,137 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
 }
 /* --- JSON encoder (JsonCodec + AnnotatedHandler + JsonValueHandler) --- */
 
+/* Items of a JSON array, object or call, written straight into the
+ * output buffer as the text encoder writes its pieces. JsonCodec puts
+ * more than 1 item on separate lines when any item is multi-line or
+ * longer than 50 bytes. The item count is known before the first item,
+ * so only a list of more than 1 item leaves gaps for its separators. */
 typedef struct {
-  char **items;
+  size_t *offs;
   size_t *lens;
-  int *multiline;
   uint32_t count;
   uint32_t cap;
-} json_list_t;
+  size_t cur;
+  int state;
+  int indent;
+  int has_prefix;
+  int pretty;
+} jlay_t;
 
-static void free_json_list(json_list_t *jl) {
-  uint32_t i;
-  for (i = 0; i < jl->count; i++)
-    free(jl->items[i]);
-  free(jl->items);
-  free(jl->lens);
-  free(jl->multiline);
-  memset(jl, 0, sizeof(*jl));
+static void jlay_init(jlay_t *t, size_t n, int indent, int has_prefix,
+                      int pretty) {
+  memset(t, 0, sizeof(*t));
+  t->state = pretty && n > 1 ? TLAY_UNDECIDED : TLAY_INLINE;
+  t->indent = indent;
+  t->has_prefix = has_prefix;
+  t->pretty = pretty;
 }
 
-static int add_json_item(json_list_t *jl, char *s, size_t len, int multi) {
-  if (jl->count == jl->cap) {
-    uint32_t ncap;
-    char **ni;
-    size_t *nl;
-    int *nm;
-    if (jl->cap > UINT32_MAX / 2u)
-      return -1;
-    ncap = jl->cap ? jl->cap * 2u : 8u;
-#if SIZE_MAX <= UINT32_MAX
-    if ((size_t)ncap > SIZE_MAX / sizeof(char *) ||
-        (size_t)ncap > SIZE_MAX / sizeof(size_t) ||
-        (size_t)ncap > SIZE_MAX / sizeof(int))
-      return -1;
-#endif
-    ni = (char **)malloc((size_t)ncap * sizeof(char *));
-    nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-    nm = (int *)malloc((size_t)ncap * sizeof(int));
-    if (!ni || !nl || !nm) {
-      free(ni);
-      free(nl);
-      free(nm);
-      encode_oom = 1;
-      return -1;
-    }
-    if (jl->count) {
-      memcpy(ni, jl->items, (size_t)jl->count * sizeof(char *));
-      memcpy(nl, jl->lens, (size_t)jl->count * sizeof(size_t));
-      memcpy(nm, jl->multiline, (size_t)jl->count * sizeof(int));
-    }
-    free(jl->items);
-    free(jl->lens);
-    free(jl->multiline);
-    jl->items = ni;
-    jl->lens = nl;
-    jl->multiline = nm;
-    jl->cap = ncap;
+static void jlay_free(jlay_t *t) {
+  free(t->offs);
+  free(t->lens);
+  memset(t, 0, sizeof(*t));
+}
+
+static size_t jlay_sep_len(const jlay_t *t, uint32_t i) {
+  size_t ind = ((size_t)t->indent + 1u) * 2u;
+  if (i > 0)
+    return 2u + ind;
+  return t->has_prefix ? 1u + ind : 1u;
+}
+
+static void jlay_write_sep(const jlay_t *t, uint32_t i, char *at) {
+  size_t ind = ((size_t)t->indent + 1u) * 2u;
+  if (i > 0) {
+    at[0] = ',';
+    at[1] = '\n';
+    memset(at + 2, ' ', ind);
+  } else if (t->has_prefix) {
+    at[0] = '\n';
+    memset(at + 1, ' ', ind);
+  } else {
+    at[0] = ' ';
   }
-  jl->items[jl->count] = s;
-  jl->lens[jl->count] = len;
-  jl->multiline[jl->count] = multi;
-  jl->count++;
+}
+
+static int jlay_open(buf_t *b, jlay_t *t) {
+  if (t->state == TLAY_INLINE) {
+    if (t->count > 0 && buf_str(b, t->pretty ? ", " : ","))
+      return -1;
+  } else if (buf_room(b, jlay_sep_len(t, t->count))) {
+    return -1;
+  } else if (t->state == TLAY_MULTI) {
+    jlay_write_sep(t, t->count, b->data + b->n - jlay_sep_len(t, t->count));
+  }
+  t->cur = b->n;
   return 0;
 }
 
-static int join_json_list(buf_t *b, const json_list_t *jl, int indent,
-                          int *multiline, int has_prefix, int pretty) {
-  size_t max_child = 0;
-  int has_multi = 0;
+static int jlay_close(buf_t *b, jlay_t *t, int multi) {
+  size_t len = b->n - t->cur;
   uint32_t i;
-  for (i = 0; i < jl->count; i++) {
-    if (jl->lens[i] > max_child)
-      max_child = jl->lens[i];
-    if (jl->multiline[i])
-      has_multi = 1;
-  }
-  if (jl->count == 0)
-    return 0;
-  if (!pretty) {
-    for (i = 0; i < jl->count; i++) {
-      if (i > 0 && buf_ch(b, ','))
+  if (t->state == TLAY_UNDECIDED) {
+    if (t->count == t->cap) {
+      uint32_t ncap;
+      size_t *no, *nl;
+      if (t->cap > UINT32_MAX / 2u)
         return -1;
-      if (buf_add(b, jl->items[i], jl->lens[i]))
+      ncap = t->cap ? t->cap * 2u : 8u;
+#if SIZE_MAX <= UINT32_MAX
+      if ((size_t)ncap > SIZE_MAX / sizeof(size_t))
         return -1;
+#endif
+      no = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      if (!no || !nl) {
+        free(no);
+        free(nl);
+        encode_oom = 1;
+        return -1;
+      }
+      if (t->count) {
+        memcpy(no, t->offs, (size_t)t->count * sizeof(size_t));
+        memcpy(nl, t->lens, (size_t)t->count * sizeof(size_t));
+      }
+      free(t->offs);
+      free(t->lens);
+      t->offs = no;
+      t->lens = nl;
+      t->cap = ncap;
     }
-    return 0;
+    t->offs[t->count] = t->cur;
+    t->lens[t->count] = len;
+    if (multi || len > 50) {
+      for (i = 0; i <= t->count; i++)
+        jlay_write_sep(t, i, b->data + t->offs[i] - jlay_sep_len(t, i));
+      t->state = TLAY_MULTI;
+    }
   }
-  if (jl->count > 1 && (has_multi || max_child > 50)) {
-    int sp;
+  t->count++;
+  return 0;
+}
+
+static int jlay_finish(buf_t *b, jlay_t *t, int *multiline) {
+  size_t w;
+  uint32_t i;
+  if (t->count == 0 || t->state == TLAY_INLINE)
+    return 0;
+  if (t->state == TLAY_MULTI) {
     *multiline = 1;
-    if (has_prefix) {
-      if (buf_ch(b, '\n'))
-        return -1;
-      for (sp = 0; sp < (indent + 1) * 2; sp++) {
-        if (buf_ch(b, ' '))
-          return -1;
-      }
-    } else if (buf_ch(b, ' ')) {
-      return -1;
-    }
-    for (i = 0; i < jl->count; i++) {
-      if (i > 0) {
-        if (buf_str(b, ",\n"))
-          return -1;
-        for (sp = 0; sp < (indent + 1) * 2; sp++) {
-          if (buf_ch(b, ' '))
-            return -1;
-        }
-      }
-      if (buf_add(b, jl->items[i], jl->lens[i]))
-        return -1;
-    }
     return buf_ch(b, ' ');
   }
-  for (i = 0; i < jl->count; i++) {
-    if (i > 0 && buf_str(b, ", "))
-      return -1;
-    if (buf_add(b, jl->items[i], jl->lens[i]))
-      return -1;
+  w = t->offs[0] - jlay_sep_len(t, 0);
+  for (i = 0; i < t->count; i++) {
+    if (i > 0) {
+      memcpy(b->data + w, ", ", 2);
+      w += 2;
+    }
+    memmove(b->data + w, b->data + t->offs[i], t->lens[i]);
+    COUNT_COPIED(t->lens[i]);
+    w += t->lens[i];
   }
+  b->n = w;
+  b->data[w] = 0;
   return 0;
 }
 
@@ -5965,7 +5978,7 @@ static int encode_json_data_bytes(buf_t *b, capnp_dyn_t *d,
                                   const uint8_t *data, size_t len, int mode,
                                   int indent, int *multiline, int has_prefix,
                                   int pretty) {
-  json_list_t jl;
+  jlay_t jl;
   size_t i;
   if (mode == 1)
     return encode_base64(b, data, len);
@@ -5975,21 +5988,22 @@ static int encode_json_data_bytes(buf_t *b, capnp_dyn_t *d,
     return -1;
   if (buf_ch(b, '['))
     return -1;
-  memset(&jl, 0, sizeof(jl));
+  jlay_init(&jl, len, indent, has_prefix, pretty);
   for (i = 0; i < len; i++) {
-    buf_t eb;
-    memset(&eb, 0, sizeof(eb));
-    if (buf_fmt_u(&eb, data[i]) || add_json_item(&jl, eb.data, eb.n, 0)) {
-      free(eb.data);
-      free_json_list(&jl);
+    if (jlay_open(b, &jl)) {
+      jlay_free(&jl);
+      return -1;
+    }
+    if (buf_fmt_u(b, data[i]) || jlay_close(b, &jl, 0)) {
+      jlay_free(&jl);
       return -1;
     }
   }
-  if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-    free_json_list(&jl);
+  if (jlay_finish(b, &jl, multiline)) {
+    jlay_free(&jl);
     return -1;
   }
-  free_json_list(&jl);
+  jlay_free(&jl);
   return buf_ch(b, ']');
 }
 
@@ -6100,7 +6114,7 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
   }
   case 4: { /* array @0 :List(Value) */
     capnp_ptr_t arr;
-    json_list_t jl;
+    jlay_t jl;
     uint32_t i, n = 0;
     int sub_indent;
     if (buf_ch(b, '['))
@@ -6110,32 +6124,33 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
     if (arr.kind == CAPNP_PK_LIST)
       n = capnp_list_len(&arr);
     sub_indent = indent + (n > 1 ? 1 : 0);
-    memset(&jl, 0, sizeof(jl));
+    jlay_init(&jl, n, indent, has_prefix, pretty);
     for (i = 0; i < n; i++) {
       capnp_ptr_t el;
-      buf_t eb;
       int cm = 0;
-      memset(&eb, 0, sizeof(eb));
+      if (jlay_open(b, &jl)) {
+        jlay_free(&jl);
+        return -1;
+      }
       if (list_elem_at_list_depth(&arr, i, &el) != CAPNP_OK)
         note_wire(CAPNP_ERR_DEPTH);
-      if (encode_json_value_struct(&eb, &el, sub_indent, &cm, 0, pretty,
+      if (encode_json_value_struct(b, &el, sub_indent, &cm, 0, pretty,
                                    depth + 1) ||
-          add_json_item(&jl, eb.data, eb.n, cm)) {
-        free(eb.data);
-        free_json_list(&jl);
+          jlay_close(b, &jl, cm)) {
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-      free_json_list(&jl);
+    if (jlay_finish(b, &jl, multiline)) {
+      jlay_free(&jl);
       return -1;
     }
-    free_json_list(&jl);
+    jlay_free(&jl);
     return buf_ch(b, ']');
   }
   case 5: { /* object @0 :List(Field) */
     capnp_ptr_t obj;
-    json_list_t jl;
+    jlay_t jl;
     uint32_t i, n = 0;
     int sub_indent;
     if (buf_ch(b, '{'))
@@ -6145,41 +6160,42 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
     if (obj.kind == CAPNP_PK_LIST)
       n = capnp_list_len(&obj);
     sub_indent = indent + (n > 1 ? 1 : 0);
-    memset(&jl, 0, sizeof(jl));
+    jlay_init(&jl, n, indent, has_prefix, pretty);
     for (i = 0; i < n; i++) {
       capnp_ptr_t fld, fval;
       const char *fn = "";
       size_t fn_len = 0;
-      buf_t eb;
       int cm = 0;
-      memset(&eb, 0, sizeof(eb));
+      if (jlay_open(b, &jl)) {
+        jlay_free(&jl);
+        return -1;
+      }
       if (list_elem_at_list_depth(&obj, i, &fld) != CAPNP_OK)
         note_wire(CAPNP_ERR_DEPTH);
       enc_get_text(&fld, 0, &fn, &fn_len);
       enc_getp(&fld, 1, &fval);
       enc_expect_struct(&fval);
-      if (quote_json_string(&eb, fn, fn_len) ||
-          buf_str(&eb, pretty ? ": " : ":") ||
-          encode_json_value_struct(&eb, &fval, sub_indent, &cm, 1, pretty,
+      if (quote_json_string(b, fn, fn_len) ||
+          buf_str(b, pretty ? ": " : ":") ||
+          encode_json_value_struct(b, &fval, sub_indent, &cm, 1, pretty,
                                    depth + 1) ||
-          add_json_item(&jl, eb.data, eb.n, cm)) {
-        free(eb.data);
-        free_json_list(&jl);
+          jlay_close(b, &jl, cm)) {
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-      free_json_list(&jl);
+    if (jlay_finish(b, &jl, multiline)) {
+      jlay_free(&jl);
       return -1;
     }
-    free_json_list(&jl);
+    jlay_free(&jl);
     return buf_ch(b, '}');
   }
   case 6: { /* call @0 :Call (function @0 :Text, params @1 :List(Value)) */
     capnp_ptr_t call, params;
     const char *fn = "";
     size_t fn_len = 0;
-    json_list_t jl;
+    jlay_t jl;
     uint32_t i, n = 0;
     int sub_indent;
     enc_getp(s, 0, &call);
@@ -6192,27 +6208,28 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
     if (params.kind == CAPNP_PK_LIST)
       n = capnp_list_len(&params);
     sub_indent = indent + (n > 1 ? 1 : 0);
-    memset(&jl, 0, sizeof(jl));
+    jlay_init(&jl, n, indent, 1, pretty);
     for (i = 0; i < n; i++) {
       capnp_ptr_t el;
-      buf_t eb;
       int cm = 0;
-      memset(&eb, 0, sizeof(eb));
+      if (jlay_open(b, &jl)) {
+        jlay_free(&jl);
+        return -1;
+      }
       if (list_elem_at_list_depth(&params, i, &el) != CAPNP_OK)
         note_wire(CAPNP_ERR_DEPTH);
-      if (encode_json_value_struct(&eb, &el, sub_indent, &cm, 1, pretty,
+      if (encode_json_value_struct(b, &el, sub_indent, &cm, 1, pretty,
                                    depth + 1) ||
-          add_json_item(&jl, eb.data, eb.n, cm)) {
-        free(eb.data);
-        free_json_list(&jl);
+          jlay_close(b, &jl, cm)) {
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (join_json_list(b, &jl, indent, multiline, 1, pretty)) {
-      free_json_list(&jl);
+    if (jlay_finish(b, &jl, multiline)) {
+      jlay_free(&jl);
       return -1;
     }
-    free_json_list(&jl);
+    jlay_free(&jl);
     return buf_ch(b, ')');
   }
   case 7: { /* raw @0 :Text */
@@ -6242,7 +6259,7 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
                             const rtype_t *elem_rt, const capnp_ptr_t *list,
                             int indent, int *multiline, int has_prefix,
                             int pretty, int depth) {
-  json_list_t jl;
+  jlay_t jl;
   uint32_t i, n;
   int sub_indent;
   if (depth > value_depth)
@@ -6255,81 +6272,82 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
   if (!json_array_fits(d, n))
     return -1;
   sub_indent = indent + (n > 1 ? 1 : 0);
-  memset(&jl, 0, sizeof(jl));
+  jlay_init(&jl, n, indent, has_prefix, pretty);
   for (i = 0; i < n; i++) {
-    buf_t eb;
     int cm = 0;
     int rc = 0;
-    memset(&eb, 0, sizeof(eb));
+    if (jlay_open(b, &jl)) {
+      jlay_free(&jl);
+      return -1;
+    }
     if (elem_rt->list_depth > 0) {
       capnp_ptr_t sub;
       rtype_t inner = *elem_rt;
       inner.list_depth--;
       enc_list_ptr(list, i, &sub);
       enc_expect_list(&sub, &inner);
-      if (encode_json_list(&eb, d, &inner, &sub, sub_indent, &cm, 0, pretty,
+      if (encode_json_list(b, d, &inner, &sub, sub_indent, &cm, 0, pretty,
                            depth + 1)) {
-        free(eb.data);
-        free_json_list(&jl);
+        jlay_free(&jl);
         return -1;
       }
     } else {
       switch (elem_rt->which) {
       case TY_VOID:
-        rc = buf_str(&eb, "null");
+        rc = buf_str(b, "null");
         break;
       case TY_BOOL:
-        rc = buf_str(&eb, capnp_list_get_bool(list, i, 0) ? "true" : "false");
+        rc = buf_str(b, capnp_list_get_bool(list, i, 0) ? "true" : "false");
         break;
       case TY_I8:
-        rc = buf_fmt_i(&eb, (int8_t)capnp_list_get_u8(list, i, 0));
+        rc = buf_fmt_i(b, (int8_t)capnp_list_get_u8(list, i, 0));
         break;
       case TY_U8:
-        rc = buf_fmt_u(&eb, capnp_list_get_u8(list, i, 0));
+        rc = buf_fmt_u(b, capnp_list_get_u8(list, i, 0));
         break;
       case TY_I16:
-        rc = buf_fmt_i(&eb, (int16_t)capnp_list_get_u16(list, i, 0));
+        rc = buf_fmt_i(b, (int16_t)capnp_list_get_u16(list, i, 0));
         break;
       case TY_U16:
-        rc = buf_fmt_u(&eb, capnp_list_get_u16(list, i, 0));
+        rc = buf_fmt_u(b, capnp_list_get_u16(list, i, 0));
         break;
       case TY_I32:
-        rc = buf_fmt_i(&eb, (int32_t)capnp_list_get_u32(list, i, 0));
+        rc = buf_fmt_i(b, (int32_t)capnp_list_get_u32(list, i, 0));
         break;
       case TY_U32:
-        rc = buf_fmt_u(&eb, capnp_list_get_u32(list, i, 0));
+        rc = buf_fmt_u(b, capnp_list_get_u32(list, i, 0));
         break;
       case TY_I64:
-        rc = buf_ch(&eb, '"') ||
-             buf_fmt_i(&eb, (int64_t)capnp_list_get_u64(list, i, 0)) ||
-             buf_ch(&eb, '"');
+        rc = buf_ch(b, '"') ||
+             buf_fmt_i(b, (int64_t)capnp_list_get_u64(list, i, 0)) ||
+             buf_ch(b, '"');
         break;
       case TY_U64:
-        rc = buf_ch(&eb, '"') ||
-             buf_fmt_u(&eb, capnp_list_get_u64(list, i, 0)) || buf_ch(&eb, '"');
+        rc = buf_ch(b, '"') ||
+             buf_fmt_u(b, capnp_list_get_u64(list, i, 0)) || buf_ch(b, '"');
         break;
       case TY_F32:
-        rc = encode_json_float(&eb, (double)capnp_list_get_f32(list, i, 0));
+        rc = encode_json_float(b, (double)capnp_list_get_f32(list, i, 0));
         break;
       case TY_F64:
-        rc = encode_json_float(&eb, capnp_list_get_f64(list, i, 0));
+        rc = encode_json_float(b, capnp_list_get_f64(list, i, 0));
         break;
       case TY_ENUM:
-        rc = encode_json_enum(&eb, d, elem_rt->type_id,
+        rc = encode_json_enum(b, d, elem_rt->type_id,
                               capnp_list_get_u16(list, i, 0));
         break;
       case TY_TEXT: {
         const char *t = "";
         size_t tn = 0;
         enc_list_text(list, i, &t, &tn);
-        rc = quote_json_string(&eb, t, tn);
+        rc = quote_json_string(b, t, tn);
         break;
       }
       case TY_DATA: {
         const uint8_t *p = NULL;
         size_t pn = 0;
         enc_list_data(list, i, &p, &pn);
-        rc = encode_json_data_bytes(&eb, d, p, pn, 0, sub_indent, &cm, 0,
+        rc = encode_json_data_bytes(b, d, p, pn, 0, sub_indent, &cm, 0,
                                     pretty);
         break;
       }
@@ -6341,10 +6359,10 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
         if (!es)
           rc = -1;
         else if (es->id == JSON_VALUE_TYPE_ID)
-          rc = encode_json_value_top(&eb, &el, sub_indent, &cm, 0, pretty,
+          rc = encode_json_value_top(b, &el, sub_indent, &cm, 0, pretty,
                                      depth + 1);
         else
-          rc = encode_json_struct(&eb, d, es, &elem_rt->brand, &el, NULL, NULL,
+          rc = encode_json_struct(b, d, es, &elem_rt->brand, &el, NULL, NULL,
                                   sub_indent, &cm, 0, pretty, depth + 1);
         break;
       }
@@ -6354,24 +6372,20 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
         break;
       }
       if (rc) {
-        free(eb.data);
-        free_json_list(&jl);
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (!eb.data)
-      eb.data = (char *)calloc(1, 1);
-    if (!eb.data || add_json_item(&jl, eb.data, eb.n, cm)) {
-      free(eb.data);
-      free_json_list(&jl);
+    if (jlay_close(b, &jl, cm)) {
+      jlay_free(&jl);
       return -1;
     }
   }
-  if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-    free_json_list(&jl);
+  if (jlay_finish(b, &jl, multiline)) {
+    jlay_free(&jl);
     return -1;
   }
-  free_json_list(&jl);
+  jlay_free(&jl);
   return buf_ch(b, ']');
 }
 
@@ -6526,7 +6540,7 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
                               int *multiline, int has_prefix, int pretty,
                               int depth) {
   flat_json_list_t fl;
-  json_list_t jl;
+  jlay_t jl;
   uint32_t i;
   int sub_indent;
   capnp_ptr_t empty;
@@ -6548,28 +6562,30 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
     return -1;
   }
   sub_indent = indent + (fl.count > 1 ? 1 : 0);
-  memset(&jl, 0, sizeof(jl));
+  jlay_init(&jl, fl.count, indent, has_prefix, pretty);
   for (i = 0; i < fl.count; i++) {
-    buf_t eb;
     int cm = 0;
-    memset(&eb, 0, sizeof(eb));
-    if (quote_json_string(&eb, fl.items[i].name, strlen(fl.items[i].name)) ||
-        buf_str(&eb, pretty ? ": " : ":") ||
-        encode_json_field_item(&eb, d, &fl.items[i], sub_indent, &cm, pretty,
+    if (jlay_open(b, &jl)) {
+      jlay_free(&jl);
+      free_flat_json_list(&fl);
+      return -1;
+    }
+    if (quote_json_string(b, fl.items[i].name, strlen(fl.items[i].name)) ||
+        buf_str(b, pretty ? ": " : ":") ||
+        encode_json_field_item(b, d, &fl.items[i], sub_indent, &cm, pretty,
                                depth) ||
-        add_json_item(&jl, eb.data, eb.n, cm)) {
-      free(eb.data);
-      free_json_list(&jl);
+        jlay_close(b, &jl, cm)) {
+      jlay_free(&jl);
       free_flat_json_list(&fl);
       return -1;
     }
   }
   free_flat_json_list(&fl);
-  if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-    free_json_list(&jl);
+  if (jlay_finish(b, &jl, multiline)) {
+    jlay_free(&jl);
     return -1;
   }
-  free_json_list(&jl);
+  jlay_free(&jl);
   return buf_ch(b, '}');
 }
 /* JsonCodec::loadAnnotatedHandler stores a null handler, then reads fields.
