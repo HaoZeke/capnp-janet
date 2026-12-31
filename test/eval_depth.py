@@ -97,6 +97,41 @@ FLAT_WRAP_SHA256 = {
 }
 
 
+# sha256 of `capnp convert json:binary` 1.6.1 output on {"x": 5} with
+# 1000 flattened Wrap(T), also under a 256 MiB RLIMIT_AS.
+FLAT_WRAP_1000_SHA256 = (
+    "436fd0570e052436f094a38dd8ae29a6b6d99cee5a7ee3e62798aec20c6df56d")
+
+
+def nest_input(json, via_list, n):
+    """n nested braces, brackets or parentheses around the last N."""
+    if json:
+        if via_list:
+            k = n // 2 - 1
+            return ('{"l": [' * k + '{"v": 1}' + ']}' * k + "\n").encode()
+        return ('{"c": ' * (n - 1) + '{"v": 1}' + "}" * (n - 1) +
+                "\n").encode()
+    if via_list:
+        k = n // 2 - 1
+        return ("(l = [" * k + "(v = 1)" + "])" * k + "\n").encode()
+    return ("(c = " * (n - 1) + "(v = 1)" + ")" * (n - 1) + "\n").encode()
+
+
+# sha256 of `capnp convert json:binary` and `capnp convert text:binary`
+# 1.6.1 output on nest_input(); the list chains build the same message.
+# 64 parentheses differ from 1.6.1 on the base too, so text stops at 63.
+NEST_SHA256 = {
+    (True, False, 64):
+        "745cf8c8b1a1e44d2dc1008b81df1339485ba60e8e0281441a6eb0d21233dae8",
+    (True, True, 64):
+        "59d4a8c15ea4c9132a31c8eedb2bc4a6e76ac9387fbe46a2e05f5d8d087331bf",
+    (False, False, 63):
+        "736a6054a46f74a6b2a6607ee5bd469c524e18bfe0326b589d37e5ba02b8d40c",
+    (False, True, 64):
+        "59d4a8c15ea4c9132a31c8eedb2bc4a6e76ac9387fbe46a2e05f5d8d087331bf",
+}
+
+
 def limit_stack(kib):
     def f():
         resource.setrlimit(resource.RLIMIT_STACK, (kib * 1024, kib * 1024))
@@ -107,6 +142,91 @@ def limit_vm(kib):
     def f():
         resource.setrlimit(resource.RLIMIT_AS, (kib * 1024, kib * 1024))
     return f
+
+
+def limit_res(res, kib):
+    def f():
+        resource.setrlimit(res, (kib * 1024, kib * 1024))
+    return f
+
+
+# sha256 of `capnp convert json:binary` and `capnp convert text:binary`
+# 1.6.1 output on 1 N holding a list of 300000 N, from big_input(); both
+# write 7200064 bytes.
+FLAT_300K_SHA256 = (
+    "ac845bfa2564dc75463f88a9ad5d5aaf3859be0e91f5c987dabdae2674e94481")
+
+
+def big_input(json):
+    if json:
+        return (b'{"v": 1, "l": [' + b",".join([b'{"v": 1}'] * 300000) +
+                b"]}\n")
+    return b"(v = 1, l = [" + b", ".join([b"(v = 1)"] * 300000) + b"])\n"
+
+
+def elf_machine(path):
+    with open(path, "rb") as f:
+        head = f.read(20)
+    if head[:4] != b"\x7fELF":
+        return None
+    return struct.unpack(">H" if head[5] == 2 else "<H", head[18:20])[0]
+
+
+def tiny_runs(ev, res, kib):
+    rc, out, err = run("", [ev, "convert", "binary:binary", SCHEMA, "N"],
+                       frame([sp(0, 1, 2), 1, 0, 0]), limit_res(res, kib))
+    return rc == 0
+
+
+def bounded_limit(ev, res, kib):
+    """The limit in KiB that tests capnp-eval as kib KiB would natively.
+
+    Returns (limit, None), or (None, why) when no limit says anything
+    about capnp-eval here. AddressSanitizer maps terabytes of shadow
+    memory at startup, which counts against RLIMIT_AS and RLIMIT_DATA.
+    macOS accepts RLIMIT_AS without enforcing it. A user-mode emulator
+    runs capnp-eval inside its own process, so the limit also covers the
+    emulator's own mappings; the smallest limit under which the emulator
+    converts 1 small binary message, which needs no thread stack, is added
+    to kib.
+    """
+    with open(ev, "rb") as f:
+        if b"__asan_init" in f.read():
+            return None, ("AddressSanitizer maps more address space than "
+                          "any limit this test can set")
+    name = "RLIMIT_AS" if res == resource.RLIMIT_AS else "RLIMIT_DATA"
+    probe = ("import resource, sys\n"
+             "try:\n"
+             "    resource.setrlimit(%d, (%d, %d))\n"
+             "except (OSError, ValueError):\n"
+             "    sys.exit(4)\n"
+             "try:\n"
+             "    b = bytearray(%d)\n"
+             "except MemoryError:\n"
+             "    sys.exit(3)\n" % (res, kib * 1024, kib * 1024,
+                                    2 * kib * 1024))
+    rc = subprocess.run([sys.executable, "-c", probe]).returncode
+    if rc == 4:
+        return None, "%s cannot be set here" % name
+    if rc != 3:
+        return None, "%s is not enforced here" % name
+    host = elf_machine(sys.executable)
+    guest = elf_machine(ev)
+    if host is None or guest is None or host == guest:
+        return kib, None
+    lo, hi = 0, 8 * 1024 * 1024
+    if not tiny_runs(ev, res, hi):
+        return None, ("capnp-eval runs under an emulator that needs more "
+                      "than %d KiB of %s" % (hi, name))
+    while hi - lo > 1024:
+        mid = (lo + hi) // 2
+        if tiny_runs(ev, res, mid):
+            hi = mid
+        else:
+            lo = mid
+    print("note %s for capnp-eval under an emulator: %d KiB plus the %d KiB "
+          "it needs for 1 small message" % (name, kib, hi))
+    return kib + hi, None
 
 
 failures = 0
@@ -172,6 +292,57 @@ def main():
                   rc == 0 and hashlib.sha256(out).hexdigest() == want and
                   err == "", err[:200])
 
+        # The message is 1002 levels deep, and its stack is sized from that
+        # depth after decoding, within a quarter of the limit.
+        path = os.path.join(tmp, "wrap1000.capnp")
+        with open(path, "w") as f:
+            f.write(flat_wrap_schema(1000))
+        lim, why = bounded_limit(ev, resource.RLIMIT_AS, 256 * 1024)
+        if why:
+            print("skip flat-wrap-1000-json-vm-256m (%s)" % why)
+        else:
+            rc, out, err = run("", [ev, "convert", "-I" + inc, "json:binary",
+                                    path, "Root"], b'{"x": 5}',
+                               limit_res(resource.RLIMIT_AS, lim))
+            check("flat-wrap-1000-json-vm-256m",
+                  rc == 0 and err == "" and
+                  hashlib.sha256(out).hexdigest() == FLAT_WRAP_1000_SHA256,
+                  "rc=%d %s" % (rc, err[:200]))
+
+        # Binary input sizes its stack from the input length, which passes
+        # 1002 levels here, so the stack takes its full share of the limit.
+        # 1.6.1 converts the message to {"x": 5} under either limit.
+        rc, msg1000, err = run("", [ev, "convert", "-I" + inc, "json:binary",
+                                    path, "Root"], b'{"x": 5}')
+        check("flat-wrap-1000-binary-input",
+              rc == 0 and
+              hashlib.sha256(msg1000).hexdigest() == FLAT_WRAP_1000_SHA256,
+              "rc=%d %s" % (rc, err[:200]))
+        for name, res in (
+                ("flat-wrap-1000-binary-json-vm-256m", resource.RLIMIT_AS),
+                ("flat-wrap-1000-binary-json-data-256m",
+                 resource.RLIMIT_DATA)):
+            lim, why = bounded_limit(ev, res, 256 * 1024)
+            if why:
+                print("skip %s (%s)" % (name, why))
+                continue
+            rc, out, err = run("", [ev, "convert", "-I" + inc, "binary:json",
+                                    path, "Root"], msg1000,
+                               limit_res(res, lim))
+            check(name, rc == 0 and err == "" and out == b'{"x": 5}\n',
+                  "rc=%d %s" % (rc, err[:200]))
+
+    # Text and JSON decode no more levels than their parsers allow, which
+    # sizes the decode stack whatever the input length.
+    for (json, via_list, n), want in sorted(NEST_SHA256.items()):
+        fmt = "json:binary" if json else "text:binary"
+        rc, out, err = run("", [ev, "convert", fmt, SCHEMA, "N"],
+                           nest_input(json, via_list, n))
+        check("nest-%s-%s-%d" % ("json" if json else "text",
+                                 "list" if via_list else "struct", n),
+              rc == 0 and err == "" and
+              hashlib.sha256(out).hexdigest() == want, err[:200])
+
     # Without the address space for a stack that deep, the conversion
     # ends with the nesting error, or with the 1.6.1 out-of-memory line
     # when the heap runs out first, as under a user-mode emulator.
@@ -188,6 +359,26 @@ def main():
                "std::bad_alloc\n")
         check("deep-struct-50000-vm", rc == 1 and err in (BLOCK, oom),
               err[:200])
+
+    # Under a finite RLIMIT_AS or RLIMIT_DATA the conversion thread stack
+    # takes a part of the limit and leaves the heap enough for a message
+    # that capnp 1.6.1 converts under the same limit.
+    for name, json, res, kib in (
+            ("flat-json-300k-vm-256m", True, resource.RLIMIT_AS, 256 * 1024),
+            ("flat-json-300k-data-128m", True, resource.RLIMIT_DATA,
+             128 * 1024),
+            ("flat-text-300k-vm-384m", False, resource.RLIMIT_AS,
+             384 * 1024)):
+        lim, why = bounded_limit(ev, res, kib)
+        if why:
+            print("skip %s (%s)" % (name, why))
+            continue
+        fmt = "json:binary" if json else "text:binary"
+        rc, out, err = run("", [ev, "convert", fmt, SCHEMA, "N"],
+                           big_input(json), limit_res(res, lim))
+        check(name, rc == 0 and err == "" and len(out) == 7200064 and
+              hashlib.sha256(out).hexdigest() == FLAT_300K_SHA256,
+              "rc=%d len=%d %s" % (rc, len(out), err[:200]))
     return failures
 
 

@@ -3953,6 +3953,10 @@ void capnp_dyn_set_max_depth(int depth) {
   dyn_max_depth = depth < 1 ? 1 : depth;
 }
 
+int capnp_dyn_value_nest_limit(void) {
+  return JSON_MAX_DEPTH > TEXT_LEX_DEPTH ? JSON_MAX_DEPTH : TEXT_LEX_DEPTH;
+}
+
 void capnp_dyn_free(capnp_dyn_t *d) {
   uint32_t i;
   if (!d)

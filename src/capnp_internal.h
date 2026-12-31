@@ -125,6 +125,10 @@ CAPNP_JANET_HIDDEN int capnp_builder_init_list(const capnp_bptr_t *body,
  * JsonCodec has. */
 CAPNP_JANET_HIDDEN void capnp_dyn_set_max_depth(int depth);
 
+/* Parentheses, braces and brackets a text or JSON value may open before
+ * the decoders refuse it, which they check before building the value. */
+CAPNP_JANET_HIDDEN int capnp_dyn_value_nest_limit(void);
+
 /* Bytes the text and JSON encoders of this thread have appended to or
  * moved within their output buffers, for the linear-time test. Defined
  * only when capnp_dyn.c is built with CAPNP_DYN_COUNT_COPIES. */

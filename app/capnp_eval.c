@@ -1095,17 +1095,21 @@ typedef struct {
 
 static void use_alt_stack(void);
 
-static void *convert_thread(void *arg) {
-  convert_job_t *j = (convert_job_t *)arg;
-  use_alt_stack();
+static void drop_alt_stack(void) {
   stack_t off;
-  j->rc = convert_input(j->dyn, j->type_name, j->from_fmt, j->to_fmt,
-                        j->pretty, j->seg_words, j->quiet, j->in_buf,
-                        j->in_len);
   /* AddressSanitizer unmaps an alternate stack left at thread exit. */
   memset(&off, 0, sizeof(off));
   off.ss_flags = SS_DISABLE;
   sigaltstack(&off, NULL);
+}
+
+static void *convert_thread(void *arg) {
+  convert_job_t *j = (convert_job_t *)arg;
+  use_alt_stack();
+  j->rc = convert_input(j->dyn, j->type_name, j->from_fmt, j->to_fmt,
+                        j->pretty, j->seg_words, j->quiet, j->in_buf,
+                        j->in_len);
+  drop_alt_stack();
   return NULL;
 }
 
@@ -1113,6 +1117,7 @@ static void *convert_thread(void *arg) {
  * with room for sanitizer builds. */
 #define STACK_PER_LEVEL ((uint64_t)32 * 1024)
 #define STACK_BASE ((uint64_t)1024 * 1024)
+#define STACK_ALIGN ((uint64_t)64 * 1024)
 
 static int depth_for_stack(uint64_t stack, int want) {
   uint64_t d = stack > STACK_BASE ? (stack - STACK_BASE) / STACK_PER_LEVEL : 0;
@@ -1121,24 +1126,218 @@ static int depth_for_stack(uint64_t stack, int want) {
   return d < (uint64_t)want ? (int)d : want;
 }
 
+/* Largest stack to ask for. A thread stack counts against RLIMIT_AS, and
+ * since Linux 4.7 against RLIMIT_DATA too, so under a finite limit the
+ * stack takes at most 1 / @share of it and leaves the rest for the heap. */
+static uint64_t stack_ceiling(unsigned share) {
+  static const int res[] = {RLIMIT_AS, RLIMIT_DATA};
+  uint64_t ceiling = sizeof(size_t) < 8 ? (uint64_t)1 << 30 : (uint64_t)1 << 36;
+  struct rlimit rl;
+  size_t i;
+  for (i = 0; i < sizeof(res) / sizeof(res[0]); i++) {
+    uint64_t cap;
+    if (getrlimit(res[i], &rl) != 0 || rl.rlim_cur == RLIM_INFINITY)
+      continue;
+    cap = (uint64_t)rl.rlim_cur / share;
+    if (cap < 2 * STACK_BASE)
+      cap = 2 * STACK_BASE;
+    if (ceiling > cap)
+      ceiling = cap;
+  }
+  return ceiling;
+}
+
+/* Runs @fn on a thread whose stack holds @want levels, from @lowest to
+ * @ceiling bytes, halving while the thread cannot start, and sets
+ * depth_cap to the levels that stack holds. Returns 0 once @fn has run.
+ * macOS takes only a multiple of the page size, so each size is rounded
+ * down to 64 KiB. */
+static int run_on_thread(int want, uint64_t lowest, uint64_t ceiling,
+                         void *(*fn)(void *), void *arg) {
+  uint64_t stack = STACK_BASE + (uint64_t)want * STACK_PER_LEVEL;
+  pthread_attr_t attr;
+  pthread_t th;
+  if (lowest < 2 * STACK_BASE)
+    lowest = 2 * STACK_BASE;
+  if (lowest > ceiling)
+    lowest = ceiling;
+  if (stack > ceiling)
+    stack = ceiling;
+  if (stack < lowest)
+    stack = lowest;
+  for (; stack >= 2 * STACK_BASE; stack /= 2) {
+    int rc;
+    stack &= ~(uint64_t)(STACK_ALIGN - 1);
+    if (pthread_attr_init(&attr) != 0)
+      break;
+    rc = pthread_attr_setstacksize(&attr, (size_t)stack);
+    if (rc == 0) {
+      depth_cap = depth_for_stack(stack, want);
+      rc = pthread_create(&th, &attr, fn, arg);
+    }
+    pthread_attr_destroy(&attr);
+    if (rc == 0) {
+      pthread_join(th, NULL);
+      return 0;
+    }
+  }
+  return -1;
+}
+
+/* Levels the deepest pointer path of @m takes, as the reader counts them,
+ * plus 2. A message built from text or JSON shares no pointer, so the walk
+ * reads each pointer word once; past that many reads it returns INT_MAX. */
+static int built_depth(const capnp_message_t *m) {
+  typedef struct {
+    capnp_ptr_t p;
+    uint32_t next;
+  } walk_fr_t;
+  capnp_message_t view;
+  capnp_ptr_t c;
+  walk_fr_t *st;
+  size_t sp = 1, cap = 64;
+  uint64_t budget = 2, top;
+  int least, out = INT_MAX;
+  uint32_t i;
+  view = *m;
+  view.owned = NULL;
+  view.ready = 0;
+  view.depth_limit = INT_MAX;
+  view.traversal_left = UINT64_MAX;
+  for (i = 0; i < view.nsegs; i++)
+    budget += view.segs[i].words;
+  if (capnp_root(&view, &c) != CAPNP_OK ||
+      (c.kind != CAPNP_PK_STRUCT && c.kind != CAPNP_PK_LIST))
+    return 2;
+  st = (walk_fr_t *)malloc(cap * sizeof(*st));
+  if (!st)
+    return INT_MAX;
+  st[0].p = c;
+  st[0].next = 0;
+  top = (uint64_t)c.depth_left;
+  least = c.depth_left;
+  while (sp > 0) {
+    const capnp_ptr_t *p = &st[sp - 1].p;
+    uint32_t n = 0;
+    int rc;
+    if (p->kind == CAPNP_PK_STRUCT)
+      n = p->pwords;
+    else if (p->esize == CAPNP_SZ_PTR || p->esize == CAPNP_SZ_COMPOSITE)
+      n = p->count;
+    if (st[sp - 1].next >= n) {
+      sp--;
+      continue;
+    }
+    if (budget-- == 0)
+      goto done;
+    i = st[sp - 1].next++;
+    if (p->kind == CAPNP_PK_STRUCT)
+      rc = capnp_getp(p, (uint16_t)i, &c);
+    else if (p->esize == CAPNP_SZ_COMPOSITE)
+      rc = capnp_list_get_struct(p, i, &c);
+    else
+      rc = capnp_list_getp(p, i, &c);
+    if (rc != CAPNP_OK ||
+        (c.kind != CAPNP_PK_STRUCT && c.kind != CAPNP_PK_LIST))
+      continue;
+    if (c.depth_left < least)
+      least = c.depth_left;
+    if (sp == cap) {
+      walk_fr_t *ns;
+      if (cap > SIZE_MAX / 2 / sizeof(*st))
+        goto done;
+      ns = (walk_fr_t *)realloc(st, 2 * cap * sizeof(*st));
+      if (!ns)
+        goto done;
+      st = ns;
+      cap *= 2;
+    }
+    st[sp].p = c;
+    st[sp].next = 0;
+    sp++;
+  }
+  top -= (uint64_t)least;
+  out = top < (uint64_t)INT_MAX - 3 ? (int)top + 3 : INT_MAX;
+done:
+  free(st);
+  return out;
+}
+
+typedef struct {
+  capnp_dyn_t *dyn;
+  const char *type_name;
+  capnp_message_t *m;
+  int to_fmt, pretty, rc;
+  size_t seg_words;
+  conv_err_t *e;
+} built_job_t;
+
+static void *built_thread(void *arg) {
+  built_job_t *j = (built_job_t *)arg;
+  use_alt_stack();
+  capnp_dyn_set_max_depth(depth_cap);
+  lift_limits(j->m);
+  j->rc = convert_message(j->dyn, j->type_name, j->m, j->to_fmt, j->pretty,
+                          j->seg_words, j->e);
+  drop_alt_stack();
+  return NULL;
+}
+
+/* A message built from JSON can nest deeper than its input is long,
+ * through $Json.flatten. When it takes more levels than depth_cap, it
+ * converts on a thread with a stack for its depth, which takes at most a
+ * quarter of a finite address space or data limit. */
+static int convert_built(capnp_dyn_t *dyn, const char *type_name,
+                         capnp_message_t *m, int to_fmt, int pretty,
+                         size_t seg_words, conv_err_t *e) {
+  built_job_t j;
+  uint64_t words = 2;
+  uint32_t i;
+  int saved = depth_cap, need = 0;
+  for (i = 0; i < m->nsegs && words <= (uint64_t)depth_cap; i++)
+    words += m->segs[i].words;
+  if (words > (uint64_t)depth_cap)
+    need = built_depth(m);
+  if (need > depth_cap) {
+    j.dyn = dyn;
+    j.type_name = type_name;
+    j.m = m;
+    j.to_fmt = to_fmt;
+    j.pretty = pretty;
+    j.seg_words = seg_words;
+    j.e = e;
+    j.rc = 1;
+    if (run_on_thread(need, 0, stack_ceiling(4), built_thread, &j) == 0) {
+      depth_cap = saved;
+      capnp_dyn_set_max_depth(saved);
+      return j.rc;
+    }
+    depth_cap = saved;
+  }
+  lift_limits(m);
+  return convert_message(dyn, type_name, m, to_fmt, pretty, seg_words, e);
+}
+
 /* `capnp` reads a message with no nesting limit, so a cycle or deep
  * enough nesting overflows its stack (capnp 1.6.1 ends with signal 11
  * on a message whose pointer refers back to its own struct). The
  * conversion runs on a thread with a stack for depth_cap levels, and
  * reports a nesting error when a limit is reached. A binary message
  * without a cycle nests no deeper than its input is long, because each
- * nonzero pointer word takes at least 1 input byte. A message built from
- * text or JSON can nest deeper than its input, through $Json.flatten,
- * so that input gets the largest stack the process can create. */
+ * nonzero pointer word takes at least 1 input byte. Text and JSON input
+ * open a parenthesis, brace or bracket for each level they decode, up to
+ * capnp_dyn_value_nest_limit, and convert_built sizes the stack for a
+ * message they build. Under a finite RLIMIT_AS or RLIMIT_DATA the stack
+ * takes at most 1/4 of it, as in convert_built. A binary flat-wrap-1000
+ * message nests 1002 levels and needs more than 32 MiB, 1/8 of the
+ * 256 MiB limit under which 1.6.1 converts it. */
 static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                        int from_fmt, int to_fmt, int pretty, size_t seg_words,
                        int quiet) {
   convert_job_t j;
   struct rlimit rl;
-  uint64_t lowest = 8u * 1024 * 1024, stack, ceiling;
+  uint64_t lowest = 8u * 1024 * 1024, stack;
   int want;
-  pthread_attr_t attr;
-  pthread_t th;
   memset(&j, 0, sizeof(j));
   j.in_buf = read_all(stdin, &j.in_len);
   if (!j.in_buf)
@@ -1150,37 +1349,20 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
   j.pretty = pretty;
   j.seg_words = seg_words;
   j.quiet = quiet;
-  want = j.in_len < (size_t)INT_MAX - 2 && from_fmt != FMT_TEXT &&
-                 from_fmt != FMT_JSON
-             ? (int)j.in_len + 2
-             : INT_MAX;
-  if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY &&
-      (uint64_t)rl.rlim_cur > lowest)
-    lowest = (uint64_t)rl.rlim_cur;
-  ceiling = sizeof(size_t) < 8 ? (uint64_t)1 << 30 : (uint64_t)1 << 36;
-  stack = STACK_BASE + (uint64_t)want * STACK_PER_LEVEL;
-  if (stack > ceiling)
-    stack = ceiling;
-  if (stack < lowest)
-    stack = lowest;
-  for (; stack >= 2 * STACK_BASE; stack /= 2) {
-    int rc;
-    if (pthread_attr_init(&attr) != 0)
-      break;
-    rc = pthread_attr_setstacksize(&attr, (size_t)stack);
-    if (rc == 0) {
-      depth_cap = depth_for_stack(stack, want);
-      rc = pthread_create(&th, &attr, convert_thread, &j);
-    }
-    pthread_attr_destroy(&attr);
-    if (rc == 0) {
-      pthread_join(th, NULL);
-      return j.rc;
-    }
-  }
+  want = j.in_len < (size_t)INT_MAX - 2 ? (int)j.in_len + 2 : INT_MAX;
+  if ((from_fmt == FMT_TEXT || from_fmt == FMT_JSON) &&
+      want > 2 * capnp_dyn_value_nest_limit() + 2)
+    want = 2 * capnp_dyn_value_nest_limit() + 2;
   stack = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY
               ? (uint64_t)rl.rlim_cur
               : lowest;
+  if (stack > lowest)
+    lowest = stack;
+  /* The main thread's stack grows as it is used, where a thread stack
+   * takes all of its address space up front. */
+  if (depth_for_stack(stack, want) < want &&
+      run_on_thread(want, lowest, stack_ceiling(4), convert_thread, &j) == 0)
+    return j.rc;
   depth_cap = depth_for_stack(stack, want);
   return convert_input(dyn, type_name, from_fmt, to_fmt, pretty, seg_words,
                        quiet, j.in_buf, j.in_len);
@@ -1332,9 +1514,7 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
         return 1;
       }
       free(msg_bytes);
-      lift_limits(&m);
-      if (convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words,
-                          &e)) {
+      if (convert_built(dyn, type_name, &m, to_fmt, pretty, seg_words, &e)) {
         conv_abort(&e);
         capnp_message_free(&m);
         free(in_buf);
