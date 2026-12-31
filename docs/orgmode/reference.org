@@ -540,14 +540,15 @@ A Json.Value field passes the caller's depth.
 63 nested arrays in that field decode.
 64 nested arrays are a parse error, as in C++ 1.6.1.
 A flattened group, struct, or union arm adds 0 steps.
-The type of a flattened field is read at a schema nesting limit of 512.
-127 flattened =Wrap(T)= structs load.
-128 report =nestingLimit > 0=, and Cap'n Proto 1.6.1 loads them.
+The type and brand of a field are read at a schema nesting limit of 1
+level per pointer word of the schema request, and at least 512.
+A chain of 1000 flattened =Wrap(T)= structs loads, as in Cap'n Proto 1.6.1.
 A generic struct whose field adds 1 binding to its own type has no last
 JSON handler. =struct Grow(T) { next @0 :Grow(Box(T)); }= is that shape.
 JSON encode and decode return =CAPNP_ERR_KIND= for it. The error text
-starts with =too many generic type bindings for JSON=. The walk reads up to
-32768 type bindings, and 1 field type copies up to 32768.
+starts with =too many generic type bindings for JSON=. The type reads and
+handlers of 1 walk share a budget of 32768 plus 1 per pointer word of the
+schema request.
 64 empty JSON objects decode, and 65 fail. A chain of 64 empty
 objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
 =CAPNP_ERR_KIND=. The error is a parse error. The error text is
@@ -595,8 +596,7 @@ groups decodes. A leaf inside 64 groups is a parse error.
   - =name.field[index].nested=, a path into a struct or list constant
 
   =Outer.name= names a constant declared inside =Outer=. A bare name
-  finds a nested constant only when no constant at file scope has that
-  name.
+  matches a declaration at file scope only.
 - =capnp_dyn_eval_ex= :: =int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json, int pretty, char **out, size_t *len)=.
   =json= selects JSON. =pretty= keeps indentation. Eval JSON ignores
   JSON-name annotations.
