@@ -358,3 +358,5 @@ These differences stay because the C++ 1.6.1 behavior is a crash, undefined beha
   1.6.1 has no limit of its own, and =capnp convert= from source overflows an 8 MiB stack at about 1382 levels.
 - Schemas that =capnp compile= rejects.
   =capnp-eval= reads the schema through =capnp compile=, so a schema file with an error in the named node fails where =capnp= 1.6.1 prints the error and still evaluates the node, such as a const with a type error printed as =0=.
+  1.6.1 loads a field type only when a message reaches the field, so it can exit 0 on a message that never touches a field whose type has an error, where =capnp-eval= exits 1.
+  =capnp-eval= never exits 0 where 1.6.1 exits 1: a sweep of 303647 cases with errors placed in 18 kinds of statement checked this, and =test_eval.sh= keeps 19 of them.
