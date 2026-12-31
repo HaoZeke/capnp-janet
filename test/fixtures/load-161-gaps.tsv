@@ -1,7 +1,4 @@
 # Open differences from load-161.tsv: <path>\t<capnp_dyn_init_ex description>.
-# 1.6.1 loads an annotation value nested past 20 levels. This library
-# rejects it, so the whole request fails.
-schema-parity/ann-nest21.bin	expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
 # 1.6.1 rejects these 2 damaged requests, and this library loads them.
 schema-crafted/damage-non-struct-pointer.bin	ok
 schema-crafted/damage-unreachable-branch.bin	ok

@@ -59,8 +59,8 @@ enum {
 /* List levels of 1 type, and the nest of 1 type parsed from text.
  * A Wrap chain is not bounded here.
  * JSON_MAX_DEPTH stays 64.
- * A value inside a schema node keeps the reader limit of 64, so
- * ann-nest21 reports nestingLimit > 0.
+ * A value inside a schema node is walked to the schema depth, as 1.6.1
+ * SchemaLoader does with a nesting limit of 1 << 30.
  * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
 /* JsonCodec's default maxNestingDepth. */

@@ -1233,11 +1233,12 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                  depth, 1, role);
 }
 /* Pointer pindex of a frame in role. *deep is 1 when that pointer holds a
- * Type or a Brand. The return is the role of the child.
+ * Type, a Brand or a Value. The return is the role of the child.
  * Node: 2 annotations, 3 fields, enumerants, methods, or the const and
- * annotation type, 4 superclasses. Field: 1 annotations, 2 type.
- * Method: 1 annotations, 2 param brand, 3 result brand.
- * Superclass: 0 brand. Annotation: 1 brand. Enumerant: 1 annotations. */
+ * annotation type, 4 superclasses or the const value. Field: 1
+ * annotations, 2 type, 3 default value. Method: 1 annotations, 2 param
+ * brand, 3 result brand. Superclass: 0 brand. Annotation: 0 value,
+ * 1 brand. Enumerant: 1 annotations. */
 static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
                          int *deep) {
   *deep = 0;
@@ -1258,6 +1259,7 @@ static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
     }
     if (pindex == 4 && which == 3)
       return PAD_ROLE_SUPERS;
+    *deep = pindex == 4 && which == 4;
     return 0;
   case PAD_ROLE_FIELDS:
   case PAD_ROLE_METHODS:
@@ -1265,14 +1267,14 @@ static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
     if (pindex == 1)
       return PAD_ROLE_ANNS;
     if ((pindex == 2 && role != PAD_ROLE_ENUMS) ||
-        (pindex == 3 && role == PAD_ROLE_METHODS))
+        (pindex == 3 && role != PAD_ROLE_ENUMS))
       *deep = 1;
     return 0;
   case PAD_ROLE_SUPERS:
     *deep = pindex == 0;
     return 0;
   case PAD_ROLE_ANNS:
-    *deep = pindex == 1;
+    *deep = pindex <= 1;
     return 0;
   default:
     return 0;
