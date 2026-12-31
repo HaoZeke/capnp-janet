@@ -132,6 +132,7 @@ reStructuredText:
   title = {{capnp-janet: native Cap'n Proto runtime and schema compiler plugin for Janet and C}},
   year = {2026},
   version = {0.3.5},
+  doi = {10.5281/zenodo.25823194},
   url = {https://capnp-janet.rgoswami.me},
   license = {MIT},
 }

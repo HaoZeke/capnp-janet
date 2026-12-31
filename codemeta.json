@@ -4,6 +4,7 @@
   "name": "capnp-janet",
   "description": "Native Cap'n Proto serialization runtime for Janet plus a standalone C library embedders can link without the Janet VM, with packed and canonical codecs, dynamic reflection, capnpc-janet schema compiler plugin, and RPC support.",
   "version": "0.3.5",
+  "identifier": "https://doi.org/10.5281/zenodo.25823194",
   "license": "https://spdx.org/licenses/MIT",
   "url": "https://capnp-janet.rgoswami.me/",
   "codeRepository": "https://github.com/HaoZeke/capnp-janet",
