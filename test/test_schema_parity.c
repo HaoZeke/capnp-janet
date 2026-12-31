@@ -1953,6 +1953,42 @@ static void check_void_charge(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* SchemaLoader 1.6.1 over super-void8388598 read with
+ * traversalLimitInWords 8388608 fails with the traversal limit, and at
+ * 8388609 or 1 << 30 it loads. */
+static void check_init_limit(const char *dir) {
+  static const struct {
+    uint64_t words;
+    int rc;
+  } rows[] = {
+      {8388608u, CAPNP_ERR_SCHEMA},
+      {8388609u, CAPNP_OK},
+      {1ull << 30, CAPNP_OK},
+  };
+  char path[512], label[64], err[512];
+  uint8_t *buf = NULL;
+  size_t n = 0, i;
+  join_path(path, sizeof(path), dir, "super-void8388598.bin");
+  if (read_file(path, &buf, &n)) {
+    fail("init-limit", "unreadable");
+    return;
+  }
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    capnp_dyn_t *d = NULL;
+    int rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, err, sizeof(err));
+    snprintf(label, sizeof(label), "init-limit %llu",
+             (unsigned long long)rows[i].words);
+    if (rc != rows[i].rc || (rc == CAPNP_OK) != (d != NULL))
+      fail(label, err[0] ? err : "wrong result");
+    else if (rc == CAPNP_ERR_SCHEMA &&
+             strcmp(err, "Exceeded message traversal limit.  See "
+                         "capnp::ReaderOptions.") != 0)
+      fail(label, err);
+    capnp_dyn_free(d);
+  }
+  free(buf);
+}
+
 /* The smallest traversal limit at which SchemaLoader 1.6.1 over a
  * FlatArrayMessageReader loads every node. In g1, g2 and wide a group
  * loads before its scope, so the scope is copied again at its own size
@@ -2111,6 +2147,7 @@ int main(int argc, char **argv) {
   check_comp_slack(dir);
   check_zcomp_words(dir);
   check_brand_rss(dir);
+  check_init_limit(dir);
   check_exact_limits(dir);
   check_enum_zero_size(dir);
   check_unreached_segment(dir);
