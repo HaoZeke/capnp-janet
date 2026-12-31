@@ -323,6 +323,29 @@ test_list_depth = executable(
 )
 test('list_depth', test_list_depth)
 
+# Builds its own capnp_dyn.c with the copy count compiled in.
+test_encode_linear = executable(
+  'test_encode_linear',
+  'test/test_encode_linear.c',
+  'src/capnp_dyn.c',
+  objects: capnp_janet_lib.extract_objects(
+    'src/capnp_message.c',
+    'src/capnp_builder.c',
+    'src/capnp_packed.c',
+    'src/capnp_canonical.c',
+    'src/capnp_rpc.c',
+    'src/capnp_transport.c',
+    'src/capnp_elem.c',
+    'src/capnp_view.c',
+  ),
+  c_args: capnp_janet_consumer_args + [
+    '-DCAPNP_JANET_BUILDING',
+    '-DCAPNP_DYN_COUNT_COPIES',
+  ],
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads, libdl],
+)
+
 # Linked from the objects so the poisoned-message case can reach the
 # hidden capnp_poison_msg and capnp_poison_read.
 test_list_access_diff = executable(
@@ -676,6 +699,16 @@ if bash.found()
     bash,
     args: [meson.project_source_root() / 'test/test_cli_161.sh'],
     depends: [capnp_eval],
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
+    'encode_linear',
+    bash,
+    args: [meson.project_source_root() / 'test/test_encode_linear.sh'],
+    depends: [test_encode_linear],
     workdir: meson.project_source_root(),
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),

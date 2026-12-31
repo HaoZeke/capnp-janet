@@ -254,6 +254,17 @@ _Static_assert(sizeof(struct capnp_dyn) ==
  * thread: two encoders must not share it. */
 static _Thread_local int encode_oom;
 
+/* Bytes the encoders have appended or moved within an output buffer.
+ * Only the linear-time test compiles the count in. */
+#ifdef CAPNP_DYN_COUNT_COPIES
+static _Thread_local uint64_t encode_bytes_copied;
+
+uint64_t capnp_dyn_encode_bytes_copied(void) { return encode_bytes_copied; }
+#define COUNT_COPIED(n) (encode_bytes_copied += (n))
+#else
+#define COUNT_COPIED(n) ((void)0)
+#endif
+
 static int buf_add(buf_t *b, const char *s, size_t n) {
   if (b->n + n + 1 > b->cap) {
     size_t c = b->cap ? b->cap * 2u : 128u;
@@ -270,6 +281,7 @@ static int buf_add(buf_t *b, const char *s, size_t n) {
   }
   if (n)
     memcpy(b->data + b->n, s, n);
+  COUNT_COPIED(n);
   b->n += n;
   b->data[b->n] = 0;
   return 0;
@@ -4451,117 +4463,153 @@ static int encode_hex(buf_t *b, const uint8_t *data, size_t len) {
 
 enum { TMODE_BARE = 0, TMODE_PREFIXED = 1 };
 
+/* Pieces of a struct or list, written straight into the output buffer.
+ * prettyPrint puts them on 1 line when each is at most 24 bytes without
+ * a newline (and a record's total is at most 64), else 1 per line. Until
+ * that is known, each piece follows a gap the size of its multi-line
+ * separator, so the separators fill the gaps in place, or the short
+ * pieces move left over them. A piece is never copied once it is known
+ * to be long, so encoding is linear in the output size. */
+enum { TLAY_UNDECIDED = 0, TLAY_INLINE = 1, TLAY_MULTI = 2 };
+
 typedef struct {
-  char **items;
+  size_t *offs;
   size_t *lens;
   uint32_t count;
   uint32_t cap;
-} piece_list_t;
+  size_t cur;
+  size_t total;
+  int state;
+  int indent;
+  int mode;
+  int is_record;
+} tlay_t;
 
-static void free_pieces(piece_list_t *pl) {
-  uint32_t i;
-  for (i = 0; i < pl->count; i++)
-    free(pl->items[i]);
-  free(pl->items);
-  free(pl->lens);
-  memset(pl, 0, sizeof(*pl));
+static void tlay_init(tlay_t *t, int indent, int mode, int is_record) {
+  memset(t, 0, sizeof(*t));
+  t->state = indent == 0 ? TLAY_INLINE : TLAY_UNDECIDED;
+  t->indent = indent;
+  t->mode = mode;
+  t->is_record = is_record;
 }
 
-static int add_piece(piece_list_t *pl, char *s, size_t len) {
-  if (pl->count == pl->cap) {
-    uint32_t ncap;
-    char **ni;
-    size_t *nl;
-    if (pl->cap > UINT32_MAX / 2u)
-      return -1;
-    ncap = pl->cap ? pl->cap * 2u : 8u;
-#if SIZE_MAX <= UINT32_MAX
-    if ((size_t)ncap > SIZE_MAX / sizeof(char *) ||
-        (size_t)ncap > SIZE_MAX / sizeof(size_t))
-      return -1;
-#endif
-    ni = (char **)malloc((size_t)ncap * sizeof(char *));
-    nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-    if (!ni || !nl) {
-      free(ni);
-      free(nl);
-      encode_oom = 1;
-      return -1;
-    }
-    if (pl->count) {
-      memcpy(ni, pl->items, (size_t)pl->count * sizeof(char *));
-      memcpy(nl, pl->lens, (size_t)pl->count * sizeof(size_t));
-    }
-    free(pl->items);
-    free(pl->lens);
-    pl->items = ni;
-    pl->lens = nl;
-    pl->cap = ncap;
+static void tlay_free(tlay_t *t) {
+  free(t->offs);
+  free(t->lens);
+  memset(t, 0, sizeof(*t));
+}
+
+static size_t tlay_sep_len(const tlay_t *t, uint32_t i) {
+  size_t ind = (size_t)t->indent * 2u;
+  if (i > 0)
+    return 2u + ind;
+  return t->mode == TMODE_BARE ? 1u : 1u + ind;
+}
+
+static void tlay_write_sep(const tlay_t *t, uint32_t i, char *at) {
+  size_t ind = (size_t)t->indent * 2u;
+  if (i > 0) {
+    at[0] = ',';
+    at[1] = '\n';
+    memset(at + 2, ' ', ind);
+  } else if (t->mode == TMODE_BARE) {
+    at[0] = ' ';
+  } else {
+    at[0] = '\n';
+    memset(at + 1, ' ', ind);
   }
-  pl->items[pl->count] = s;
-  pl->lens[pl->count] = len;
-  pl->count++;
+}
+
+static int buf_room(buf_t *b, size_t n) {
+  size_t i;
+  for (i = 0; i < n; i++) {
+    if (buf_ch(b, ' '))
+      return -1;
+  }
   return 0;
 }
 
-static int delimit_text(buf_t *b, const piece_list_t *pl, int indent, int mode,
-                        int is_record) {
+static int tlay_open(buf_t *b, tlay_t *t) {
+  if (t->state == TLAY_INLINE) {
+    if (t->count > 0 && buf_str(b, ", "))
+      return -1;
+  } else if (buf_room(b, tlay_sep_len(t, t->count))) {
+    return -1;
+  } else if (t->state == TLAY_MULTI) {
+    tlay_write_sep(t, t->count, b->data + b->n - tlay_sep_len(t, t->count));
+  }
+  t->cur = b->n;
+  return 0;
+}
+
+static int tlay_close(buf_t *b, tlay_t *t) {
+  size_t len = b->n - t->cur;
   uint32_t i;
-  int inline_ok = (indent == 0);
-  if (!inline_ok) {
-    size_t total = 0;
-    inline_ok = 1;
-    for (i = 0; i < pl->count; i++) {
-      if (pl->lens[i] > 24 || memchr(pl->items[i], '\n', pl->lens[i]) != NULL) {
-        inline_ok = 0;
-        break;
+  if (t->state == TLAY_UNDECIDED) {
+    if (t->count == t->cap) {
+      uint32_t ncap;
+      size_t *no, *nl;
+      if (t->cap > UINT32_MAX / 2u)
+        return -1;
+      ncap = t->cap ? t->cap * 2u : 8u;
+#if SIZE_MAX <= UINT32_MAX
+      if ((size_t)ncap > SIZE_MAX / sizeof(size_t))
+        return -1;
+#endif
+      no = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      if (!no || !nl) {
+        free(no);
+        free(nl);
+        encode_oom = 1;
+        return -1;
       }
-      if (is_record) {
-        total += pl->lens[i];
-        if (total > 64) {
-          inline_ok = 0;
-          break;
-        }
+      if (t->count) {
+        memcpy(no, t->offs, (size_t)t->count * sizeof(size_t));
+        memcpy(nl, t->lens, (size_t)t->count * sizeof(size_t));
       }
+      free(t->offs);
+      free(t->lens);
+      t->offs = no;
+      t->lens = nl;
+      t->cap = ncap;
+    }
+    t->offs[t->count] = t->cur;
+    t->lens[t->count] = len;
+    t->total += len;
+    if (len > 24 || memchr(b->data + t->cur, '\n', len) != NULL ||
+        (t->is_record && t->total > 64)) {
+      for (i = 0; i <= t->count; i++)
+        tlay_write_sep(t, i, b->data + t->offs[i] - tlay_sep_len(t, i));
+      t->state = TLAY_MULTI;
     }
   }
-  if (pl->count == 0)
+  t->count++;
+  return 0;
+}
+
+static int tlay_finish(buf_t *b, tlay_t *t) {
+  size_t w;
+  uint32_t i;
+  if (t->count == 0)
     return 0;
-  if (inline_ok) {
-    for (i = 0; i < pl->count; i++) {
-      if (i > 0 && buf_str(b, ", "))
-        return -1;
-      if (buf_add(b, pl->items[i], pl->lens[i]))
-        return -1;
-    }
+  if (t->state == TLAY_MULTI)
+    return buf_ch(b, ' ');
+  if (t->state == TLAY_INLINE)
     return 0;
-  }
-  if (mode == TMODE_BARE) {
-    if (buf_ch(b, ' '))
-      return -1;
-  } else {
-    int sp;
-    if (buf_ch(b, '\n'))
-      return -1;
-    for (sp = 0; sp < indent * 2; sp++) {
-      if (buf_ch(b, ' '))
-        return -1;
-    }
-  }
-  for (i = 0; i < pl->count; i++) {
+  w = t->offs[0] - tlay_sep_len(t, 0);
+  for (i = 0; i < t->count; i++) {
     if (i > 0) {
-      int sp;
-      if (buf_str(b, ",\n"))
-        return -1;
-      for (sp = 0; sp < indent * 2; sp++) {
-        if (buf_ch(b, ' '))
-          return -1;
-      }
+      memcpy(b->data + w, ", ", 2);
+      w += 2;
     }
-    if (buf_add(b, pl->items[i], pl->lens[i]))
-      return -1;
+    memmove(b->data + w, b->data + t->offs[i], t->lens[i]);
+    COUNT_COPIED(t->lens[i]);
+    w += t->lens[i];
   }
-  return buf_ch(b, ' ');
+  b->n = w;
+  b->data[w] = 0;
+  return 0;
 }
 
 /* First reader error met while encoding. A corrupt pointer reads as
@@ -4928,7 +4976,7 @@ static int encode_text_enum(buf_t *b, capnp_dyn_t *d, uint64_t enum_id,
 static int encode_text_list(buf_t *b, capnp_dyn_t *d,
                             const rtype_t *elem_rt, const capnp_ptr_t *list,
                             int indent, int mode, int depth) {
-  piece_list_t pl;
+  tlay_t pl;
   uint32_t i, n;
   int next_ind = indent ? indent + 1 : 0;
   if (depth > value_depth)
@@ -4937,101 +4985,91 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
     return -1;
   if (!list || list->kind != CAPNP_PK_LIST)
     return buf_ch(b, ']');
-  memset(&pl, 0, sizeof(pl));
+  tlay_init(&pl, indent, mode, 0);
   n = capnp_list_len(list);
   for (i = 0; i < n; i++) {
-    buf_t eb;
-    memset(&eb, 0, sizeof(eb));
+    if (tlay_open(b, &pl)) {
+      tlay_free(&pl);
+      return -1;
+    }
     if (elem_rt->list_depth > 0) {
       capnp_ptr_t sub;
       rtype_t inner = *elem_rt;
       inner.list_depth--;
       enc_list_ptr(list, i, &sub);
       enc_expect_list(&sub, &inner);
-      if (encode_text_list(&eb, d, &inner, &sub, next_ind, TMODE_BARE,
+      if (encode_text_list(b, d, &inner, &sub, next_ind, TMODE_BARE,
                            depth + 1)) {
-        free(eb.data);
-        free_pieces(&pl);
+        tlay_free(&pl);
         return -1;
       }
     } else {
       switch (elem_rt->which) {
       case TY_VOID:
-        if (buf_str(&eb, "void")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, "void")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_BOOL:
-        if (buf_str(&eb, capnp_list_get_bool(list, i, 0) ? "true" : "false")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, capnp_list_get_bool(list, i, 0) ? "true" : "false")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I8:
-        if (buf_fmt_i(&eb, (int8_t)capnp_list_get_u8(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int8_t)capnp_list_get_u8(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U8:
-        if (buf_fmt_u(&eb, capnp_list_get_u8(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u8(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I16:
-        if (buf_fmt_i(&eb, (int16_t)capnp_list_get_u16(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int16_t)capnp_list_get_u16(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U16:
-        if (buf_fmt_u(&eb, capnp_list_get_u16(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u16(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I32:
-        if (buf_fmt_i(&eb, (int32_t)capnp_list_get_u32(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int32_t)capnp_list_get_u32(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U32:
-        if (buf_fmt_u(&eb, capnp_list_get_u32(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u32(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I64:
-        if (buf_fmt_i(&eb, (int64_t)capnp_list_get_u64(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int64_t)capnp_list_get_u64(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U64:
-        if (buf_fmt_u(&eb, capnp_list_get_u64(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u64(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_F32: {
         char tmp[64];
         fmt_f32(capnp_list_get_f32(list, i, 0), tmp, sizeof(tmp));
-        if (buf_str(&eb, tmp)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, tmp)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -5039,18 +5077,16 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
       case TY_F64: {
         char tmp[64];
         fmt_f64(capnp_list_get_f64(list, i, 0), tmp, sizeof(tmp));
-        if (buf_str(&eb, tmp)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, tmp)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       }
       case TY_ENUM:
-        if (encode_text_enum(&eb, d, elem_rt->type_id,
+        if (encode_text_enum(b, d, elem_rt->type_id,
                              capnp_list_get_u16(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -5058,9 +5094,8 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         const char *t = "";
         size_t tn = 0;
         enc_list_text(list, i, &t, &tn);
-        if (quote_text_capnp(&eb, (const uint8_t *)t, tn, 0)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (quote_text_capnp(b, (const uint8_t *)t, tn, 0)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -5069,9 +5104,8 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         const uint8_t *p = NULL;
         size_t pn = 0;
         enc_list_data(list, i, &p, &pn);
-        if (quote_text_capnp(&eb, p, pn, 1)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (quote_text_capnp(b, p, pn, 1)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -5081,10 +5115,9 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         dyn_struct_t *es = find_struct_id(d, elem_rt->type_id);
         if (es)
           enc_list_struct(list, i, &el);
-        if (!es || encode_text_struct(&eb, d, es, &elem_rt->brand, &el,
+        if (!es || encode_text_struct(b, d, es, &elem_rt->brand, &el,
                                       next_ind, TMODE_BARE, depth + 1)) {
-          free(eb.data);
-          free_pieces(&pl);
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -5093,39 +5126,33 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         capnp_ptr_t c;
         enc_list_ptr(list, i, &c);
         enc_expect_cap(&c);
-        if (buf_str(&eb, "<external capability>")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, "<external capability>")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       }
       case TY_ANY:
-        if (buf_str(&eb, "<opaque pointer>")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, "<opaque pointer>")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       default:
-        free(eb.data);
-        free_pieces(&pl);
+        tlay_free(&pl);
         return -1;
       }
     }
-    if (!eb.data)
-      eb.data = (char *)calloc(1, 1);
-    if (!eb.data || add_piece(&pl, eb.data, eb.n)) {
-      free(eb.data);
-      free_pieces(&pl);
+    if (tlay_close(b, &pl)) {
+      tlay_free(&pl);
       return -1;
     }
   }
-  if (delimit_text(b, &pl, indent, mode, 0)) {
-    free_pieces(&pl);
+  if (tlay_finish(b, &pl)) {
+    tlay_free(&pl);
     return -1;
   }
-  free_pieces(&pl);
+  tlay_free(&pl);
   return buf_ch(b, ']');
 }
 
@@ -5266,7 +5293,7 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
                               const dyn_struct_t *st, const brand_env_t *env,
                               const capnp_ptr_t *s, int indent, int mode,
                               int depth) {
-  piece_list_t pl;
+  tlay_t pl;
   uint32_t i;
   uint16_t which = 0xffff;
   int next_ind = indent ? indent + 1 : 0;
@@ -5276,11 +5303,10 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
   s = as_struct(s, &empty);
   if (buf_ch(b, '('))
     return -1;
-  memset(&pl, 0, sizeof(pl));
+  tlay_init(&pl, indent, mode, 1);
   struct_which(s, st, &which);
   for (i = 0; i < st->nfields; i++) {
     const dyn_field_t *f = &st->fields[i];
-    buf_t fb;
     /* stringify.c++ asks `has` only of non-union fields and of an active
      * member with discriminant 0. */
     if (f->disc != 0xffff && st->disc_count) {
@@ -5291,24 +5317,18 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
     } else if (!field_has_wire(d, s, f, env, 1)) {
       continue;
     }
-    memset(&fb, 0, sizeof(fb));
-    if (buf_str(&fb, f->name) || buf_str(&fb, " = ") ||
-        encode_text_field_value(&fb, d, f, env, s, next_ind, depth)) {
-      free(fb.data);
-      free_pieces(&pl);
-      return -1;
-    }
-    if (add_piece(&pl, fb.data, fb.n)) {
-      free(fb.data);
-      free_pieces(&pl);
+    if (tlay_open(b, &pl) || buf_str(b, f->name) || buf_str(b, " = ") ||
+        encode_text_field_value(b, d, f, env, s, next_ind, depth) ||
+        tlay_close(b, &pl)) {
+      tlay_free(&pl);
       return -1;
     }
   }
-  if (delimit_text(b, &pl, indent, mode, 1)) {
-    free_pieces(&pl);
+  if (tlay_finish(b, &pl)) {
+    tlay_free(&pl);
     return -1;
   }
-  free_pieces(&pl);
+  tlay_free(&pl);
   return buf_ch(b, ')');
 }
 /* --- JSON encoder (JsonCodec + AnnotatedHandler + JsonValueHandler) --- */

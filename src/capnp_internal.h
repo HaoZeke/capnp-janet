@@ -125,6 +125,11 @@ CAPNP_JANET_HIDDEN int capnp_builder_init_list(const capnp_bptr_t *body,
  * JsonCodec has. */
 CAPNP_JANET_HIDDEN void capnp_dyn_set_max_depth(int depth);
 
+/* Bytes the text and JSON encoders of this thread have appended to or
+ * moved within their output buffers, for the linear-time test. Defined
+ * only when capnp_dyn.c is built with CAPNP_DYN_COUNT_COPIES. */
+CAPNP_JANET_HIDDEN uint64_t capnp_dyn_encode_bytes_copied(void);
+
 /* Text (@json 0) or JSON encoding that reads a corrupt pointer as its
  * default and goes on, as `capnp convert` does. *wire_err receives the
  * first reader error, or CAPNP_OK. Fails with CAPNP_ERR_IO when the walk
