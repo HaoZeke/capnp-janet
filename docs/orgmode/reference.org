@@ -958,6 +958,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/get-i8= :: =(capnp/get-i8 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-u16= :: =(capnp/get-u16 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-i16= :: =(capnp/get-i16 struct-ptr byte-offset &opt schema-default)=.
+  For =capnp/get-u8=, =capnp/get-i8=, =capnp/get-u16= and =capnp/get-i16=, a
+  =schema-default= outside the range of the field type panics with
+  =default out of range=.
 - =capnp/get-u32= :: =(capnp/get-u32 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-i32= :: =(capnp/get-i32 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-u64= :: =(capnp/get-u64 struct-ptr byte-offset &opt schema-default)=.
@@ -988,6 +991,7 @@ nil. An in-range index of a primitive list panics.
 - =capnp/list-len= :: =(capnp/list-len list-ptr)=.
 - =capnp/list-getp= :: =(capnp/list-getp list-ptr index)=.
 - =capnp/list-get-text= :: =(capnp/list-get-text list-ptr index)=.
+  A length above the Janet string limit panics, as for =capnp/get-text=.
 - =capnp/list-text-view= :: =(capnp/list-text-view list-ptr index)=. Borrowed
   element of =List(Text)=. A view of an aliased buffer stores an offset
   into that buffer, so growth of the buffer keeps the view readable.
@@ -1010,6 +1014,8 @@ nil. An in-range index of a primitive list panics.
 - =capnp/list-get-field-u8= :: =(capnp/list-get-field-u8 list index byte-offset &opt schema-default)=.
 - =capnp/list-get-field-i16= :: =(capnp/list-get-field-i16 list index byte-offset &opt schema-default)=.
 - =capnp/list-get-field-u16= :: =(capnp/list-get-field-u16 list index byte-offset &opt schema-default)=.
+  The =i8=, =u8=, =i16= and =u16= forms check =schema-default= as
+  =capnp/get-u8= does.
 - =capnp/list-get-field-i32= :: =(capnp/list-get-field-i32 list index byte-offset &opt schema-default)=.
 - =capnp/list-get-field-u32= :: =(capnp/list-get-field-u32 list index byte-offset &opt schema-default)=.
 - =capnp/list-get-field-i64= :: =(capnp/list-get-field-i64 list index byte-offset &opt schema-default)=.
@@ -1108,7 +1114,9 @@ nil. An in-range index of a primitive list panics.
   =[kind offset value]=. Other kinds are rejected. For =:text= the offset
   is a pointer index below =pwords=. An index above 65535 panics with
   =pointer index out of range=, and an index of =pwords= or more panics
-  with =pointer index exceeds the struct section=.
+  with =pointer index exceeds the struct section=. The offset must be a
+  32-bit integer, a =:u16= value 0 to 65535 and a =:u32= value 0 to
+  4294967295. Other values panic with =out of range=.
 - =capnp/rpc-connect= :: =(capnp/rpc-connect)=. A client vat. Outgoing
   frames queue until =capnp/rpc-flush=.
 - =capnp/rpc-flush= :: =(capnp/rpc-flush conn)=. Array of framed messages
@@ -1121,6 +1129,10 @@ nil. An in-range index of a primitive list panics.
   A later use of that struct panics with =capnp/builder: value is no longer valid=.
   This is =capnp_rpc_send_call=. Promise pipelining and capability arguments are
   =capnp_rpc_send_call_ex=. That call stays on the C vat.
+  =cap-id= and every =question-id= argument take 0 to 4294967295.
+  =method-id=, =data-words=, =pointer-words= and the =port= of
+  =capnp/rpc-listen-tcp= and =capnp/rpc-dial-tcp= are 0 to 65535. Other
+  values panic with =out of range=, here and in =capnp/rpc-stream-send=.
 - =capnp/rpc-answered?= :: =(capnp/rpc-answered? conn question-id)=.
 - =capnp/rpc-failed?= :: =(capnp/rpc-failed? conn question-id)=.
   Returns whether the question failed.
