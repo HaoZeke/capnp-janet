@@ -3356,6 +3356,141 @@ static int method_brand_bad(schema_walk_t *w, const capnp_ptr_t *m,
   return rc;
 }
 
+typedef struct {
+  capnp_ptr_t *v;
+  uint32_t n, cap;
+  int deep;
+} dep_stack_t;
+
+static int dep_push(dep_stack_t *s, const capnp_ptr_t *p) {
+  if (p->kind != CAPNP_PK_STRUCT)
+    return 0;
+  if (s->n == s->cap) {
+    uint32_t ncap = s->cap ? s->cap * 2u : 16u;
+    capnp_ptr_t *nv;
+    if (ncap < s->cap)
+      return -1;
+    nv = (capnp_ptr_t *)realloc(s->v, (size_t)ncap * sizeof(*nv));
+    if (!nv)
+      return -1;
+    s->v = nv;
+    s->cap = ncap;
+  }
+  s->v[s->n] = *p;
+  if (s->v[s->n].depth_left < s->deep)
+    s->v[s->n].depth_left = s->deep;
+  s->n++;
+  return 0;
+}
+
+/* Elements of a list with no pointer section name no type. */
+static uint32_t dep_list_len(const capnp_ptr_t *list) {
+  if (list->kind != CAPNP_PK_LIST ||
+      (list->esize != CAPNP_SZ_COMPOSITE && list->esize != CAPNP_SZ_PTR))
+    return 0;
+  return capnp_list_len(list);
+}
+
+/* The bound types of a brand. An inherit scope and an unbound binding
+ * name no type. */
+static int dep_push_brand(dep_stack_t *s, const capnp_ptr_t *brand) {
+  capnp_ptr_t scopes, scope, binds, bnd, typ;
+  uint32_t i, j, n, nb;
+  if (brand->kind != CAPNP_PK_STRUCT)
+    return 0;
+  if (capnp_getp(brand, 0, &scopes) != CAPNP_OK)
+    return 0;
+  n = dep_list_len(&scopes);
+  for (i = 0; i < n; i++) {
+    if (walk_list_struct(&scopes, i, &scope) != CAPNP_OK ||
+        scope.kind != CAPNP_PK_STRUCT || schema_u16(&scope, 8) != 0)
+      continue;
+    if (capnp_getp(&scope, 0, &binds) != CAPNP_OK)
+      continue;
+    nb = dep_list_len(&binds);
+    for (j = 0; j < nb; j++) {
+      if (walk_list_struct(&binds, j, &bnd) != CAPNP_OK ||
+          bnd.kind != CAPNP_PK_STRUCT || schema_u16(&bnd, 0) != 1)
+        continue;
+      if (capnp_getp(&bnd, 0, &typ) == CAPNP_OK && dep_push(s, &typ))
+        return -1;
+    }
+  }
+  return 0;
+}
+
+static int dep_push_at(dep_stack_t *s, const capnp_ptr_t *st, uint16_t idx,
+                       int brand) {
+  capnp_ptr_t p;
+  if (st->kind != CAPNP_PK_STRUCT || capnp_getp(st, idx, &p) != CAPNP_OK)
+    return 0;
+  return brand ? dep_push_brand(s, &p) : dep_push(s, &p);
+}
+
+/* makeBrandedDependencies runs on a node that passed validation. It
+ * reaches KJ_UNREACHABLE on a Type or an AnyPointer kind that
+ * schema.capnp does not name, in a slot or const type, or in a type bound
+ * by any brand those types, superclasses, and methods carry. */
+static int node_deps_bad(schema_walk_t *w, uint16_t which) {
+  dep_stack_t s;
+  free_read_t fr;
+  capnp_ptr_t list, el;
+  uint32_t i, n;
+  int rc = 0;
+  if (which != ND_STRUCT && which != ND_CONST && which != ND_IFACE)
+    return 0;
+  memset(&s, 0, sizeof(s));
+  s.deep = schema_deep(w->d);
+  free_read_begin(w->d, &fr);
+  if (which == ND_CONST) {
+    rc = dep_push_at(&s, w->node, 3, 0);
+  } else if (which == ND_STRUCT) {
+    if (capnp_getp(w->node, 3, &list) == CAPNP_OK) {
+      n = dep_list_len(&list);
+      for (i = 0; i < n && !rc; i++) {
+        if (walk_list_struct(&list, i, &el) == CAPNP_OK &&
+            el.kind == CAPNP_PK_STRUCT && schema_u16(&el, 8) == 0)
+          rc = dep_push_at(&s, &el, 2, 0);
+      }
+    }
+  } else {
+    if (capnp_getp(w->node, 4, &list) == CAPNP_OK) {
+      n = dep_list_len(&list);
+      for (i = 0; i < n && !rc; i++) {
+        if (walk_list_struct(&list, i, &el) == CAPNP_OK)
+          rc = dep_push_at(&s, &el, 0, 1);
+      }
+    }
+    if (!rc && capnp_getp(w->node, 3, &list) == CAPNP_OK) {
+      n = dep_list_len(&list);
+      for (i = 0; i < n && !rc; i++) {
+        if (walk_list_struct(&list, i, &el) != CAPNP_OK)
+          continue;
+        rc = dep_push_at(&s, &el, 2, 1);
+        if (!rc)
+          rc = dep_push_at(&s, &el, 3, 1);
+      }
+    }
+  }
+  while (!rc && s.n) {
+    capnp_ptr_t t = s.v[--s.n];
+    uint16_t tw = schema_u16(&t, 0);
+    if (tw > TY_ANY || (tw == TY_ANY && schema_u16(&t, 8) > 2)) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; Supposedly-unreachable branch "
+               "executed.");
+      rc = 1;
+    } else if (tw == TY_LIST) {
+      rc = dep_push_at(&s, &t, 0, 0);
+    } else if (tw == TY_STRUCT || tw == TY_ENUM || tw == TY_IFACE) {
+      rc = dep_push_at(&s, &t, 0, 1);
+    }
+  }
+  free_read_end(w->d, &fr);
+  free(s.v);
+  return rc;
+}
+
 /* Text of the fault the pointer reader recorded. totalSize's wording
  * wins where it throws before getList. */
 __attribute__((hot)) static void fault_text(schema_walk_t *w) {
@@ -3936,6 +4071,8 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       if (kept && which == ND_STRUCT) {
         dyn_struct_t *ks = find_struct_id(d, id);
         int kr = ks ? validate_field_kinds(&w, ks) : 0;
+        if (ks && !kr)
+          kr = node_deps_bad(&w, which);
         if (kr < 0) {
           rc = -1;
           goto done;
@@ -3971,6 +4108,13 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     if (!bad && prior_kind(&w, id, which, &prev) && prev != which) {
       kind_change(err, sizeof(err), prev, which);
       bad = 1;
+    }
+    if (!bad) {
+      bad = node_deps_bad(&w, which);
+      if (bad < 0) {
+        rc = -1;
+        goto done;
+      }
     }
     if (!bad) {
       if (aux_add(&w, id, which, i, 0)) {

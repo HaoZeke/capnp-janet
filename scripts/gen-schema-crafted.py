@@ -933,11 +933,17 @@ TY_IFACE, TY_ANY = 17, 18
 
 
 def odd_type(r, t, how):
-    # Fill Type struct t. "<kind>-<ptr>" is a struct, enum or interface
-    # type whose brand pointer is the not_struct ptr. "bind-<how>" is a
-    # struct type whose brand binds 1 type of how.
+    # Fill Type struct t. "tag" is a Type kind past anyPointer, "any" an
+    # AnyPointer kind past implicitMethodParameter. "<kind>-<ptr>" is a
+    # struct, enum or interface type whose brand pointer is the not_struct
+    # ptr. "bind-<how>" is a struct type whose brand binds 1 type of how.
     m = r.m
-    if how.startswith("bind-"):
+    if how == "tag":
+        m.put_at(t, 0, "H", 55)
+    elif how == "any":
+        m.put_at(t, 0, "H", TY_ANY)
+        m.put_at(t, 8, "H", 7)
+    elif how.startswith("bind-"):
         m.put_at(t, 0, "H", TY_STRUCT)
         m.put_at(t, 8, "Q", 0x7777)
         bind_brand(r, r.ptr(t, TYPE, 0), how[5:])
@@ -1078,6 +1084,20 @@ CASES = {
     "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
     "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),
     "generic-list-chain": generic_list_chain(3, 250),
+    # 1.6.1 builds the dependencies of a validated node and stops on a
+    # Type or AnyPointer kind it does not know. An annotation has none,
+    # and a field past group has neither type nor dependency.
+    "dep-field-tag": odd_slot(ND_STRUCT, "tag"),
+    "dep-field-list-tag": odd_slot(ND_STRUCT, "tag", lists=1),
+    "dep-field-any-kind": odd_slot(ND_STRUCT, "any"),
+    "dep-field-bind-tag": odd_slot(ND_STRUCT, "bind-tag"),
+    "dep-field-which2-tag": odd_slot(ND_STRUCT, "tag", which=2),
+    "dep-const-list-tag": odd_slot(ND_CONST, "tag", lists=1),
+    "dep-const-bind-any": odd_slot(ND_CONST, "bind-any"),
+    "dep-ann-tag": odd_slot(ND_ANN, "tag"),
+    "dep-super-bind-tag": iface_brand("super", "tag"),
+    "dep-param-bind-any": iface_brand("param", "any"),
+    "dep-result-bind-tag": iface_brand("result", "tag"),
     # validate(Type) reads the brand of a struct, enum or interface type.
     "brand-field-enum-eight-list": odd_slot(ND_STRUCT, "enum-eight"),
     "brand-field-list-struct-text": odd_slot(ND_STRUCT, "struct-text", lists=1),
