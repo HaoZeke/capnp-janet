@@ -169,6 +169,8 @@ schema-crafted/super-list-elem-text.bin	err	expected ref->kind() == WirePointer:
 schema-crafted/text-default-eight-list.bin	ok
 schema-crafted/text-default-struct.bin	ok
 schema-damage/field-unknown-which.bin	ok
+schema-damage/size-double-far-pad.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/size-unknown-pointer.bin	err	Unknown pointer type.
 schema-damage/text-default-damaged.bin	ok
 schema-parity/ann-dfarvoid.bin	ok
 schema-parity/ann-farvoid.bin	ok

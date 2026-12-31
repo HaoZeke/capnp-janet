@@ -1113,7 +1113,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   landing = read_word(m, tseg, toff);
   if (!two) {
     if (capnp_wp_kind(landing) == CAPNP_WK_FAR)
-      { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, CAPNP_WK_FAR);
+      { fault_set(m, CAPNP_FAULT_FAR_TAG, 0, 0, 0);
       return 1;
     }
     *oword = check_off(m, tseg, (int64_t)toff + 1, capnp_wp_offset(landing));
@@ -1130,7 +1130,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     return 1;
   }
   if (capnp_wp_kind(landing) != CAPNP_WK_FAR)
-    { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, capnp_wp_kind(landing));
+    { fault_set(m, CAPNP_FAULT_FAR_PAD, 0, 0, capnp_wp_kind(landing));
     return 1;
   }
   *tag = tg;
@@ -1177,7 +1177,9 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
       st->saw_cap = 1;
       return 0;
     }
-    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, kind);
+    /* totalSize names the tag kind it cannot size. */
+    fault_set(m, kind == CAPNP_WK_FAR ? CAPNP_FAULT_FAR_TAG : CAPNP_FAULT_OTHER,
+              0, 0, kind);
     return 1;
   }
   es = capnp_wp_list_esize(tag);

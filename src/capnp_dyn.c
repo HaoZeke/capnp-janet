@@ -3701,6 +3701,19 @@ __attribute__((hot)) static void fault_text(schema_walk_t *w) {
              "no schema node loaded; Message contained invalid capability "
              "pointer.");
     break;
+  case CAPNP_FAULT_OTHER:
+    snprintf(w->err, w->errn, "no schema node loaded; Unknown pointer type.");
+    break;
+  case CAPNP_FAULT_FAR_TAG:
+    snprintf(w->err, w->errn, "no schema node loaded; Unexpected FAR pointer.");
+    break;
+  case CAPNP_FAULT_FAR_PAD:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected pad->kind() == "
+             "WirePointer::FAR [%d == 2]; Second word of double-far pad must "
+             "be far pointer.",
+             f->k);
+    break;
   default:
     snprintf(w->err, w->errn,
              "no schema node loaded; Message contained out-of-bounds "
