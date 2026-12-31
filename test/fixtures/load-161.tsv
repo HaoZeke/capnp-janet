@@ -164,6 +164,7 @@ schema-crafted/slot-value-text.bin	err	expected ref->kind() == WirePointer::STRU
 schema-crafted/super-list-elem-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/super-list-elem-null.bin	ok
 schema-crafted/super-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-damage/field-unknown-which.bin	ok
 schema-parity/ann-dfarvoid.bin	ok
 schema-parity/ann-farvoid.bin	ok
 schema-parity/ann-farzcomp.bin	ok

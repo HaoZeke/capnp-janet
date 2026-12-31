@@ -473,8 +473,12 @@ fi
 
 # A field whose union tag is neither slot nor group has no type for
 # 1.6.1 to validate, so a bad List element type under it still loads.
-"$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' '{}'
-"$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' '{}'
+# Field::getType of that field reaches KJ_UNREACHABLE, which the JSON
+# handler walk and the text codec both call.
+UNREACHABLE='Supposedly-unreachable branch executed.'
+"$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' "error:$UNREACHABLE"
+"$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' "error:$UNREACHABLE"
+"$BIN" json-trip "$ROOT/test/fixtures/schema-damage/field-unknown-which.bin" All '{}' "error:$UNREACHABLE"
 "$BIN" json-trip "$CRAFTED/field-ann-eight-base64.bin" S '{"d":"AQI="}' '{"d": "AQI="}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"d":[1,2]}' '{"d": [1, 2]}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"zz":[1,2]}' '{}'

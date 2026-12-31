@@ -171,7 +171,12 @@ typedef struct {
    * the order of their first use. */
   uint8_t json_chk[4];
   uint8_t njson_chk;
+  /* The union tag of the field is neither slot nor group. 1.6.1 loads
+   * it, and Field::getType reaches KJ_UNREACHABLE on any use. */
+  uint8_t no_type;
 } dyn_field_t;
+
+static const char k_unreachable[] = "Supposedly-unreachable branch executed.";
 
 typedef struct {
   /* Same full-text names as an enum. Lookup is the whole identifier. */
@@ -2441,6 +2446,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         continue;
       }
       df->offset = capnp_get_u32(&f, 4, 0);
+      df->no_type = fwhich > 1;
       if (fwhich == 0) {
         capnp_ptr_t val;
         uint16_t tw = 0, vw = 0;
@@ -6968,9 +6974,14 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
     const dyn_field_t *f = &st->fields[i];
     /* stringify.c++ asks `has` only of non-union fields and of an active
      * member with discriminant 0. */
+    if (f->disc != 0xffff && st->disc_count && f->disc != which)
+      continue;
+    if (f->no_type) {
+      dyn_set_err(d, k_unreachable);
+      tlay_free(&pl);
+      return -1;
+    }
     if (f->disc != 0xffff && st->disc_count) {
-      if (f->disc != which)
-        continue;
       if (f->disc == 0 && !field_has_wire(d, s, f, env, 1))
         continue;
     } else if (!field_has_wire(d, s, f, env, 1)) {
@@ -9278,6 +9289,11 @@ static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
         brand_env_t edge;
         int immediate = 0, depend = 0;
         memset(&edge, 0, sizeof(edge));
+        if (f->no_type) {
+          dyn_set_err(d, k_unreachable);
+          rc = -1;
+          break;
+        }
         if (f->json_err) {
           dyn_set_err(d, f->json_err);
           rc = -1;
@@ -13920,6 +13936,10 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
           return -1;
         }
         continue;
+      }
+      if (f->no_type) {
+        dyn_set_err(d, k_unreachable);
+        return -1;
       }
       /* A value compileValue rejects is dropped before adopt, so a union
        * member's discriminant is not written either. */
