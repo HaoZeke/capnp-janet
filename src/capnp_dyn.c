@@ -6676,6 +6676,16 @@ static void flat_err_set(capnp_dyn_t *d, const char *fmt, const char *a,
 
 static void flat_type_err(capnp_dyn_t *d, const dyn_field_t *f,
                           const dyn_struct_t *st) {
+  /* The last pointer read names a type read that ran out of the
+   * request's 8 Mi word traversal limit, not a type that is not a struct. */
+  if (capnp_load_fault(&d->msg).what == CAPNP_FAULT_TRAVERSAL) {
+    flat_err_set(d,
+                 "Exceeded message traversal limit.  See capnp::ReaderOptions.; "
+                 "fieldName = %s; typeName = %s",
+                 f && f->name && f->name[0] ? f->name : "",
+                 struct_display_name(st), "Exceeded message traversal limit");
+    return;
+  }
   flat_err_set(d,
                "expected type.isStruct(); only struct types can be flattened; "
                "fieldName = %s; typeName = %s",
