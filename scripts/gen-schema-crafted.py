@@ -511,7 +511,8 @@ def json_ann_list(r, at, shape, aid=0, value=None):
     # or 1 annotation aid whose value is a text pointer ("valtext"), null,
     # a Value with a struct at pointer 0 ("ptr0struct"), a Value with a
     # text at pointer 0 ("ptr0text"), or a Value whose pointer 0 is an
-    # options struct with a struct pointer as its name ("optname-struct").
+    # options struct with a struct pointer ("optname-struct") or an
+    # out-of-bounds list pointer ("optname-oob") as its name.
     # A Value with "prefix" holds FlattenOptions(prefix = "p_") under the
     # Void union member.
     if shape == "struct":
@@ -539,6 +540,10 @@ def json_ann_list(r, at, shape, aid=0, value=None):
         r.m.put_at(v, 0, "H", TY_STRUCT)
         o = r.m.struct(p0, (0, 2))
         r.m.struct(o, (1, 0))
+    elif value == "optname-oob":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        o = r.m.struct(p0, (0, 2))
+        r.m.lptr(o, 0x100000, BYTE, 8)
     elif value == "prefix":
         o = r.m.struct(p0, (0, 1))
         r.m.text(o, "p_")
@@ -1265,6 +1270,8 @@ CASES = {
     "json-field-hex-struct": json_ann(field=("comp", JSON_HEX, None), flat=True),
     "json-node-anns-struct": json_ann(node=("struct",)),
     "json-node-disc-optname-struct": json_ann(node=("comp", JSON_DISC, "optname-struct")),
+    # The size walk of the load rejects this name before the options are read.
+    "json-node-disc-optname-oob": json_ann(node=("comp", JSON_DISC, "optname-oob")),
     "json-enumerant-anns-struct": json_ann(enumerant=("struct",)),
     "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
     "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),

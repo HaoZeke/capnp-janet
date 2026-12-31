@@ -141,6 +141,7 @@ schema-crafted/json-field-hex-struct.bin	ok
 schema-crafted/json-field-name-ptr0struct.bin	ok
 schema-crafted/json-field-name-valtext.bin	ok
 schema-crafted/json-node-anns-struct.bin	ok
+schema-crafted/json-node-disc-optname-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
 schema-crafted/json-node-disc-optname-struct.bin	ok
 schema-crafted/list-struct-is-enum-near-limit.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E

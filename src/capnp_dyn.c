@@ -1249,7 +1249,11 @@ static int parse_disc_options(capnp_dyn_t *d, const capnp_ptr_t *val,
   out->present = 1;
   for (k = 0; k < 2; k++) {
     char *copy;
-    if (capnp_getp(&st, (uint16_t)k, &p) != CAPNP_OK || p.kind == CAPNP_PK_NULL)
+    /* hasName reads only the pointer word, so a pointer that fails to
+     * read is still present and getName fails on it. */
+    if (capnp_getp(&st, (uint16_t)k, &p) != CAPNP_OK)
+      return ann_fault(d, err) ? -1 : 1;
+    if (p.kind == CAPNP_PK_NULL)
       continue;
     rc = ann_text(d, &st, (uint16_t)k, &t, err);
     if (rc)
