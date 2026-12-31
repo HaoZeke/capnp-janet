@@ -4396,7 +4396,7 @@ static void load_fail_text(char *out, size_t outn, const char *msg) {
   snprintf(out, outn, "%s", msg);
 }
 
-__attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
+CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
                         size_t outn) {
   schema_walk_t w;
   /* Per call, on the stack. 512 bytes holds a bounds sentence. */

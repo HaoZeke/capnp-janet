@@ -21,6 +21,13 @@
 #define CAPNP_JANET_HIDDEN
 #endif
 
+/* Clang has no optimize attribute and warns on it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define CAPNP_OPT_SIZE __attribute__((optimize("Os")))
+#else
+#define CAPNP_OPT_SIZE
+#endif
+
 /* tryGetSegment. An id past the end and a zero-word segment are both
  * nullptr. A single far throws expected segment != nullptr before the
  * landing-pad bounds check. A double-far content segment throws

@@ -1025,7 +1025,7 @@ static void pads_add(capnp_message_t *m, uint64_t n) {
     return;
   m->traversal_left += n;
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_push(capnp_message_t *m, struct pad_stk *st, uint32_t seg,
         uint32_t word, uint32_t left, uint32_t tag, int depth, int mode,
         uint8_t role) {
@@ -1064,7 +1064,7 @@ sz_push(capnp_message_t *m, struct pad_stk *st, uint32_t seg,
       (struct pad_fr){word, left, tag, depth, seg, mode, 0, 0, role};
   return 0;
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_span(capnp_message_t *m, uint32_t seg, size_t word, size_t n,
                    int what, int k) {
   if (seg >= m->nsegs || (n == 0 ? word > m->segs[seg].words
@@ -1075,7 +1075,7 @@ sz_span(capnp_message_t *m, uint32_t seg, size_t word, size_t n,
   }
   return charge(m, n);
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                      uint64_t *tag, uint32_t *oseg, size_t *oword) {
   uint32_t tseg, toff, cseg;
@@ -1138,7 +1138,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   *oword = check_off(m, cseg, 0, (int64_t)capnp_wp_far_off(landing));
   return 0;
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                   int depth, uint64_t *give, struct pad_stk *st,
                   uint8_t role) {
@@ -1461,7 +1461,7 @@ out:
   return ok ? n : 0;
 }
 
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
   capnp_message_t *m;
   struct pad_fr local[512];
@@ -1563,12 +1563,12 @@ out:
   return rc;
 }
 
-__attribute__((noinline, optimize("Os"))) int
+CAPNP_OPT_SIZE __attribute__((noinline)) int
 capnp_struct_pads(const capnp_ptr_t *node) {
   return pads_walk(node, NULL);
 }
 
-__attribute__((noinline, optimize("Os"))) int
+CAPNP_OPT_SIZE __attribute__((noinline)) int
 capnp_struct_pads_node(const capnp_ptr_t *node, int depth) {
   struct pad_boost b;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)

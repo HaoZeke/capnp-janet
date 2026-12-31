@@ -434,6 +434,22 @@ if python3.found()
   )
 endif
 
+# The library sources build under Clang with no warning, whichever
+# compiler this build uses.
+clang = find_program('clang', required: false)
+if clang.found() and host_machine.system() != 'windows'
+  test(
+    'clang_warnings',
+    clang,
+    args: [
+      '-fsyntax-only', '-std=c11', '-Wall', '-Wextra', '-Werror',
+      '-D_FILE_OFFSET_BITS=64', '-DCAPNP_JANET_BUILDING',
+      '-I' + (meson.project_source_root() / 'include'),
+      lib_sources,
+    ],
+  )
+endif
+
 # capnpc-janet smoke (needs bash and the system `capnp` CLI; the script
 # skips itself without capnp). Optional: a musl host has no bash, and a
 # consumer pulling this in as a subproject should not be told to install
