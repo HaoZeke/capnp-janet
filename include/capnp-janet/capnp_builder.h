@@ -201,6 +201,125 @@ CAPNP_JANET_EXPORT int capnp_builder_orphan_free(capnp_orphan_t *o);
 CAPNP_JANET_EXPORT int capnp_builder_disown(const capnp_bptr_t *slot,
                                             capnp_orphan_t *o);
 
+/* Read-back and in-place edits, after the C++ Builder getters.
+ *
+ * A slot is a pointer word in the used part of the arena: the root from
+ * capnp_builder_root, capnp_builder_slot, or a pointer element. A null
+ * slot takes a copy of `dflt` first when `dflt` is a non-null object.
+ * Where C++ 1.6.1 throws a schema mismatch these return CAPNP_ERR_KIND;
+ * the other errors are CAPNP_ERR_BOUNDS for a pointer or object outside
+ * the used words and CAPNP_ERR_ALLOC. A call that fails a check leaves
+ * the message as it was, apart from a default it already copied. A
+ * landing pad that cannot be allocated while pointers move to another
+ * segment leaves the slot on the new object and the pointers not yet
+ * moved in the old words. */
+
+/* A list reached from a builder pointer, C++ ListBuilder. `start` is the
+ * first element, past the tag of a composite list. Element i starts
+ * i * step_bits bits after `start`, with `data_bits` of data and then
+ * `pwords` pointers. `esize` is the element size on the wire, so an
+ * upgraded or wider list reports its own encoding. */
+typedef struct capnp_blist {
+  capnp_bptr_t start;
+  int esize;
+  uint32_t count;
+  uint32_t step_bits;
+  uint32_t data_bits;
+  uint16_t pwords;
+} capnp_blist_t;
+
+/* getStruct. A null slot gets a zeroed struct of `dwords` and `pwords`.
+ * An existing struct smaller in either section moves to a new
+ * allocation of the larger sizes, its pointers are transferred and its
+ * old words are zeroed. `body` receives the body, *out_dwords and
+ * *out_pwords (either may be NULL) its sizes, which may exceed the
+ * request. */
+CAPNP_JANET_EXPORT int capnp_builder_get_struct(
+    const capnp_bptr_t *slot, uint16_t dwords, uint16_t pwords,
+    const capnp_ptr_t *dflt, capnp_bptr_t *body, uint16_t *out_dwords,
+    uint16_t *out_pwords);
+/* getList of a struct type, with the list upgrade. A null slot gives an
+ * empty list and allocates nothing. A composite list whose elements are
+ * smaller than `dwords` or `pwords` is copied to larger elements. A list
+ * of 1 to 8 byte elements becomes a composite list whose elements hold
+ * each value at the start of a data section of at least 1 word. A
+ * pointer list becomes one whose pointer 0 is each old pointer, and a
+ * void list a new list of zeroed elements. A bit list returns
+ * CAPNP_ERR_KIND. Old words are zeroed. */
+CAPNP_JANET_EXPORT int capnp_builder_get_struct_list(
+    const capnp_bptr_t *slot, uint16_t dwords, uint16_t pwords,
+    const capnp_ptr_t *dflt, capnp_blist_t *out);
+/* getList of a non-struct type, `esize` CAPNP_SZ_VOID to CAPNP_SZ_PTR.
+ * Nothing moves. A wider list or a composite list whose elements have
+ * the data word or pointer the type needs is returned as it is, and
+ * element writes go to the first bits of each element. A narrower list,
+ * a bit list read as another size and the reverse return
+ * CAPNP_ERR_KIND. CAPNP_SZ_COMPOSITE returns CAPNP_ERR_ARG. */
+CAPNP_JANET_EXPORT int capnp_builder_get_list(const capnp_bptr_t *slot,
+                                              int esize,
+                                              const capnp_ptr_t *dflt,
+                                              capnp_blist_t *out);
+/* Element `index`: `body` is the word it starts in and *bit_offset (may
+ * be NULL) the bit within that word. Its data is read and written with
+ * the body getters and setters at that offset. Pointer j of the element
+ * is pointer j after data_bits / 64 words of `body`. */
+CAPNP_JANET_EXPORT int capnp_builder_list_elem(const capnp_blist_t *l,
+                                               uint32_t index,
+                                               capnp_bptr_t *body,
+                                               uint32_t *bit_offset);
+/* getText and getData: writable bytes inside the arena, valid until the
+ * next allocation in this builder. A null slot gives NULL and length 0,
+ * or a new copy of a non-empty default. Text must be a byte list ending
+ * in NUL; *len excludes the NUL. */
+CAPNP_JANET_EXPORT int capnp_builder_get_text(const capnp_bptr_t *slot,
+                                              const char *dflt,
+                                              size_t dflt_len, char **out,
+                                              size_t *len);
+CAPNP_JANET_EXPORT int capnp_builder_get_data(const capnp_bptr_t *slot,
+                                              const uint8_t *dflt,
+                                              size_t dflt_len, uint8_t **out,
+                                              size_t *len);
+
+/* Data-section reads with the same bounds as the setters. */
+CAPNP_JANET_EXPORT int capnp_builder_get_u8(const capnp_bptr_t *body,
+                                            uint32_t byte_offset,
+                                            uint8_t *out);
+CAPNP_JANET_EXPORT int capnp_builder_get_u16(const capnp_bptr_t *body,
+                                             uint32_t byte_offset,
+                                             uint16_t *out);
+CAPNP_JANET_EXPORT int capnp_builder_get_u32(const capnp_bptr_t *body,
+                                             uint32_t byte_offset,
+                                             uint32_t *out);
+CAPNP_JANET_EXPORT int capnp_builder_get_u64(const capnp_bptr_t *body,
+                                             uint32_t byte_offset,
+                                             uint64_t *out);
+CAPNP_JANET_EXPORT int capnp_builder_get_f32(const capnp_bptr_t *body,
+                                             uint32_t byte_offset,
+                                             float *out);
+CAPNP_JANET_EXPORT int capnp_builder_get_f64(const capnp_bptr_t *body,
+                                             uint32_t byte_offset,
+                                             double *out);
+CAPNP_JANET_EXPORT int capnp_builder_get_bool(const capnp_bptr_t *body,
+                                              uint32_t bit_offset, int *out);
+
+/* asReader: `m` views the arena's used words, with no traversal or
+ * nesting limit, as a C++ builder reads itself. `m` must be zeroed or
+ * initialized; free it with capnp_message_free. The view is valid until
+ * the next allocation in the builder. capnp_root reads the root. */
+CAPNP_JANET_EXPORT int capnp_builder_reader(const capnp_builder_t *b,
+                                            capnp_message_t *m);
+/* The object `slot` names, read through `m`. */
+CAPNP_JANET_EXPORT int capnp_builder_reader_at(capnp_message_t *m,
+                                               const capnp_bptr_t *slot,
+                                               capnp_ptr_t *out);
+/* MessageBuilder::setRoot: copy `src` (a struct, list or null pointer of
+ * a message read from bytes) into the root, allocating the root pointer
+ * on a new builder. `root_out` (may be NULL) receives the root slot,
+ * through which the copy is edited in place. */
+CAPNP_JANET_EXPORT int capnp_builder_set_root(capnp_builder_t *b,
+                                              const capnp_ptr_t *src,
+                                              capnp_bptr_t *root_out);
+
 CAPNP_JANET_EXPORT int capnp_builder_serialize(const capnp_builder_t *b, uint8_t **out,
                             size_t *out_len);
 

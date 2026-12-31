@@ -85,6 +85,7 @@ bins=(
   test_packed
   test_lists
   test_list_evolution
+  test_builder_edit
   test_multiseg
   test_canonical
   test_list_depth

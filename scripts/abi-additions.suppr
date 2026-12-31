@@ -146,3 +146,67 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_message_is_canonical_ex
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_struct
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_struct_list
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_list
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_list_elem
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_text
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_data
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_u8
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_u16
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_u32
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_u64
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_f32
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_f64
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_get_bool
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_reader
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_reader_at
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_builder_set_root

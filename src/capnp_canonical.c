@@ -1136,6 +1136,15 @@ int capnp_copy_ptr_segment(const capnp_ptr_t *src, int keep_size,
   return rc;
 }
 
+int capnp_copy_ptr_keep_size(capnp_builder_t *b, uint32_t slot_seg,
+                             size_t slot_word, const capnp_ptr_t *src) {
+  int rc;
+  copy_keep_size = 1;
+  rc = capnp_copy_ptr_to_word(b, slot_seg, slot_word, src, 0);
+  copy_keep_size = 0;
+  return rc;
+}
+
 int capnp_canonicalize_recover(const capnp_ptr_t *root, uint8_t **out,
                                size_t *out_len, int *soft) {
   int rc;

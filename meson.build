@@ -301,6 +301,14 @@ test_list_evolution = executable(
 )
 test('list_evolution', test_list_evolution)
 
+test_builder_edit = executable(
+  'test_builder_edit',
+  'test/test_builder_edit.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+)
+test('builder_edit', test_builder_edit)
+
 test_multiseg = executable(
   'test_multiseg',
   'test/test_multiseg.c',
@@ -1057,6 +1065,7 @@ if bash.found()
     test_packed,
     test_lists,
     test_list_evolution,
+    test_builder_edit,
     test_multiseg,
     test_canonical,
     test_list_depth,

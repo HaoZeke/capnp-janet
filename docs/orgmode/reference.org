@@ -361,6 +361,85 @@ readers. A store that fits in the segment capacity is written in the
 caller. Every other case calls the exported symbol and returns its error
 code.
 
+* Builder read-back and edits
+
+These calls follow the C++ 1.6.1 builder getters. A slot is a pointer
+word in the used part of the arena. It is the root from
+=capnp_builder_root=, a slot from =capnp_builder_slot=, or a pointer
+element. A slot outside the used words returns =CAPNP_ERR_BOUNDS=. A null slot takes a copy of
+=dflt= first when =dflt= is a non-null object. The copy keeps each
+struct's full size, as C++ does for a schema default. Where C++ throws a
+schema mismatch, the call returns =CAPNP_ERR_KIND=. A call that fails a
+check leaves the message as it was, apart from a default it already
+copied. When the allocation of the new object of a move fails, the old
+object stays in place. A pointer moved to another segment can need a
+landing pad. If that allocation fails, the call returns
+=CAPNP_ERR_ALLOC=. The slot then names the new object, and the pointers
+not yet moved stay in the old words.
+
+=capnp_blist_t= describes a list reached from a builder pointer. Its
+fields are =start=, =esize=, =count=, =step_bits=, =data_bits= and
+=pwords=. =start= is the first element, past the tag of a composite
+list, and =esize= is the wire encoding. Element =i= starts
+=i * step_bits= bits after =start=.
+
+- =capnp_builder_get_struct= :: =int capnp_builder_get_struct(const capnp_bptr_t *slot, uint16_t dwords, uint16_t pwords, const capnp_ptr_t *dflt, capnp_bptr_t *body, uint16_t *out_dwords, uint16_t *out_pwords)=.
+  A null slot gets a zeroed struct of =dwords= and =pwords=. A struct
+  smaller in either section moves to a new allocation of the larger
+  sizes. Its pointers are transferred and its old words are zeroed.
+  =out_dwords= and =out_pwords= may be =NULL=. They receive the sizes on
+  the wire, which may exceed the request. A list returns =CAPNP_ERR_KIND=.
+- =capnp_builder_get_struct_list= :: =int capnp_builder_get_struct_list(const capnp_bptr_t *slot, uint16_t dwords, uint16_t pwords, const capnp_ptr_t *dflt, capnp_blist_t *out)=.
+  The list upgrade of C++ =getWritableStructListPointer=. A null slot is
+  an empty list and allocates nothing. A composite list with smaller
+  elements is copied to elements of the larger sizes. A list of 1, 2, 4
+  or 8 byte elements becomes a composite list. Each old value sits at
+  the start of the element's data section, which is at least 1 word. A
+  pointer list becomes a composite list whose pointer 0 is each old
+  pointer. A void list becomes a new list of zeroed elements. A bit list
+  returns =CAPNP_ERR_KIND=. The old words are zeroed.
+- =capnp_builder_get_list= :: =int capnp_builder_get_list(const capnp_bptr_t *slot, int esize, const capnp_ptr_t *dflt, capnp_blist_t *out)=.
+  =esize= is =CAPNP_SZ_VOID= through =CAPNP_SZ_PTR=. Nothing moves. A list
+  with wider elements is returned unchanged. So is a composite list
+  whose elements have the data bits or the pointer the type needs. A narrower
+  list returns =CAPNP_ERR_KIND=, and so do a bit list read as another
+  size and the reverse. =CAPNP_SZ_COMPOSITE= returns =CAPNP_ERR_ARG=.
+- =capnp_builder_list_elem= :: =int capnp_builder_list_elem(const capnp_blist_t *l, uint32_t index, capnp_bptr_t *body, uint32_t *bit_offset)=.
+  =body= is the word element =index= starts in and =bit_offset= (may be
+  =NULL=) the bit within it. The data setters and getters take that body
+  and offset. Pointer =j= of the element is the slot =j= words after the
+  =data_bits / 64= data words. An index past =count= returns
+  =CAPNP_ERR_BOUNDS=.
+- =capnp_builder_get_text= :: =int capnp_builder_get_text(const capnp_bptr_t *slot, const char *dflt, size_t dflt_len, char **out, size_t *len)=.
+- =capnp_builder_get_data= :: =int capnp_builder_get_data(const capnp_bptr_t *slot, const uint8_t *dflt, size_t dflt_len, uint8_t **out, size_t *len)=.
+  Writable bytes inside the arena, valid until the next allocation in
+  the builder. A null slot gives =NULL= and length 0, or a new copy of a
+  non-empty default. Text must be a byte list that ends in NUL, and
+  =*len= leaves the NUL out. Data accepts any byte list, text included,
+  with the NUL counted.
+- =capnp_builder_get_u8= :: =int capnp_builder_get_u8(const capnp_bptr_t *body, uint32_t byte_offset, uint8_t *out)=.
+- =capnp_builder_get_u16= :: =int capnp_builder_get_u16(const capnp_bptr_t *body, uint32_t byte_offset, uint16_t *out)=.
+- =capnp_builder_get_u32= :: =int capnp_builder_get_u32(const capnp_bptr_t *body, uint32_t byte_offset, uint32_t *out)=.
+- =capnp_builder_get_u64= :: =int capnp_builder_get_u64(const capnp_bptr_t *body, uint32_t byte_offset, uint64_t *out)=.
+- =capnp_builder_get_f32= :: =int capnp_builder_get_f32(const capnp_bptr_t *body, uint32_t byte_offset, float *out)=.
+- =capnp_builder_get_f64= :: =int capnp_builder_get_f64(const capnp_bptr_t *body, uint32_t byte_offset, double *out)=.
+- =capnp_builder_get_bool= :: =int capnp_builder_get_bool(const capnp_bptr_t *body, uint32_t bit_offset, int *out)=.
+  Data reads with the segment rule of the setters. A byte outside the
+  segment returns =CAPNP_ERR_BOUNDS=.
+- =capnp_builder_reader= :: =int capnp_builder_reader(const capnp_builder_t *b, capnp_message_t *m)=.
+  Opens =m= over the used words of every segment. As with a C++ builder
+  read as a reader, the view has no traversal or nesting limit. =m= must be zeroed or
+  initialized. Free it with =capnp_message_free=. The view is valid until
+  the next allocation in the builder. =capnp_root= reads the root.
+- =capnp_builder_reader_at= :: =int capnp_builder_reader_at(capnp_message_t *m, const capnp_bptr_t *slot, capnp_ptr_t *out)=.
+  The object =slot= names, read through a view from =capnp_builder_reader=.
+- =capnp_builder_set_root= :: =int capnp_builder_set_root(capnp_builder_t *b, const capnp_ptr_t *src, capnp_bptr_t *root_out)=.
+  C++ =MessageBuilder::setRoot=. Copies =src= into the root, for
+  instance the root of a message read from bytes. On an empty builder it
+  allocates the root word first. The copy keeps each struct's full size, including
+  trailing zero data words and null pointers. =root_out= (may be =NULL=)
+  receives the root slot, through which the copy is edited in place.
+
 * Struct-list views
 
 =capnp_view.h= declares views that check a struct list once, so a loop over

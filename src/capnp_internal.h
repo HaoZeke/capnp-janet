@@ -234,6 +234,14 @@ CAPNP_JANET_HIDDEN int capnp_canonicalize_recover(const capnp_ptr_t *root,
  * root at depth_limit 0 returns CAPNP_ERR_DEPTH before those. */
 CAPNP_JANET_HIDDEN int capnp_root_struct(capnp_message_t *m, capnp_ptr_t *out);
 
+/* capnp_copy_ptr_to_word that keeps each struct's full size, the copy
+ * C++ makes for setRoot and for a default value. Not reentrant with the
+ * other copies on the same thread. */
+CAPNP_JANET_HIDDEN int capnp_copy_ptr_keep_size(capnp_builder_t *b,
+                                                uint32_t slot_seg,
+                                                size_t slot_word,
+                                                const capnp_ptr_t *src);
+
 /* Segment bytes of one pointer, with no segment table. keep_size 0
  * trims like canonicalize. keep_size 1 keeps each struct's full size,
  * which is the copy capnp_message_set_root_flat makes of a root. */
