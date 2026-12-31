@@ -33,7 +33,7 @@ jobs:
       # test_codegen.sh exits 0 when the capnp CLI is missing. capnproto is a
       # default-environment dependency so that skip means a real failure.
       - name: codegen test ran rather than skipped
-        run: pixi run -- capnp --version | grep -F '1.4.0'
+        run: pixi run -- capnp --version | grep -F '1.6.1'
 
   janet:
     name: janet module
@@ -44,8 +44,8 @@ jobs:
         with:
           environments: janet
           locked: true
-      - name: Cap'n Proto is the 1.4.0 parity target
-        run: pixi run -e janet -- capnp --version | grep -F '1.4.0'
+      - name: Cap'n Proto is the 1.6.1 parity target
+        run: pixi run -e janet -- capnp --version | grep -F '1.6.1'
       # The meson C tests never load the Janet module, so the CFUN
       # registration is only covered by installing the bundle the way
       # janet-lang/pkgs consumers do.
@@ -86,8 +86,8 @@ jobs:
         with:
           environments: janet
           locked: true
-      - name: Cap'n Proto is the 1.4.0 parity target
-        run: pixi run -e janet -- capnp --version | grep -F '1.4.0'
+      - name: Cap'n Proto is the 1.6.1 parity target
+        run: pixi run -e janet -- capnp --version | grep -F '1.6.1'
       # Janet 1.36 comes from the janet environment. The same environment
       # still has the C toolchain and capnproto, so the C++ Adder peer and
       # capnp.so are built together and the vat tests cannot skip.
@@ -116,8 +116,8 @@ jobs:
         with:
           environments: default
           locked: true
-      - name: Cap'n Proto is the 1.4.0 parity target
-        run: pixi run -- capnp --version | grep -F '1.4.0'
+      - name: Cap'n Proto is the 1.6.1 parity target
+        run: pixi run -- capnp --version | grep -F '1.6.1'
       # Install rules that nothing exercises are how a broken Config.cmake
       # or a stale .pc reaches users. This builds a consumer four ways.
       - name: CMake, find_package, pkg-config and meson subproject
@@ -132,8 +132,8 @@ jobs:
         with:
           environments: default
           locked: true
-      - name: Cap'n Proto is the 1.4.0 parity target
-        run: pixi run -- capnp --version | grep -F '1.4.0'
+      - name: Cap'n Proto is the 1.6.1 parity target
+        run: pixi run -- capnp --version | grep -F '1.6.1'
       # Byte equality against our own encoders says nothing about whether
       # the reference implementation will talk to us. This bootstraps a
       # real EzRpcServer and calls it.
