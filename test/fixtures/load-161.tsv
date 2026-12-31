@@ -40,6 +40,14 @@ schema-crafted/brand-param-bind-enum-text.bin	err	expected ref->kind() == WirePo
 schema-crafted/brand-param-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/brand-result-bind-int32.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int32 = void)
 schema-crafted/brand-result-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/cap-ann-brand.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-ann-value-ptr.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-ann-value.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-file-params.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-implicit-name.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-nested-name.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-param-name.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-then-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
 schema-crafted/const-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/damage-non-struct-pointer.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.

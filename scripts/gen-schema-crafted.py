@@ -1024,6 +1024,54 @@ def iface_brand(where, how):
     return make
 
 
+def cap_slot(where):
+    # A capability pointer in a node slot the loader does not validate:
+    # a nested node name, a parameter name, a method implicit parameter
+    # name, an annotation value or brand, a pointer inside an annotation
+    # value, or the parameter list of a file node. "then-oob" puts an
+    # out-of-bounds list after the capability in the nested node list.
+    def cap(at):
+        r.m.put(at, 3)
+
+    r = Req(1)
+    if where == "implicit-name":
+        i = r.node(0, 0x7003, "a:I", ND_IFACE)
+        (mt,) = r.members(i, 1, METHOD)
+        r.m.text(r.ptr(mt, METHOD, 0), "m")
+        r.m.put_at(mt, 8, "Q", 0x7101)
+        r.m.put_at(mt, 16, "Q", 0x7102)
+        (p,) = r.m.comp(r.ptr(mt, METHOD, 4), 1, (0, 1))
+        cap(p)
+        return r.bytes()
+    if where == "file-params":
+        f = r.node(0, 0x7001, "a:F", ND_FILE)
+        cap(r.ptr(f, NODE, 5))
+        return r.bytes()
+    n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+    if where in ("nested-name", "then-oob"):
+        nn = r.m.comp(r.ptr(n, NODE, 1), 2 if where == "then-oob" else 1, (1, 1))
+        r.m.put_at(nn[0], 0, "Q", 0x7009)
+        cap(nn[0] + 1)
+        if where == "then-oob":
+            r.m.lptr(nn[1] + 1, 0x100000, BYTE, 8)
+    elif where == "param-name":
+        r.m.put_at(n, 36, "B", 1)
+        (p,) = r.m.comp(r.ptr(n, NODE, 5), 1, (0, 1))
+        cap(p)
+    else:
+        (a,) = r.m.comp(r.ptr(n, NODE, 2), 1, (1, 2))
+        r.m.put_at(a, 0, "Q", 0x7777)
+        if where == "ann-value":
+            cap(a + 1)
+        elif where == "ann-brand":
+            cap(a + 2)
+        else:
+            v = r.m.struct(a + 1, VALUE)
+            r.m.put_at(v, 0, "H", 18)
+            cap(r.ptr(v, VALUE, 0))
+    return r.bytes()
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -1111,6 +1159,16 @@ CASES = {
     # Listed in load-161-gaps.tsv.
     "brand-field-enum-eight-list-offset": odd_slot(ND_STRUCT, "enum-eight", dwords=0),
     "brand-result-bind-int32": iface_brand("result", "int32"),
+    # The node copy in 1.6.1 rejects a capability pointer anywhere in a
+    # node, after totalSize has passed every pointer.
+    "cap-nested-name": lambda: cap_slot("nested-name"),
+    "cap-param-name": lambda: cap_slot("param-name"),
+    "cap-implicit-name": lambda: cap_slot("implicit-name"),
+    "cap-ann-value": lambda: cap_slot("ann-value"),
+    "cap-ann-brand": lambda: cap_slot("ann-brand"),
+    "cap-ann-value-ptr": lambda: cap_slot("ann-value-ptr"),
+    "cap-file-params": lambda: cap_slot("file-params"),
+    "cap-then-oob": lambda: cap_slot("then-oob"),
 }
 
 

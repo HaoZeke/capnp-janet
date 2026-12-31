@@ -3576,6 +3576,11 @@ __attribute__((hot)) static void fault_text(schema_walk_t *w) {
              "padWords); Message contains out-of-bounds far pointer. %s",
              k_bounds_tail);
     break;
+  case CAPNP_FAULT_CAP:
+    snprintf(w->err, w->errn,
+             "no schema node loaded; Message contained invalid capability "
+             "pointer.");
+    break;
   default:
     snprintf(w->err, w->errn,
              "no schema node loaded; Message contained out-of-bounds "

@@ -933,6 +933,7 @@ struct pad_stk {
   int cap;
   int max;
   int heap;
+  int saw_cap;
 };
 
 static int copy_on(const capnp_message_t *m) {
@@ -1172,8 +1173,10 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                    role);
   }
   if (kind != CAPNP_WK_LIST) {
-    if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP)
+    if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP) {
+      st->saw_cap = 1;
       return 0;
+    }
     fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, kind);
     return 1;
   }
@@ -1475,6 +1478,7 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
   st.cap = 512;
   st.max = boost ? boost->depth : 512;
   st.heap = 0;
+  st.saw_cap = 0;
   /* StructReader::totalSize passes this nestingLimit through.
    * The pointer walk subtracts 1. */
   depth = node->depth_left;
@@ -1546,6 +1550,12 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
    * display name's body is part of the count. copyToUnchecked reads
    * the objects again, and validate reads the name on the copy. */
   pads_add(m, give);
+  /* totalSize accepts a capability pointer. The copy after it rejects
+   * one, since a schema request carries no capabilities. */
+  if (st.saw_cap) {
+    fault_set(m, CAPNP_FAULT_CAP, 0, 0, 0);
+    goto out;
+  }
   rc = 0;
 out:
   if (st.heap)
