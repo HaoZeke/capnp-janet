@@ -21,6 +21,10 @@ int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
 static int g_fail;
 static int count_void;
 static uint64_t void_reads;
+/* Superclass count of the first interface in check_super_dups. */
+#define SUPERS_N 4093u
+static int count_supers;
+static uint64_t super_reads;
 
 int __real_capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                                  capnp_ptr_t *out);
@@ -30,6 +34,9 @@ int __wrap_capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
   if (count_void && list && list->kind == CAPNP_PK_LIST &&
       list->esize == CAPNP_SZ_VOID && list->count == 4200000u)
     void_reads++;
+  if (count_supers && list && list->kind == CAPNP_PK_LIST &&
+      list->esize == CAPNP_SZ_COMPOSITE && list->count == SUPERS_N)
+    super_reads++;
   return __real_capnp_list_get_struct(list, index, out);
 }
 
@@ -2040,6 +2047,90 @@ static void check_exact_limits(const char *dir) {
  * InputStreamMessageReader refuses it before any read: "expected
  * totalWords <= options.traversalLimitInWords [8390039 <= 8388608];
  * Message is too large." capnp_read_frame_alloc is that stream check. */
+/* An interface with SUPERS_N superclasses, then 64 interface nodes with
+ * its id and none, so each is older and the first stays (1.6.1 loads it).
+ * Each compare reads the list of the later node; the kept node's list is
+ * read once. */
+typedef struct {
+  uint64_t *w;
+  size_t n;
+} sd_msg_t;
+
+static size_t sd_alloc(sd_msg_t *m, size_t n) {
+  size_t at = m->n;
+  m->n += n;
+  return at;
+}
+
+static void sd_ptr(sd_msg_t *m, size_t at, size_t target, uint64_t hi,
+                   int list) {
+  uint64_t off = (uint64_t)(target - at - 1) & 0x3fffffffu;
+  m->w[at] = (uint64_t)list | (off << 2) | hi;
+}
+
+static size_t sd_comp(sd_msg_t *m, size_t at, uint32_t n, uint16_t dw,
+                      uint16_t pw) {
+  size_t step = (size_t)dw + pw, t = sd_alloc(m, 1 + n * step);
+  m->w[t] = ((uint64_t)n << 2) | ((uint64_t)dw << 32) | ((uint64_t)pw << 48);
+  sd_ptr(m, at, t, (7ull << 32) | ((uint64_t)(n * step) << 35), 1);
+  return t + 1;
+}
+
+static void check_super_dups(void) {
+  const uint32_t nodes = 65;
+  size_t cap = 16 + (size_t)nodes * 16 + 2u * SUPERS_N, root, first, i, j;
+  sd_msg_t m;
+  uint8_t *buf;
+  char err[512];
+  capnp_dyn_t *d = NULL;
+  int rc;
+  m.w = (uint64_t *)calloc(cap, sizeof(uint64_t));
+  if (!m.w) {
+    fail("super_dups", "alloc");
+    return;
+  }
+  m.n = 1;
+  root = sd_alloc(&m, 2);
+  sd_ptr(&m, 0, root, 2ull << 48, 0);
+  first = sd_comp(&m, root, nodes, 5, 6);
+  for (i = 0; i < nodes; i++) {
+    size_t s = first + i * 11, t;
+    m.w[s] = 0x7001;
+    m.w[s + 1] = 2ull | (3ull << 32);
+    t = sd_alloc(&m, 1);
+    m.w[t] = 0x493a61u;
+    sd_ptr(&m, s + 5, t, (2ull << 32) | (4ull << 35), 1);
+    if (i == 0) {
+      size_t e = sd_comp(&m, s + 5 + 4, SUPERS_N, 1, 1);
+      for (j = 0; j < SUPERS_N; j++)
+        m.w[e + 2 * j] = 0x9000 + j;
+    }
+  }
+  buf = (uint8_t *)malloc(8 + m.n * 8);
+  if (!buf) {
+    free(m.w);
+    fail("super_dups", "alloc");
+    return;
+  }
+  capnp_store_le64(buf, (uint64_t)m.n << 32);
+  store_words(buf + 8, m.w, m.n);
+  super_reads = 0;
+  count_supers = 1;
+  rc = capnp_dyn_init_ex(&d, buf, 8 + m.n * 8, err, sizeof err);
+  count_supers = 0;
+  capnp_dyn_free(d);
+  if (rc != CAPNP_OK)
+    fail("super_dups", err);
+  else if (super_reads > 4u * SUPERS_N) {
+    char why[96];
+    snprintf(why, sizeof why, "%llu superclass reads",
+             (unsigned long long)super_reads);
+    fail("super_dups", why);
+  }
+  free(buf);
+  free(m.w);
+}
+
 static void check_unreached_segment(const char *dir) {
   const char *label = "unreached-segment";
   const uint32_t extra = 8388609u;
@@ -2151,6 +2242,7 @@ int main(int argc, char **argv) {
   check_exact_limits(dir);
   check_enum_zero_size(dir);
   check_unreached_segment(dir);
+  check_super_dups();
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;

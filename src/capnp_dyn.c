@@ -2762,7 +2762,19 @@ typedef struct {
   uint32_t src;
   uint16_t which;
   uint8_t placeholder;
+  /* Sorted superclass ids of interface node src, read on the first
+   * compare with a later node of this id. */
+  uint8_t sup_ok;
+  uint32_t nsup;
+  uint64_t *sup;
 } aux_id_t;
+
+static void aux_sup_reset(aux_id_t *a) {
+  free(a->sup);
+  a->sup = NULL;
+  a->nsup = 0;
+  a->sup_ok = 0;
+}
 
 typedef struct {
   capnp_dyn_t *d;
@@ -2870,6 +2882,7 @@ static int aux_add(schema_walk_t *w, uint64_t id, uint16_t which,
   uint32_t ncap;
   if (ex) {
     if (ex->which == which && ex->placeholder && !placeholder) {
+      aux_sup_reset(ex);
       ex->placeholder = 0;
       ex->src = src;
     }
@@ -2893,6 +2906,7 @@ static int aux_add(schema_walk_t *w, uint64_t id, uint16_t which,
     w->caux = ncap;
   }
   ex = &w->aux[w->naux++];
+  memset(ex, 0, sizeof(*ex));
   ex->id = id;
   ex->which = which;
   ex->src = src;
@@ -4284,55 +4298,97 @@ static int co_u64_cmp(const void *a, const void *b) {
   return x < y ? -1 : x > y;
 }
 
-static int co_supers(compat_t *co, const capnp_ptr_t *node,
-                     const capnp_ptr_t *repl) {
-  capnp_ptr_t la, lb, el;
-  uint32_t na = co_len(node, 4, &la), nb = co_len(repl, 4, &lb), i, j;
-  uint64_t *ids;
-  int rc = 0;
-  if (!na && !nb)
+static int co_sorted_supers(const capnp_ptr_t *node, uint64_t **out,
+                            uint32_t *n) {
+  capnp_ptr_t l, el;
+  uint32_t i, k = co_len(node, 4, &l);
+  *out = NULL;
+  *n = k;
+  if (!k)
     return 0;
-  ids = (uint64_t *)malloc(((size_t)na + nb) * sizeof(*ids));
-  if (!ids)
+  *out = (uint64_t *)malloc((size_t)k * sizeof(**out));
+  if (!*out)
     return -1;
-  for (i = 0; i < na; i++) {
-    co_el(&la, i, &el);
-    ids[i] = capnp_get_u64(&el, 0, 0);
+  for (i = 0; i < k; i++) {
+    co_el(&l, i, &el);
+    (*out)[i] = capnp_get_u64(&el, 0, 0);
   }
-  for (i = 0; i < nb; i++) {
-    co_el(&lb, i, &el);
-    ids[na + i] = capnp_get_u64(&el, 0, 0);
+  qsort(*out, k, sizeof(**out), co_u64_cmp);
+  return 0;
+}
+
+/* Elements of sorted a[0..n) equal to v. */
+static uint32_t co_count(const uint64_t *a, uint32_t n, uint64_t v) {
+  uint32_t lo = 0, hi = n, m, first;
+  while (lo < hi) {
+    m = lo + (hi - lo) / 2;
+    if (a[m] < v)
+      lo = m + 1;
+    else
+      hi = m;
   }
-  qsort(ids, na, sizeof(*ids), co_u64_cmp);
-  qsort(ids + na, nb, sizeof(*ids), co_u64_cmp);
-  for (i = 0, j = 0; i < na || j < nb;) {
-    if (i == na) {
-      rc = co_dir(co, 1);
-      break;
-    } else if (j == nb) {
-      rc = co_dir(co, 0);
-      break;
-    } else if (ids[i] < ids[na + j]) {
-      rc = co_dir(co, 0);
-      i++;
-    } else if (ids[i] > ids[na + j]) {
-      rc = co_dir(co, 1);
-      j++;
-    } else {
-      i++;
-      j++;
+  first = lo;
+  hi = n;
+  while (lo < hi) {
+    m = lo + (hi - lo) / 2;
+    if (a[m] <= v)
+      lo = m + 1;
+    else
+      hi = m;
+  }
+  return lo - first;
+}
+
+/* The sorted merge of 1.6.1 finds an id only the node has (older) and
+ * an id only the replacement has (newer); both fail with the same text
+ * in either order. The kept node's ids are sorted once in `ox`, so each
+ * compare costs the replacement's list, which the load charged. */
+static int co_supers(compat_t *co, const capnp_ptr_t *node,
+                     const capnp_ptr_t *repl, aux_id_t *ox) {
+  uint64_t *a, *b;
+  uint32_t na, nb, i, j, ca;
+  uint64_t matched = 0;
+  int newer = 0, rc = 0;
+  if (ox && ox->sup_ok) {
+    a = ox->sup;
+    na = ox->nsup;
+  } else {
+    if (co_sorted_supers(node, &a, &na))
+      return -1;
+    if (ox) {
+      ox->sup = a;
+      ox->nsup = na;
+      ox->sup_ok = 1;
     }
-    if (rc)
-      break;
   }
-  free(ids);
+  if (co_sorted_supers(repl, &b, &nb)) {
+    if (!ox)
+      free(a);
+    return -1;
+  }
+  for (i = 0; i < nb; i = j) {
+    for (j = i + 1; j < nb && b[j] == b[i]; j++)
+      ;
+    ca = co_count(a, na, b[i]);
+    if (j - i > ca)
+      newer = 1;
+    matched += j - i < ca ? j - i : ca;
+  }
+  if (matched < na)
+    rc = co_dir(co, 0);
+  if (!rc && newer)
+    rc = co_dir(co, 1);
+  free(b);
+  if (!ox)
+    free(a);
   return rc;
 }
 
 /* CO_EQUAL, CO_OLDER or CO_NEWER, CO_BAD with the 1.6.1 text in err, or
  * -1 when out of memory. */
 static int node_compat(capnp_dyn_t *d, const capnp_ptr_t *node,
-                       const capnp_ptr_t *repl, char *err, size_t n) {
+                       const capnp_ptr_t *repl, aux_id_t *ox, char *err,
+                       size_t n) {
   compat_t co;
   free_read_t fr;
   capnp_ptr_t la, lb, a, b;
@@ -4382,7 +4438,7 @@ static int node_compat(capnp_dyn_t *d, const capnp_ptr_t *node,
   } else if (which == ND_ENUM) {
     co_cmp(&co, co_len(node, 3, &la), co_len(repl, 3, &lb));
   } else if (which == ND_IFACE) {
-    rc = co_supers(&co, node, repl);
+    rc = co_supers(&co, node, repl, ox);
     if (rc)
       goto out;
     na = co_len(node, 3, &la);
@@ -4630,7 +4686,7 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
         dyn_struct_t *ks = find_struct_id(d, id);
         int kr = ks ? validate_field_kinds(&w, ks) : 0;
         if (ks && !kr && old_node.kind == CAPNP_PK_STRUCT) {
-          int c = node_compat(d, &old_node, &node, err, sizeof(err));
+          int c = node_compat(d, &old_node, &node, NULL, err, sizeof(err));
           if (c < 0)
             kr = -1;
           else if (c == CO_BAD)
@@ -4656,7 +4712,7 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
         }
       }
       if (kept && which == ND_ENUM && old_node.kind == CAPNP_PK_STRUCT) {
-        int c = node_compat(d, &old_node, &node, err, sizeof(err));
+        int c = node_compat(d, &old_node, &node, NULL, err, sizeof(err));
         if (c < 0) {
           rc = -1;
           goto done;
@@ -4699,7 +4755,7 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
       capnp_ptr_t on;
       if (ox && ox->which == which && !ox->placeholder && ox->src != i &&
           capnp_list_get_struct(&d->nodes_list, ox->src, &on) == CAPNP_OK) {
-        int c = node_compat(d, &on, &node, err, sizeof(err));
+        int c = node_compat(d, &on, &node, ox, err, sizeof(err));
         if (c < 0) {
           rc = -1;
           goto done;
@@ -4724,8 +4780,11 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
         rc = -1;
         goto done;
       }
-      if (new_src)
-        aux_find(&w, id)->src = i;
+      if (new_src) {
+        aux_id_t *nx = aux_find(&w, id);
+        aux_sup_reset(nx);
+        nx->src = i;
+      }
     } else if (want && err[0] && schema_named(d, &node, want, name_budget))
       goto copy_err;
   }
@@ -4737,6 +4796,8 @@ done:
   capnp_amp_clear(&d->msg);
   walk_ix = outer_ix;
   walk_ix_free(&ix);
+  for (i = 0; i < w.naux; i++)
+    aux_sup_reset(&w.aux[i]);
   if (w.heap_aux)
     free(w.aux);
   return rc;
