@@ -2491,6 +2491,30 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
 
 static void free_enum_vals(dyn_enum_t *en);
 
+/* Grows en->vals to n zeroed entries and names to n slots. The names of
+ * the values read so far move to the new set. */
+static int grow_enum_vals(dyn_enum_t *en, uint32_t n, name_set_t *names) {
+  name_set_t big = {NULL, 0};
+  dyn_enum_val_t *p;
+  uint32_t j;
+  if (name_set_init(&big, n))
+    return -1;
+  p = (dyn_enum_val_t *)calloc(n, sizeof(*p));
+  if (!p) {
+    name_set_free(&big);
+    return -1;
+  }
+  memcpy(p, en->vals, (size_t)en->nvals * sizeof(*p));
+  free(en->vals);
+  en->vals = p;
+  for (j = 0; j < en->nvals; j++)
+    name_set_seen(&big, p[j].name);
+  en->nvals = n;
+  name_set_free(names);
+  *names = big;
+  return 0;
+}
+
 static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_enum_t *en;
   capnp_ptr_t enumerants, params;
@@ -2554,20 +2578,28 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     return CAPNP_OK;
   n = capnp_list_len(&enumerants);
   if (n > 0) {
+    /* SchemaLoader sizes only sawCodeOrder by the count. 2 zero-size
+     * enumerants share the empty name and fail, so the value table and
+     * the name set grow to the count after the first 2 pass. */
+    uint32_t cap = n < 2u ? n : 2u;
     uint8_t *saw = (uint8_t *)calloc((size_t)n, 1);
     name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
-    en->vals = (dyn_enum_val_t *)calloc(n, sizeof(dyn_enum_val_t));
-    if (!en->vals || !saw || name_set_init(&names, n)) {
+    en->vals = (dyn_enum_val_t *)calloc(cap, sizeof(dyn_enum_val_t));
+    if (!en->vals || !saw || name_set_init(&names, cap)) {
       free(en->vals);
       en->vals = NULL;
       free(saw);
       return CAPNP_ERR_ALLOC;
     }
-    en->nvals = n;
+    en->nvals = cap;
     for (i = 0; i < n; i++) {
       capnp_ptr_t ev;
       uint16_t co;
       const char *ename;
+      if (i == en->nvals && grow_enum_vals(en, n, &names)) {
+        free(saw);
+        return CAPNP_ERR_ALLOC;
+      }
       if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK) {
         note_fault_reject(d, en->name, en->id);
         free(saw);

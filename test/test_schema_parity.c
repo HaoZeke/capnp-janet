@@ -32,6 +32,17 @@ int __wrap_capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
   return __real_capnp_list_get_struct(list, index, out);
 }
 
+static int count_calloc;
+static uint64_t calloc_bytes;
+
+void *__real_calloc(size_t n, size_t size);
+
+void *__wrap_calloc(size_t n, size_t size) {
+  if (count_calloc && size && n <= UINT64_MAX / size)
+    calloc_bytes += (uint64_t)n * size;
+  return __real_calloc(n, size);
+}
+
 static void fail(const char *name, const char *why) {
   fprintf(stderr, "%s FAIL %s\n", name, why);
   g_fail = 1;
@@ -1983,6 +1994,33 @@ static void check_group_grow_charge(const char *dir) {
   }
 }
 
+/* 8388600 zero-size enumerants, which 1.6.1 rejects at the second for a
+ * duplicate empty name. SchemaLoader allocates 1 byte per enumerant for
+ * sawCodeOrder before that check, and nothing else in proportion. */
+static void check_enum_zero_size(const char *dir) {
+  const char *label = "enum-zero-size-8388600.bin";
+  char path[512], err[512];
+  uint8_t *buf = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  int rc;
+  join_path(path, sizeof(path), dir, label);
+  if (read_file(path, &buf, &n)) {
+    fail(label, "unreadable");
+    return;
+  }
+  calloc_bytes = 0;
+  count_calloc = 1;
+  rc = capnp_dyn_init_ex(&d, buf, n, err, sizeof(err));
+  count_calloc = 0;
+  capnp_dyn_free(d);
+  free(buf);
+  if (rc != CAPNP_ERR_SCHEMA || strcmp(err, "duplicate name; name = ") != 0)
+    fail(label, err);
+  if (calloc_bytes > 2u * 8388600u)
+    fail(label, "allocates in proportion to the enumerant count");
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -2007,6 +2045,7 @@ int main(int argc, char **argv) {
   check_zcomp_words(dir);
   check_brand_rss(dir);
   check_group_grow_charge(dir);
+  check_enum_zero_size(dir);
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;

@@ -503,14 +503,15 @@ test(
   timeout: 180,
 )
 
-# Linked from the objects so the test can count capnp_list_get_struct.
+# Linked from the objects so the test can count capnp_list_get_struct
+# and calloc.
 test_schema_parity = executable(
   'test_schema_parity',
   'test/test_schema_parity.c',
   objects: capnp_janet_lib.extract_all_objects(recursive: true),
   include_directories: [inc, test_inc],
   dependencies: [threads],
-  link_args: ['-Wl,--wrap=capnp_list_get_struct'],
+  link_args: ['-Wl,--wrap=capnp_list_get_struct', '-Wl,--wrap=calloc'],
 )
 test(
   'schema_parity',

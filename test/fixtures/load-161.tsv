@@ -99,6 +99,7 @@ schema-parity/encode-conform.bin	ok
 schema-parity/encode-conform.req	ok
 schema-parity/encode-kinds-child.bin	ok
 schema-parity/encode-kinds-x2.bin	ok
+schema-parity/enum-zero-size-8388600.bin	err	duplicate name; name = 
 schema-parity/g1-disc.bin	err	expected (static_cast<uint64_t>(structNode.getDiscriminantOffset()) + 1) * 16 <= dataSizeInBits [68719476736 <= 64]; union discriminant is out-of-bounds
 schema-parity/g10-offset.bin	err	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 4294967295; dataSizeInBits = 64; pointerCount = 0
 schema-parity/g2-count.bin	err	expected structNode.getDiscriminantCount() != 1 [1 != 1]; union must have at least two members
