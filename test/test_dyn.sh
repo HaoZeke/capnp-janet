@@ -519,9 +519,10 @@ if command -v python3 >/dev/null; then
 fi
 
 # The id and name indexes take a seed per process. A hostile request
-# built against an unseeded hash must load within 4 times the time of a
-# plain request of the same size, plus 20 ms for timer noise. 1.6.1
-# loads both in about the same time.
+# built against an unseeded hash must load within 4 times the CPU time of
+# a plain request of the same size, plus 20 ms for timer noise. CPU time
+# leaves out the time other tests hold the core. 1.6.1 loads both in
+# about the same time.
 if command -v python3 >/dev/null; then
   for p in ids names; do
     python3 "$ROOT/scripts/gen-schema-crafted.py" --write flood-$p \

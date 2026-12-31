@@ -1075,7 +1075,33 @@ done:
   return rc;
 }
 
-/* Prints the shortest of count loads of req in nanoseconds. */
+/* CPU time of the calling thread, so that other processes on the same
+ * cores do not count. Falls back to process CPU time, then to clock(). */
+static int cpu_now_ns(long long *out) {
+#if defined(CLOCK_THREAD_CPUTIME_ID) || defined(CLOCK_PROCESS_CPUTIME_ID)
+  struct timespec t;
+#endif
+  clock_t c;
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0) {
+    *out = (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+    return 0;
+  }
+#endif
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
+  if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t) == 0) {
+    *out = (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+    return 0;
+  }
+#endif
+  c = clock();
+  if (c == (clock_t)-1)
+    return 1;
+  *out = (long long)((double)c * (1e9 / (double)CLOCKS_PER_SEC));
+  return 0;
+}
+
+/* Prints the shortest of count loads of req in CPU nanoseconds. */
 static int cmd_load_time(const char *req, const char *count) {
   uint8_t *buf = NULL;
   size_t len = 0;
@@ -1085,20 +1111,23 @@ static int cmd_load_time(const char *req, const char *count) {
     return 1;
   for (i = 0; i < n; i++) {
     capnp_dyn_t *d = NULL;
-    struct timespec a, b;
-    long long ns;
-    int rc;
-    timespec_get(&a, TIME_UTC);
+    long long a, b, ns;
+    int rc, clk;
+    clk = cpu_now_ns(&a);
     rc = capnp_dyn_init(&d, buf, len);
-    timespec_get(&b, TIME_UTC);
+    clk |= cpu_now_ns(&b);
     capnp_dyn_free(d);
+    if (clk) {
+      fprintf(stderr, "%s: no CPU clock\n", req);
+      free(buf);
+      return 1;
+    }
     if (rc != CAPNP_OK) {
       fprintf(stderr, "%s: load gave rc %d\n", req, rc);
       free(buf);
       return 1;
     }
-    ns = (long long)(b.tv_sec - a.tv_sec) * 1000000000LL +
-         (b.tv_nsec - a.tv_nsec);
+    ns = b - a;
     if (best < 0 || ns < best)
       best = ns;
   }
