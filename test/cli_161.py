@@ -14,7 +14,9 @@ contain the listed token. "uncaught" cases record the "<location>: failed:
 "capnp-eval: ", with the error blocks of earlier messages before it.
 "warning" cases record the "*** WARNING ***" block of the format check,
 which capnp-eval's stderr must start with, or an empty block; they also
-compare stdout and the exit status. "repeat" cases are packed streams on
+compare stdout and the exit status. "usage" cases record the usage error
+of `capnp`, with the program name it was run as changed to "capnp-eval",
+and compare like "exact" cases. "repeat" cases are packed streams on
 which `capnp` writes the same message and error block without end; the
 first REPEAT_CAP bytes of each stream are recorded. capnp-eval must end
 with a nonzero status, its stdout must be a nonempty prefix of the recorded
@@ -455,6 +457,21 @@ for _name, _text in [
     ("blank", b"  \n"),
 ]:
     CASES.append(("text-lex-" + _name, "uncaught", ENCODE, _text, None))
+# Input that cannot be in the requested format is a usage error, which
+# names the format guessed from the first read buffer.
+for _name, _args, _data in [
+    ("text-assignment", ENCODE, b"u8 = 1"),
+    ("text-json", ["convert", "text:binary", SCHEMA, "Root"], b'{"u8": 1}'),
+    ("text-packed", ["convert", "text:binary", SCHEMA, "Root"], b"\xff" * 8),
+    ("text-no-guess", ["convert", "text:binary", SCHEMA, "Root"],
+     b"\xff\xff\xff\x7f" + b"\x01\x7f" * 40),
+    ("json-array", FROM_JSON, b"[1]"),
+    ("json-number", FROM_JSON, b"5"),
+    ("json-string", FROM_JSON, b'"x"'),
+    ("json-null", FROM_JSON, b"null"),
+    ("json-text", FROM_JSON, b"(u8 = 1)"),
+]:
+    CASES.append(("format-impossible-" + _name, "usage", _args, _data, None))
 
 
 def run(argv, stdin):
@@ -525,6 +542,8 @@ def record(capnp):
             se = uncaught_line(se)
         elif mode == "warning":
             se = warning_block(se)
+        elif mode == "usage":
+            se = se.replace(capnp + " " + args[0], "capnp-eval " + args[0])
         out[name] = {"ok": rc == 0, "stdout": so.hex(), "stderr": se}
     with open(EXPECTED, "w") as f:
         json.dump(out, f, indent=1, sort_keys=True)
@@ -571,7 +590,7 @@ def compare(build):
             why.append("exit status %d, 1.6.1 %s" % (rc, "0" if e["ok"] else "nonzero"))
         if so.hex() != e["stdout"]:
             why.append("stdout differs")
-        if mode in ("exact", "uncaught") and se != e["stderr"]:
+        if mode in ("exact", "uncaught", "usage") and se != e["stderr"]:
             diff = list(difflib.unified_diff(
                 e["stderr"].splitlines(), se.splitlines(), "1.6.1", "capnp-eval", lineterm=""))
             why.append("stderr differs:\n" + "\n".join(diff[:24]))

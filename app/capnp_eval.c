@@ -1177,9 +1177,13 @@ static int guess_format(const uint8_t *p, size_t n) {
   return -1;
 }
 
+/* The subcommand that kj::MainBuilder names in a usage error. */
+static const char *subcommand = "convert";
+
 /* checkPlausibility in compiler/capnp.c++ on the first read buffer.
  * Prints the warning for input that may be in another format or of
- * another type. 1 when the input cannot be in @fmt. */
+ * another type. 1, after the usage error of 1.6.1, when the input
+ * cannot be in @fmt. */
 static int check_plausibility(int fmt, const uint8_t *p, size_t n) {
   const char *f = fmt_name(fmt);
   int guess;
@@ -1187,6 +1191,16 @@ static int check_plausibility(int fmt, const uint8_t *p, size_t n) {
     n = 8192;
   switch (input_plausible(fmt, p, n)) {
   case PL_IMPOSSIBLE:
+    guess = guess_format(p, n);
+    fflush(stdout);
+    fprintf(stderr, "capnp-eval %s: The input is not in \"%s\" format.",
+            subcommand, f);
+    if (guess >= 0)
+      fprintf(stderr,
+              " It looks like it is in \"%s\" format. Try that instead.",
+              fmt_name(guess));
+    fprintf(stderr, "\nTry 'capnp-eval %s --help' for more information.\n",
+            subcommand);
     return 1;
   case PL_IMPLAUSIBLE:
     guess = guess_format(p, n);
@@ -1576,7 +1590,6 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
     return 1;
   }
   if (!quiet && check_plausibility(from_fmt, (const uint8_t *)in_buf, in_len)) {
-    fprintf(stderr, "capnp-eval: the input is not in the requested format\n");
     free(in_buf);
     return 1;
   }
@@ -3074,6 +3087,7 @@ int main(int argc, char **argv) {
     int rc;
     if (npos != 3)
       return 1;
+    subcommand = pos_args[0];
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
     if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports,
@@ -3095,6 +3109,7 @@ int main(int argc, char **argv) {
     int rc;
     if (npos != 3)
       return 1;
+    subcommand = pos_args[0];
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
     if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports,

@@ -354,6 +354,51 @@
   "stderr": "capnp-eval: capnp/arena.c++:70: failed: segment is too large; size = 536870912\n",
   "stdout": ""
  },
+ "format-impossible-json-array": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"json\" format. It looks like it is in \"binary\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-json-null": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"json\" format. It looks like it is in \"binary\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-json-number": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"json\" format. It looks like it is in \"binary\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-json-string": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"json\" format. It looks like it is in \"binary\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-json-text": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"json\" format. It looks like it is in \"text\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-text-assignment": {
+  "ok": false,
+  "stderr": "capnp-eval encode: The input is not in \"text\" format. It looks like it is in \"binary\" format. Try that instead.\nTry 'capnp-eval encode --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-text-json": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"text\" format. It looks like it is in \"json\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-text-no-guess": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"text\" format.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "format-impossible-text-packed": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"text\" format. It looks like it is in \"packed\" format. Try that instead.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
  "format-warning-binary-implausible-flat": {
   "ok": false,
   "stderr": "*** WARNING ***\nThe input data does not appear to be in \"binary\" format. It\nlooks like it may be in \"flat\" format. I'll try to parse\nit in \"binary\" format as you requested, but if it doesn't work,\ntry \"binary\" instead. Use --quiet to suppress this warning.\n*** END WARNING ***\n",
