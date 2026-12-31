@@ -1707,6 +1707,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           free(saw);
           free(saw_disc);
           if (ref_has(d, st->id)) {
+            note_group_ref(d, st, df->group_id);
             release_fields(st);
             st->disc_count = 0;
             st->dwords = 0;

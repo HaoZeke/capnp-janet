@@ -27,6 +27,7 @@ rpc-restore-unknown-double.bin	err	expected ref->kind() == WirePointer::LIST [0 
 rpc-restore-unknown-far.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 rpc-restore-unterminated.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 rpc-restore-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+schema-crafted/ref-group-enum.bin	err	expected loader.isGroupReferenceValid(groupId, nodeId); group field's type is not a group scoped to this struct; groupId = 4097
 schema-parity/ann-dfarvoid.bin	ok
 schema-parity/ann-farvoid.bin	ok
 schema-parity/ann-farzcomp.bin	ok
