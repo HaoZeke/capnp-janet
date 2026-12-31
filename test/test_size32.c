@@ -5,6 +5,7 @@
 #include "harness.h"
 
 #include <capnp-janet/capnp_builder.h>
+#include <capnp-janet/capnp_canonical.h>
 #include <capnp-janet/capnp_message.h>
 #include <capnp-janet/capnp_packed.h>
 #include <capnp-janet/capnp_transport.h>
@@ -97,6 +98,47 @@ static void test_unpack_growth(void) {
   free(in);
 }
 
+/* A List(UInt64) of 2^26 elements is 2^32 bits. Canonicalizing it with
+ * the traversal limit lifted, as capnp-eval does, has to copy every
+ * element. */
+static void test_canonical_list_bits(void) {
+  size_t count = (size_t)1 << 26, words = count + 2;
+  uint8_t *data;
+  capnp_segment_t seg;
+  capnp_message_t m = {0};
+  uint8_t *out = NULL;
+  size_t out_len = 0;
+  int rc;
+  if (!narrow("canonical-list-bits"))
+    return;
+  data = (uint8_t *)calloc(words, 8);
+  CHECK(data != NULL, "canonical input");
+  if (!data)
+    return;
+  capnp_store_le64(data, (uint64_t)1 << 48);
+  capnp_store_le64(data + 8, 1u | ((uint64_t)CAPNP_SZ_EIGHT << 32) |
+                                 ((uint64_t)count << 35));
+  capnp_store_le64(data + 16, 0x1111111111111111ULL);
+  capnp_store_le64(data + 8 * (words - 1), 0x2222222222222222ULL);
+  seg.data = data;
+  seg.words = words;
+  CHECK(capnp_message_from_segments(&m, &seg, 1) == CAPNP_OK,
+        "canonical message");
+  m.traversal_left = UINT64_MAX;
+  rc = capnp_canonicalize(&m, &out, &out_len);
+  CHECK(rc == CAPNP_OK, "canonicalize 2^26 elements");
+  CHECK_EQ_U64(out_len, (uint64_t)words * 8, "canonical length");
+  if (rc == CAPNP_OK && out_len == words * 8) {
+    CHECK(capnp_load_le64(out + 16) == 0x1111111111111111ULL,
+          "first element copied");
+    CHECK(capnp_load_le64(out + 8 * (words - 1)) == 0x2222222222222222ULL,
+          "last element copied");
+  }
+  free(out);
+  capnp_message_free(&m);
+  free(data);
+}
+
 /* 0x20000000 words times 8 plus the 8 byte table is 8 bytes in 32 bits,
  * and 0x1FFFFFFF or 0xFFFFFFFF words come to 0 bytes. */
 static void test_frame_size(void) {
@@ -121,13 +163,16 @@ static const struct {
   const char *name;
   void (*run)(void);
 } cases[] = {
+    {"unpack-growth", test_unpack_growth},
     {"shared-block-wrap", test_shared_block_wrap},
     {"max-seg-words-clamp", test_max_seg_words_clamp},
-    {"unpack-growth", test_unpack_growth},
+    {"canonical-list-bits", test_canonical_list_bits},
     {"frame-size", test_frame_size},
 };
 
-/* With an argument, only the case of that name runs. */
+/* With an argument, only the case of that name runs. unpack-growth
+ * runs first, while the 32-bit address space still has 2.5 GiB free in
+ * 2 blocks. */
 int main(int argc, char **argv) {
   size_t i;
   for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)

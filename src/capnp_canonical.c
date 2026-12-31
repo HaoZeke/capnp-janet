@@ -397,7 +397,10 @@ static int write_list_to_slot(capnp_builder_t *b, uint32_t slot_seg,
   }
 
   {
-    size_t bits = 0, nbytes, nwords, start;
+    /* 2^26 elements of 8 bytes are already 2^32 bits. The byte count
+     * of at most 2^29 - 1 elements of 8 bytes fits in 32 bits. */
+    uint64_t bits = 0;
+    size_t nbytes, nwords, start;
     uint32_t start_seg;
     int32_t off;
     uint64_t lw;
@@ -405,13 +408,13 @@ static int write_list_to_slot(capnp_builder_t *b, uint32_t slot_seg,
     switch (esize) {
     case CAPNP_SZ_VOID: bits = 0; break;
     case CAPNP_SZ_BIT: bits = n; break;
-    case CAPNP_SZ_BYTE: bits = (size_t)n * 8; break;
-    case CAPNP_SZ_TWO: bits = (size_t)n * 16; break;
-    case CAPNP_SZ_FOUR: bits = (size_t)n * 32; break;
-    case CAPNP_SZ_EIGHT: bits = (size_t)n * 64; break;
+    case CAPNP_SZ_BYTE: bits = (uint64_t)n * 8; break;
+    case CAPNP_SZ_TWO: bits = (uint64_t)n * 16; break;
+    case CAPNP_SZ_FOUR: bits = (uint64_t)n * 32; break;
+    case CAPNP_SZ_EIGHT: bits = (uint64_t)n * 64; break;
     default: return CAPNP_ERR_KIND;
     }
-    nbytes = (bits + 7) / 8;
+    nbytes = (size_t)((bits + 7) / 8);
     nwords = (nbytes + 7) / 8;
     if (alloc_local(b, nwords, &start_seg, &start))
       return CAPNP_ERR_ALLOC;
