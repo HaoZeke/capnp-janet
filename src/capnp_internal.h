@@ -281,6 +281,10 @@ CAPNP_JANET_HIDDEN capnp_fault_t capnp_load_fault(const capnp_message_t *m);
 CAPNP_JANET_HIDDEN void capnp_load_held(capnp_message_t *m, int on);
 /* Spend the amplification left after the second read. Returns 0 or a fault. */
 CAPNP_JANET_HIDDEN int capnp_amp_rest(capnp_message_t *m);
+/* 1, with the traversal fault set, when the pending amplification alone
+ * already passes the traversal limit, as totalSize() fails in 1.6.1
+ * before the node is validated. */
+CAPNP_JANET_HIDDEN int capnp_amp_over(capnp_message_t *m);
 /* Drop pending amplification. Used between schema nodes. */
 CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
 

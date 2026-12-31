@@ -44,6 +44,7 @@ schema-crafted/fields-four-dup.bin	err	duplicate name; name =
 schema-crafted/fields-ptr-dup.bin	err	duplicate name; name = a
 schema-crafted/fields-ptr-name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [c == 
 schema-crafted/fields-ptr-struct.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
+schema-crafted/fields-void-huge.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
 schema-crafted/generic-list-chain.bin	ok
 schema-crafted/json-enumerant-anns-struct.bin	ok
 schema-crafted/json-enumerant-name-null.bin	ok

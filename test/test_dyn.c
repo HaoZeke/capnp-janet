@@ -1028,8 +1028,20 @@ static int cmd_json_trip(const char *req, const char *type, const char *json,
   char *text = NULL;
   int rc = 1, drc;
   char err[512];
-  if (load_file(req, &buf, &len) ||
-      capnp_dyn_init_ex(&d, buf, len, err, sizeof(err)) != CAPNP_OK) {
+  if (load_file(req, &buf, &len))
+    return 1;
+  err[0] = 0;
+  drc = capnp_dyn_init_ex(&d, buf, len, err, sizeof(err));
+  if (strncmp(want, "load-error:", 11) == 0) {
+    rc = drc == CAPNP_OK || strcmp(err, want + 11) != 0;
+    if (rc)
+      fprintf(stderr, "%s: load gave rc %d \"%s\", want %s\n", req, drc, err,
+              want);
+    capnp_dyn_free(d);
+    free(buf);
+    return rc;
+  }
+  if (drc != CAPNP_OK) {
     fprintf(stderr, "%s: load failed: %s\n", req, d ? "" : err);
     free(buf);
     return 1;

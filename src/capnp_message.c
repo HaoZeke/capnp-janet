@@ -934,6 +934,18 @@ int capnp_amp_rest(capnp_message_t *m) {
   return charge(m, n);
 }
 
+int capnp_amp_over(capnp_message_t *m) {
+  struct capnp_load_st *st = capnp_load_state(m);
+  uint64_t n;
+  if (!st || !m)
+    return 0;
+  n = st->hold > UINT64_MAX - st->amp ? UINT64_MAX : st->amp + st->hold;
+  if (n <= m->traversal_left)
+    return 0;
+  fault_set(m, CAPNP_FAULT_TRAVERSAL, 0, 0, 0);
+  return 1;
+}
+
 static void pads_add(capnp_message_t *m, uint64_t n) {
   if (n > UINT64_MAX - m->traversal_left)
     return;

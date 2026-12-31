@@ -3654,7 +3654,8 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
        * loads it. A value keeps the reader limit of 64. */
       capnp_amp_clear(&d->msg);
       capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
-      if (capnp_struct_pads_node(&node, schema_deep(d))) {
+      if (capnp_struct_pads_node(&node, schema_deep(d)) ||
+          capnp_amp_over(node.msg)) {
         fault_text(&w);
         rejected = 1;
       } else

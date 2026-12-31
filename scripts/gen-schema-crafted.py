@@ -177,6 +177,16 @@ def const_deep_list_kind(depth):
     return make
 
 
+def members_void_huge():
+    # Struct S's fields pointer is a void list of 2^29 - 1 elements, 8
+    # bytes on the wire. 1.6.1 charges it in totalSize() and fails on the
+    # traversal limit before it validates a member.
+    r = Req(1)
+    s = r.node(0, 0xA001, "v:S", ND_STRUCT)
+    r.m.lptr(r.ptr(s, NODE, 3), r.m.alloc(0), VOID, (1 << 29) - 1)
+    return r.bytes()
+
+
 def wide_list_kind_near_limit():
     # Struct S has 1 field of type List(Struct E), and E is an enum. Both
     # Type structs have 20 data words. A void list of 8388520 elements
@@ -562,6 +572,7 @@ CASES = {
     "list70-struct-is-enum": deep_list_kind(70),
     "const-list70-struct-is-enum": const_deep_list_kind(70),
     "list-struct-is-enum-near-limit": wide_list_kind_near_limit,
+    "fields-void-huge": members_void_huge,
     "fields-ptr-name-no-nul": members_as(ND_STRUCT, PTR, [("abc", False)]),
     "fields-ptr-dup": members_as(ND_STRUCT, PTR, [("a", True), ("a", True)]),
     "fields-ptr-struct": members_as(ND_STRUCT, PTR, [None]),

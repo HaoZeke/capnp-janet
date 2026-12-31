@@ -433,6 +433,14 @@ capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
 # requests 1.6.1 encodes {"d":"AQI="}, {"d":[1,2]} and {"e":"aa"}, drops
 # the unknown member "zz", and rejects the enumerant "zz".
 CRAFTED="$ROOT/test/fixtures/schema-crafted"
+
+# A member list that is a void list of 2^29 - 1 elements fails on the
+# traversal limit before any member is read, as 1.6.1 fails in
+# totalSize(). Reading each element takes seconds and fails the limit.
+if command -v timeout >/dev/null; then
+  timeout 2 "$BIN" json-trip "$CRAFTED/fields-void-huge.bin" S '{}' \
+    "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+fi
 "$BIN" json-trip "$CRAFTED/field-ann-eight-base64.bin" S '{"d":"AQI="}' '{"d": "AQI="}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"d":[1,2]}' '{"d": [1, 2]}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"zz":[1,2]}' '{}'
