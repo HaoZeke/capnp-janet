@@ -6,6 +6,7 @@
 
 #include <capnp-janet/capnp_builder.h>
 #include <capnp-janet/capnp_message.h>
+#include <capnp-janet/capnp_packed.h>
 #include <capnp-janet/capnp_transport.h>
 
 #include "capnp_internal.h"
@@ -61,6 +62,41 @@ static void test_max_seg_words_clamp(void) {
   capnp_builder_free(&b);
 }
 
+/* The first output estimate for 2^29 - 256 input bytes is 4 bytes per
+ * input byte plus 64, which is 2^31 - 960. Each "00 ff" pair unpacks to
+ * 256 zero words, so the output passes that estimate after 2 MiB of
+ * input. Doubling it then passes 2^32 and has to be refused. */
+static void test_unpack_growth(void) {
+  size_t n = ((size_t)1 << 29) - 256, i;
+  uint8_t *in, *out = NULL, *probe;
+  size_t out_len = 0;
+  int rc;
+  if (!narrow("unpack-growth"))
+    return;
+#if defined(__SANITIZE_ADDRESS__)
+  printf("skip unpack-growth: the sanitizer allocator refuses a 2 GiB block "
+         "on a 32-bit target\n");
+  return;
+#endif
+  in = (uint8_t *)malloc(n);
+  probe = in ? (uint8_t *)malloc(n * 4 + 64) : NULL;
+  if (!probe) {
+    printf("skip unpack-growth: no room for a 512 MiB input and a 2 GiB "
+           "output\n");
+    free(in);
+    return;
+  }
+  free(probe);
+  for (i = 0; i < n; i += 2) {
+    in[i] = 0x00;
+    in[i + 1] = 0xff;
+  }
+  rc = capnp_unpack(in, n, &out, &out_len);
+  CHECK(rc == CAPNP_ERR_ALLOC && out == NULL, "4 GiB unpack refused");
+  free(out);
+  free(in);
+}
+
 /* 0x20000000 words times 8 plus the 8 byte table is 8 bytes in 32 bits,
  * and 0x1FFFFFFF or 0xFFFFFFFF words come to 0 bytes. */
 static void test_frame_size(void) {
@@ -87,6 +123,7 @@ static const struct {
 } cases[] = {
     {"shared-block-wrap", test_shared_block_wrap},
     {"max-seg-words-clamp", test_max_seg_words_clamp},
+    {"unpack-growth", test_unpack_growth},
     {"frame-size", test_frame_size},
 };
 
