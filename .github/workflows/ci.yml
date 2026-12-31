@@ -76,6 +76,12 @@ jobs:
           set -o pipefail
           pixi run -e janet -- meson test -C build-janet ptr_index --print-errorlogs | tee /tmp/ptr-index.txt
           grep -E 'ptr_index[[:space:]]+OK' /tmp/ptr-index.txt
+      - name: list byte buffers and byte views read through the native module
+        run: |
+          set -o pipefail
+          pixi run -e janet -- meson test -C build-janet list_bytes bytes_view --print-errorlogs | tee /tmp/list-bytes.txt
+          grep -E 'list_bytes[[:space:]]+OK' /tmp/list-bytes.txt
+          grep -E 'bytes_view[[:space:]]+OK' /tmp/list-bytes.txt
       - name: generated builders execute through the native module
         run: |
           CAPNP_JANET_BUILD="$PWD/build-janet" \
@@ -148,5 +154,8 @@ jobs:
           pixi run -- meson compile -C build-interop
       - name: The interop test ran rather than being skipped
         run: |
-          pixi run -- meson test -C build-interop rpc_interop_cpp --print-errorlogs
+          set -o pipefail
+          pixi run -- meson test -C build-interop rpc_interop_cpp rpc_flow_peer --print-errorlogs | tee /tmp/interop.txt
+          grep -E 'rpc_interop_cpp[[:space:]]+OK' /tmp/interop.txt
+          grep -E 'rpc_flow_peer[[:space:]]+OK' /tmp/interop.txt
           test -x build-interop/rpc_peer_server
