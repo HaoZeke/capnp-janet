@@ -383,9 +383,14 @@ hdr = struct.pack("<I", len(sizes) - 1) + b"".join(struct.pack("<I", s) for s in
 hdr += b"\0" * (len(hdr) % 8)
 body = struct.pack("<Q", 0x0000000200000002) + b"\0" * 64
 open(sys.argv[1], "wb").write(hdr + body)' "$TMP/in.bin"
+# macOS, and qemu-user for the programs it runs, accept the limit and do
+# not enforce it.
 if grep -q __asan_init "$BIN"; then
   echo "skip segments-2^32-words: AddressSanitizer cannot start under a" \
     "1 GiB RLIMIT_AS" >&2
+elif (ulimit -v 1048576 2>/dev/null || exit 0
+  python3 -c 'bytearray(2 << 30)') >/dev/null 2>&1; then
+  echo "skip segments-2^32-words: a 1 GiB RLIMIT_AS is not enforced here" >&2
 else
   rc=0
   (
