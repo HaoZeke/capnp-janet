@@ -9,7 +9,9 @@ Each case runs one subcommand on one stdin. "exact" cases compare stdout,
 stderr and whether the exit status is 0. "status" cases end in an uncaught
 kj exception in `capnp`, whose text carries C++ source lines and a stack;
 they compare stdout and the exit status, and capnp-eval's stderr must
-contain the listed token. The exit status is the number of failing cases.
+contain the listed token. "uncaught" cases record the "<location>: failed:
+<description>" line of that exception, which capnp-eval must print after
+"capnp-eval: ", with the error blocks of earlier messages before it. The exit status is the number of failing cases.
 """
 import difflib
 import json
@@ -232,10 +234,89 @@ CASES += [
      "capnp/compiler/capnp.c++:1059: failed: expected message.isCanonical()"),
 ]
 
+for _name, _text in [
+    ("bool-number", b'{"b": 1}'),
+    ("bool-string", b'{"b": "true"}'),
+    ("u8-bool", b'{"u8": true}'),
+    ("u8-list", b'{"u8": [1]}'),
+    ("i64-object", b'{"i64": {}}'),
+    ("u64-null", b'{"num": null}'),
+    ("f64-bool", b'{"f64": true}'),
+    ("f32-list", b'{"f32": []}'),
+    ("text-number", b'{"text": 5}'),
+    ("text-list", b'{"text": []}'),
+    ("texts-element", b'{"texts": ["a", 1]}'),
+    ("bools-element", b'{"bools": [true, 1]}'),
+    ("ints-element", b'{"ints": [1, "x", true]}'),
+    ("nested-element", b'{"nested": [[true]]}'),
+    ("data-number", b'{"data": 5}'),
+    ("data-256", b'{"data": [256]}'),
+    ("data-fraction", b'{"data": [255.5]}'),
+    ("data-negative", b'{"data": [-1]}'),
+    ("data-huge", b'{"data": [1e300]}'),
+    ("data-3e9", b'{"data": [3e9]}'),
+    ("datas-element", b'{"datas": [[1], 5]}'),  # codespell:ignore datas
+    ("datas-byte", b'{"datas": [[300]]}'),  # codespell:ignore datas
+    ("enum-unknown", b'{"color": "pink"}'),
+    ("enum-bool", b'{"color": true}'),
+    ("enum-list", b'{"color": []}'),
+    ("struct-number", b'{"child": 5}'),
+    ("struct-list", b'{"child": []}'),
+    ("items-element", b'{"items": [{"id": 1}, 2]}'),
+    ("soft-then-fatal", b'{"u8": 256, "text": 5}'),
+    ("second-message-fatal", b'{"u8": 256}\n{"text": 5}'),
+    ("ends-early", b'{"u8": 1'),
+    ("ends-after-key", b'{"u8"'),
+    ("ends-in-string", b'{"text": "abc'),
+    ("leading-zero", b'{"u8": 01}'),
+    ("plus-sign", b'{"u8": +1}'),
+    ("trailing-comma", b'{"u8": 1,}'),
+    ("single-quotes", b"{'u8': 1}"),
+    ("bare-key", b'{u8: 1}'),
+    ("missing-colon", b'{"u8" 1}'),
+    ("input-remains", b'{"u8": 1} x'),
+    ("extra-brace", b'{"u8": 1}}'),
+    ("bad-escape", b'{"text": "a\\x"}'),
+    ("bad-unicode", b'{"text": "\\u12g4"}'),
+    ("short-unicode", b'{"text": "\\u12"}'),
+    ("unicode-at-end", b'{"text": "\\u1'),
+    ("lone-minus", b'{"u8": -}'),
+    ("minus-dot", b'{"u8": -.5}'),
+    ("dot", b'{"u8": .5}'),
+    ("tru", b'{"u8": tru}'),  # codespell:ignore tru
+    ("nul", b'{"u8": nul}'),
+    ("short-true", b'{"u8": t'),
+    ("nested-65", b'{"child": ' * 65 + b'{}' + b'}' * 65),
+    ("array-65", b'{"nested": ' + b'[' * 64 + b']' * 64 + b'}'),
+]:
+    CASES.append(("json-fatal-" + _name, "uncaught", FROM_JSON, _text, None))
+
+for _name, _text in [
+    ("anypointer", b'{"any": {}}'),
+    ("anypointer-null", b'{"any": null}'),
+    ("capability", b'{"cap": null}'),
+]:
+    CASES.append(("json-fatal-" + _name, "uncaught",
+                  ["convert", "json:binary", ANN, "Opaque"], _text, None))
+
+for _name, _text in [
+    ("tag-number", b'{"kind": 5}'),
+    ("tag-null", b'{"kind": null, "x": 1}'),
+]:
+    CASES.append(("json-fatal-" + _name, "uncaught",
+                  ["convert", "json:binary", ANN, "Tagged"], _text, None))
+
 
 def run(argv, stdin):
     p = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
+
+
+def uncaught_line(stderr):
+    head, sep, tail = stderr.partition("*** Uncaught exception ***\n")
+    if not sep or not tail:
+        raise SystemExit("no uncaught exception: %r" % stderr)
+    return head + "capnp-eval: " + tail.splitlines()[0] + "\n"
 
 
 def record(capnp):
@@ -244,6 +325,8 @@ def record(capnp):
         rc, so, se = run([capnp] + args, stdin)
         if mode == "status":
             se = ""
+        elif mode == "uncaught":
+            se = uncaught_line(se)
         out[name] = {"ok": rc == 0, "stdout": so.hex(), "stderr": se}
     with open(EXPECTED, "w") as f:
         json.dump(out, f, indent=1, sort_keys=True)
@@ -267,7 +350,7 @@ def compare(build):
             why.append("exit status %d, 1.6.1 %s" % (rc, "0" if e["ok"] else "nonzero"))
         if so.hex() != e["stdout"]:
             why.append("stdout differs")
-        if mode == "exact" and se != e["stderr"]:
+        if mode in ("exact", "uncaught") and se != e["stderr"]:
             diff = list(difflib.unified_diff(
                 e["stderr"].splitlines(), se.splitlines(), "1.6.1", "capnp-eval", lineterm=""))
             why.append("stderr differs:\n" + "\n".join(diff[:24]))

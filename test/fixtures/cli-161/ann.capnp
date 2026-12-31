@@ -14,3 +14,10 @@ struct Opaque {
   any @0 :AnyPointer;
   cap @1 :Cap;
 }
+
+struct Tagged $Json.discriminator(name = "kind") {
+  union {
+    x @0 :UInt8;
+    y @1 :Text;
+  }
+}

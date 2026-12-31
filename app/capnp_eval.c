@@ -1309,7 +1309,9 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
         conv_note(&e, capnp_dyn_soft_desc(), capnp_dyn_soft_loc());
       if (rc != CAPNP_OK ||
           capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
-        if (rc != CAPNP_OK && capnp_dyn_error(dyn)[0])
+        if (rc != CAPNP_OK && capnp_dyn_fatal_desc()[0])
+          fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_fatal_desc());
+        else if (rc != CAPNP_OK && capnp_dyn_error(dyn)[0])
           fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_error(dyn));
         free(msg_bytes);
         free(in_buf);

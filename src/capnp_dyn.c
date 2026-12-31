@@ -8128,6 +8128,291 @@ static int soft_fail(const char *loc, const char *fmt, ...) {
   return 0;
 }
 
+/* The first error of a decode that kj throws as a fatal exception, which
+ * `capnp convert` prints as "<location>: failed: <description>". */
+static _Thread_local char dec_fatal[1024];
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static void fatal_note(int json_line, const char *fmt, ...) {
+  va_list ap;
+  int n;
+  if (!dec_recover || dec_fatal[0])
+    return;
+  n = snprintf(dec_fatal, sizeof(dec_fatal),
+               "capnp/compat/json.c++:%d: failed: ", json_line);
+  if (n < 0 || (size_t)n >= sizeof(dec_fatal))
+    return;
+  va_start(ap, fmt);
+  vsnprintf(dec_fatal + n, sizeof(dec_fatal) - (size_t)n, fmt, ap);
+  va_end(ap);
+}
+
+/* Parser and Input in compat/json.c++, which read the whole message
+ * before JsonCodec decodes it. Only the checks that throw are kept, so a
+ * message this accepts can still fail in the decoder. */
+typedef struct {
+  const char *s;
+  size_t i, n;
+  size_t depth;
+} cxx_json_t;
+
+#define CXX_JSON_MAX_DEPTH 64
+
+static int cj_exhausted(const cxx_json_t *p) {
+  return p->i >= p->n || p->s[p->i] == '\0';
+}
+
+static int cj_next(cxx_json_t *p, char *c) {
+  if (cj_exhausted(p)) {
+    fatal_note(542, "expected !exhausted(); JSON message ends prematurely.");
+    return -1;
+  }
+  *c = p->s[p->i];
+  return 0;
+}
+
+static void cj_ws(cxx_json_t *p) {
+  while (!cj_exhausted(p) && (p->s[p->i] == ' ' || p->s[p->i] == '\n' ||
+                              p->s[p->i] == '\r' || p->s[p->i] == '\t'))
+    p->i++;
+}
+
+static int cj_consume_char(cxx_json_t *p, char want) {
+  char c;
+  if (cj_next(p, &c))
+    return -1;
+  if (c != want) {
+    fatal_note(566,
+               "expected current == expected [%c == %c]; Unexpected input in "
+               "JSON message.",
+               c, want);
+    return -1;
+  }
+  p->i++;
+  return 0;
+}
+
+static int cj_try(cxx_json_t *p, char want) {
+  if (cj_exhausted(p) || p->s[p->i] != want)
+    return 0;
+  p->i++;
+  return 1;
+}
+
+static int cj_consume_word(cxx_json_t *p, const char *word) {
+  size_t k = strlen(word);
+  if (p->n - p->i < k) {
+    fatal_note(572, "expected wrapped.size() >= expected.size() [%zu >= %zu]",
+               p->n - p->i, k);
+    return -1;
+  }
+  if (memcmp(p->s + p->i, word, k) != 0) {
+    fatal_note(575,
+               "expected prefix == expected [%.*s == %s]; Unexpected input in "
+               "JSON message.",
+               (int)k, p->s + p->i, word);
+    return -1;
+  }
+  p->i += k;
+  return 0;
+}
+
+static int cj_digits(cxx_json_t *p) {
+  while (!cj_exhausted(p) && p->s[p->i] >= '0' && p->s[p->i] <= '9')
+    p->i++;
+  return 0;
+}
+
+static int cj_number(cxx_json_t *p) {
+  cj_try(p, '-');
+  if (!cj_try(p, '0')) {
+    char c;
+    if (cj_next(p, &c))
+      return -1;
+    if (!(c >= '1' && c <= '9')) {
+      fatal_note(590, "expected predicate(current); Unexpected input in JSON "
+                      "message.");
+      return -1;
+    }
+    p->i++;
+    cj_digits(p);
+  }
+  if (cj_try(p, '.'))
+    cj_digits(p);
+  if (cj_try(p, 'e') || cj_try(p, 'E')) {
+    if (!cj_try(p, '+'))
+      cj_try(p, '-');
+    cj_digits(p);
+  }
+  return 0;
+}
+
+static int cj_string(cxx_json_t *p) {
+  char c;
+  if (cj_consume_char(p, '"'))
+    return -1;
+  do {
+    while (!cj_exhausted(p) && p->s[p->i] != '"' && p->s[p->i] != '\\')
+      p->i++;
+    if (cj_next(p, &c))
+      return -1;
+    if (c == '\\') {
+      p->i++;
+      if (cj_next(p, &c))
+        return -1;
+      if (strchr("\"\\/bfnrt", c) && c != '\0') {
+        p->i++;
+      } else if (c == 'u') {
+        size_t k;
+        p->i++;
+        if (p->n - p->i < 4) {
+          fatal_note(547, "expected numBytes <= wrapped.size() [4 <= %zu]; "
+                          "JSON message ends prematurely.",
+                     p->n - p->i);
+          return -1;
+        }
+        for (k = 0; k < 4; k++) {
+          char h = p->s[p->i + k];
+          if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') ||
+                (h >= 'A' && h <= 'F'))) {
+            fatal_note(830, "Invalid hex digit in unicode escape.; c = %c", h);
+            return -1;
+          }
+        }
+        p->i += 4;
+      } else {
+        fatal_note(774, "Invalid escape in JSON string.");
+        return -1;
+      }
+    }
+    if (cj_next(p, &c))
+      return -1;
+  } while (c != '"');
+  p->i++;
+  return 0;
+}
+
+static int cj_value(cxx_json_t *p);
+
+static int cj_container(cxx_json_t *p, char open, char close, int line) {
+  int expect_comma = 0;
+  char c;
+  if (cj_consume_char(p, open))
+    return -1;
+  if (++p->depth > CXX_JSON_MAX_DEPTH) {
+    fatal_note(line,
+               "expected ++nestingDepth <= maxNestingDepth [%zu <= %d]; JSON "
+               "message nested too deeply.",
+               p->depth, CXX_JSON_MAX_DEPTH);
+    return -1;
+  }
+  for (;;) {
+    cj_ws(p);
+    if (cj_next(p, &c))
+      return -1;
+    if (c == close)
+      break;
+    if (expect_comma) {
+      cj_ws(p);
+      if (cj_consume_char(p, ','))
+        return -1;
+      cj_ws(p);
+    }
+    if (open == '{') {
+      if (cj_string(p))
+        return -1;
+      cj_ws(p);
+      if (cj_consume_char(p, ':'))
+        return -1;
+      cj_ws(p);
+    }
+    if (cj_value(p))
+      return -1;
+    expect_comma = 1;
+  }
+  p->depth--;
+  p->i++;
+  return 0;
+}
+
+static int cj_value(cxx_json_t *p) {
+  char c;
+  int rc;
+  cj_ws(p);
+  if (cj_exhausted(p)) {
+    fatal_note(638,
+               "expected !input.exhausted(); JSON message ends prematurely.");
+    return -1;
+  }
+  c = p->s[p->i];
+  switch (c) {
+  case 'n':
+    rc = cj_consume_word(p, "null");
+    break;
+  case 'f':
+    rc = cj_consume_word(p, "false");
+    break;
+  case 't':
+    rc = cj_consume_word(p, "true");
+    break;
+  case '"':
+    rc = cj_string(p);
+    break;
+  case '[':
+    rc = cj_container(p, '[', ']', 671);
+    break;
+  case '{':
+    rc = cj_container(p, '{', '}', 706);
+    break;
+  default:
+    if (c == '-' || (c >= '0' && c <= '9')) {
+      rc = cj_number(p);
+    } else {
+      fatal_note(650, "Unexpected input in JSON message.");
+      rc = -1;
+    }
+    break;
+  }
+  if (rc == 0)
+    cj_ws(p);
+  return rc;
+}
+
+/* JsonCodec::decodeRaw: 0 when Parser accepts the message. */
+static int cxx_json_check(const char *s, size_t n) {
+  cxx_json_t p;
+  p.s = s;
+  p.i = 0;
+  p.n = n;
+  p.depth = 0;
+  if (cj_value(&p))
+    return -1;
+  if (!cj_exhausted(&p)) {
+    fatal_note(857, "expected parser.inputExhausted(); Input remains after "
+                    "parsing JSON.");
+    return -1;
+  }
+  return 0;
+}
+
+/* KJ_REQUIRE(byte(x) == x) in JsonCodec::decode. byte(x) of a double
+ * outside the byte range is undefined in C++; a release x86-64 build
+ * truncates to 32 bits, keeps the low byte, and gives 0 past that range,
+ * which is what the message shows. */
+static void fatal_byte(double x) {
+  char xs[40];
+  unsigned b = 0;
+  if (x > -2147483649.0 && x < 2147483648.0)
+    b = (unsigned)(int32_t)x & 0xffu;
+  fmt_f64(x, xs, sizeof(xs));
+  fatal_note(488,
+             "expected byte(x) == x [%u == %s]; Number in byte array is not "
+             "an integer in [0, 255]",
+             b, xs);
+}
+
 /* Line and columns as ThrowingErrorReporter (serialize-text.c++) counts
  * them: the line is 1-based and a column counts from the newline before
  * it, so it is 0-based on the first line only. */
@@ -9482,6 +9767,8 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
                      (unsigned long long)(raw & umax),
                      (unsigned long long)raw, (unsigned long long)raw);
   }
+  if (json)
+    fatal_note(is_signed ? 446 : 459, "Expected integer value");
   return -1;
 }
 
@@ -9520,6 +9807,8 @@ static int vnode_to_float(const vnode_t *v, uint16_t which, int json,
         return -1;
     }
   } else {
+    if (json)
+      fatal_note(471, "Expected float value");
     return -1;
   }
   if (which == TY_F32) {
@@ -9558,6 +9847,11 @@ static int vnode_to_enum(capnp_dyn_t *d, uint64_t enum_id,
         }
       }
     }
+    fatal_note(1375,
+               "expected nameToValue.find(input.getString()) != nullptr; "
+               "invalid enum value; input.getString() = %.*s",
+               v->kind == VK_STR ? (int)v->slen : 0,
+               v->kind == VK_STR && v->str ? v->str : "");
     return -1;
   }
   if (v->kind == VK_IDENT) {
@@ -10099,6 +10393,8 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
     for (i = 0; i < n; i++) {
       int use = text_elem(d, elem_rt, v->kids[i], json);
       if (use < 0 || (use && v->kids[i]->kind != VK_BOOL)) {
+        if (json)
+          fatal_note(433, "Expected boolean value");
         dyn_note_bad(d, v->kids[i]);
         free(items);
         return -1;
@@ -10232,6 +10528,8 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
     for (i = 0; i < n; i++) {
       int use = text_elem(d, elem_rt, v->kids[i], json);
       if (use < 0 || (use && v->kids[i]->kind != VK_STR)) {
+        if (json)
+          fatal_note(478, "Expected text value");
         dyn_note_bad(d, v->kids[i]);
         free(texts);
         free(lens);
@@ -10277,6 +10575,7 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
         for (j = 0; j < bn; j++) {
           uint64_t bval = 0;
           if (json_byte(kv->kids[j], &bval)) {
+            fatal_byte(kv->kids[j]->fval);
             dyn_note_bad(d, kv->kids[j]);
             free(bytes);
             return -1;
@@ -10288,6 +10587,8 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
         if (rc)
           return -1;
       } else {
+        if (json)
+          fatal_note(494, "Expected data value");
         dyn_note_bad(d, kv);
         return -1;
       }
@@ -10795,6 +11096,8 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
     break;
   case TY_BOOL:
     if (v->kind != VK_BOOL) {
+      if (json)
+        fatal_note(433, "Expected boolean value");
       rc = -1;
       value_bad = 1;
     } else
@@ -10837,6 +11140,8 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
   }
   case TY_TEXT:
     if (v->kind != VK_STR) {
+      if (json)
+        fatal_note(478, "Expected text value");
       rc = -1;
       value_bad = 1;
     } else {
@@ -10899,6 +11204,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
       for (i = 0; i < bn && rc == 0; i++) {
         uint64_t bval = 0;
         if (json_byte(v->kids[i], &bval)) {
+          fatal_byte(v->kids[i]->fval);
           dyn_note_bad(d, v->kids[i]);
           rc = -1;
           value_bad = 1;
@@ -10911,6 +11217,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
                                     bytes, bn);
       free(bytes);
     } else {
+      fatal_note(494, "Expected data value");
       rc = -1;
       value_bad = 1;
       if (v->kind == VK_STR)
@@ -10955,8 +11262,15 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
   }
   default:
     rc = -1;
-    if (json)
+    if (json) {
+      if (ft.which == TY_ANY)
+        fatal_note(522, "don't know how to JSON-decode AnyPointer; please "
+                        "register a JsonCodec::Handler for this");
+      else if (ft.which == TY_IFACE)
+        fatal_note(519, "don't know how to JSON-decode capabilities; please "
+                        "register a JsonCodec::Handler for this");
       value_bad = 1;
+    }
     break;
   }
   free_rtype(&ft);
@@ -11469,6 +11783,7 @@ decode_field_again:
   /* 1. Check if `key` is the union discriminator tag */
   if (tag_name && strcmp(key, tag_name) == 0) {
     if (val->kind != VK_STR) {
+      fatal_note(1284, "expected value.isString(); Expected string value.");
       dyn_note_bad(d, val);
       dyn_err_bad_json(d, key);
       result = -1;
@@ -11762,8 +12077,10 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
       return build_field_from_vnode(d, st, &st->fields[0], env, v, body, 0,
                                     depth + 1);
     }
-    if (json)
+    if (json) {
+      fatal_note(1127, "expected input.isObject()");
       dyn_note_bad(d, v);
+    }
     return -1;
   }
 
@@ -12024,7 +12341,13 @@ int capnp_dyn_decode_json_recover(capnp_dyn_t *d, const char *type_name,
   dec_soft = 0;
   dec_soft_desc[0] = 0;
   dec_soft_loc[0] = 0;
+  dec_fatal[0] = 0;
   dec_text = NULL;
+  if (cxx_json_check(text, len)) {
+    dec_recover = 0;
+    dyn_set_err(d, "json: the input is not valid JSON");
+    return CAPNP_ERR_ARG;
+  }
   rc = decode_root_impl(d, type_name, text, len, 1, out, out_len);
   dec_recover = 0;
   dec_text = NULL;
@@ -12041,6 +12364,7 @@ int capnp_dyn_decode_text_recover(capnp_dyn_t *d, const char *type_name,
   dec_soft = 0;
   dec_soft_desc[0] = 0;
   dec_soft_loc[0] = 0;
+  dec_fatal[0] = 0;
   dec_text = text;
   rc = decode_root_impl(d, type_name, text, len, 0, out, out_len);
   dec_recover = 0;
@@ -12082,6 +12406,8 @@ int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
 const char *capnp_dyn_soft_desc(void) { return dec_soft_desc; }
 
 const char *capnp_dyn_soft_loc(void) { return dec_soft_loc; }
+
+const char *capnp_dyn_fatal_desc(void) { return dec_fatal; }
 
 /* --- capnp eval implementation --- */
 

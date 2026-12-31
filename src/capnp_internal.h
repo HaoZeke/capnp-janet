@@ -167,6 +167,9 @@ CAPNP_JANET_HIDDEN int capnp_dyn_main_scope_has(capnp_dyn_t *d,
 /* The kj description and code location of the first error the last
  * decode_*_recover call went on after, or "" when there was none. */
 CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_desc(void);
+/* "<location>: failed: <description>" of the kj exception `capnp convert`
+ * would not catch for the last decode_*_recover call, or "". */
+CAPNP_JANET_HIDDEN const char *capnp_dyn_fatal_desc(void);
 CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_loc(void);
 /* Canonical copy of @root, a struct, list, or null. A corrupt pointer is
  * written as null and sets *soft, and a section is truncated by its raw

@@ -474,6 +474,296 @@
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected endPtr == s.end() [x == ]; String does not contain valid number; s = x\nCode location: kj/string.c++:65\n*** END ERROR ***\n",
   "stdout": "00000000110000000000000005000b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
  },
+ "json-fatal-anypointer": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:522: failed: don't know how to JSON-decode AnyPointer; please register a JsonCodec::Handler for this\n",
+  "stdout": ""
+ },
+ "json-fatal-anypointer-null": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:522: failed: don't know how to JSON-decode AnyPointer; please register a JsonCodec::Handler for this\n",
+  "stdout": ""
+ },
+ "json-fatal-array-65": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:671: failed: expected ++nestingDepth <= maxNestingDepth [65 <= 64]; JSON message nested too deeply.\n",
+  "stdout": ""
+ },
+ "json-fatal-bad-escape": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:774: failed: Invalid escape in JSON string.\n",
+  "stdout": ""
+ },
+ "json-fatal-bad-unicode": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:830: failed: Invalid hex digit in unicode escape.; c = g\n",
+  "stdout": ""
+ },
+ "json-fatal-bare-key": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:566: failed: expected current == expected [u == \"]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-bool-number": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:433: failed: Expected boolean value\n",
+  "stdout": ""
+ },
+ "json-fatal-bool-string": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:433: failed: Expected boolean value\n",
+  "stdout": ""
+ },
+ "json-fatal-bools-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:433: failed: Expected boolean value\n",
+  "stdout": ""
+ },
+ "json-fatal-capability": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:519: failed: don't know how to JSON-decode capabilities; please register a JsonCodec::Handler for this\n",
+  "stdout": ""
+ },
+ "json-fatal-data-256": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:488: failed: expected byte(x) == x [0 == 256]; Number in byte array is not an integer in [0, 255]\n",
+  "stdout": ""
+ },
+ "json-fatal-data-3e9": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:488: failed: expected byte(x) == x [0 == 3000000000]; Number in byte array is not an integer in [0, 255]\n",
+  "stdout": ""
+ },
+ "json-fatal-data-fraction": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:488: failed: expected byte(x) == x [255 == 255.5]; Number in byte array is not an integer in [0, 255]\n",
+  "stdout": ""
+ },
+ "json-fatal-data-huge": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:488: failed: expected byte(x) == x [0 == 1e300]; Number in byte array is not an integer in [0, 255]\n",
+  "stdout": ""
+ },
+ "json-fatal-data-negative": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:488: failed: expected byte(x) == x [255 == -1]; Number in byte array is not an integer in [0, 255]\n",
+  "stdout": ""
+ },
+ "json-fatal-data-number": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:494: failed: Expected data value\n",
+  "stdout": ""
+ },
+ "json-fatal-datas-byte": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:488: failed: expected byte(x) == x [44 == 300]; Number in byte array is not an integer in [0, 255]\n",
+  "stdout": ""
+ },
+ "json-fatal-datas-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:494: failed: Expected data value\n",
+  "stdout": ""
+ },
+ "json-fatal-dot": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:650: failed: Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-ends-after-key": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:542: failed: expected !exhausted(); JSON message ends prematurely.\n",
+  "stdout": ""
+ },
+ "json-fatal-ends-early": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:542: failed: expected !exhausted(); JSON message ends prematurely.\n",
+  "stdout": ""
+ },
+ "json-fatal-ends-in-string": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:542: failed: expected !exhausted(); JSON message ends prematurely.\n",
+  "stdout": ""
+ },
+ "json-fatal-enum-bool": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1375: failed: expected nameToValue.find(input.getString()) != nullptr; invalid enum value; input.getString() = \n",
+  "stdout": ""
+ },
+ "json-fatal-enum-list": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1375: failed: expected nameToValue.find(input.getString()) != nullptr; invalid enum value; input.getString() = \n",
+  "stdout": ""
+ },
+ "json-fatal-enum-unknown": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1375: failed: expected nameToValue.find(input.getString()) != nullptr; invalid enum value; input.getString() = pink\n",
+  "stdout": ""
+ },
+ "json-fatal-extra-brace": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:857: failed: expected parser.inputExhausted(); Input remains after parsing JSON.\n",
+  "stdout": ""
+ },
+ "json-fatal-f32-list": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:471: failed: Expected float value\n",
+  "stdout": ""
+ },
+ "json-fatal-f64-bool": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:471: failed: Expected float value\n",
+  "stdout": ""
+ },
+ "json-fatal-i64-object": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:446: failed: Expected integer value\n",
+  "stdout": ""
+ },
+ "json-fatal-input-remains": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:857: failed: expected parser.inputExhausted(); Input remains after parsing JSON.\n",
+  "stdout": ""
+ },
+ "json-fatal-ints-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:446: failed: Expected integer value\n",
+  "stdout": ""
+ },
+ "json-fatal-items-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1127: failed: expected input.isObject()\n",
+  "stdout": ""
+ },
+ "json-fatal-leading-zero": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:566: failed: expected current == expected [1 == ,]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-lone-minus": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:590: failed: expected predicate(current); Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-minus-dot": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:590: failed: expected predicate(current); Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-missing-colon": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:566: failed: expected current == expected [1 == :]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-nested-65": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:706: failed: expected ++nestingDepth <= maxNestingDepth [65 <= 64]; JSON message nested too deeply.\n",
+  "stdout": ""
+ },
+ "json-fatal-nested-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:446: failed: Expected integer value\n",
+  "stdout": ""
+ },
+ "json-fatal-nul": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:575: failed: expected prefix == expected [nul} == null]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-plus-sign": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:650: failed: Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-second-message-fatal": {
+  "ok": false,
+  "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected value <= U(MAX) [256 <= 255]; Value out-of-range for requested type.; value = 256\nCode location: capnp/dynamic.c++:1755\n*** END ERROR ***\ncapnp-eval: capnp/compat/json.c++:478: failed: Expected text value\n",
+  "stdout": "00000000110000000000000005000b00ff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "json-fatal-short-true": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:572: failed: expected wrapped.size() >= expected.size() [1 >= 4]\n",
+  "stdout": ""
+ },
+ "json-fatal-short-unicode": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:830: failed: Invalid hex digit in unicode escape.; c = \"\n",
+  "stdout": ""
+ },
+ "json-fatal-single-quotes": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:566: failed: expected current == expected [' == \"]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-soft-then-fatal": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:478: failed: Expected text value\n",
+  "stdout": ""
+ },
+ "json-fatal-struct-list": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1127: failed: expected input.isObject()\n",
+  "stdout": ""
+ },
+ "json-fatal-struct-number": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1127: failed: expected input.isObject()\n",
+  "stdout": ""
+ },
+ "json-fatal-tag-null": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1284: failed: expected value.isString(); Expected string value.\n",
+  "stdout": ""
+ },
+ "json-fatal-tag-number": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:1284: failed: expected value.isString(); Expected string value.\n",
+  "stdout": ""
+ },
+ "json-fatal-text-list": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:478: failed: Expected text value\n",
+  "stdout": ""
+ },
+ "json-fatal-text-number": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:478: failed: Expected text value\n",
+  "stdout": ""
+ },
+ "json-fatal-texts-element": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:478: failed: Expected text value\n",
+  "stdout": ""
+ },
+ "json-fatal-trailing-comma": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:566: failed: expected current == expected [} == \"]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-tru": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:575: failed: expected prefix == expected [tru} == true]; Unexpected input in JSON message.\n",
+  "stdout": ""
+ },
+ "json-fatal-u64-null": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:459: failed: Expected integer value\n",
+  "stdout": ""
+ },
+ "json-fatal-u8-bool": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:459: failed: Expected integer value\n",
+  "stdout": ""
+ },
+ "json-fatal-u8-list": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:459: failed: Expected integer value\n",
+  "stdout": ""
+ },
+ "json-fatal-unicode-at-end": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/compat/json.c++:547: failed: expected numBytes <= wrapped.size() [4 <= 1]; JSON message ends prematurely.\n",
+  "stdout": ""
+ },
  "packed-truncated": {
   "ok": false,
   "stderr": "",
