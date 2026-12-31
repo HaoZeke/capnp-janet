@@ -8876,6 +8876,40 @@ static int parse_text_quoted_one(scan_t *sc, buf_t *b) {
   return 0;
 }
 
+/* parse_text_quoted_one without the decoded bytes: the same position
+ * and result. A string with an escape takes the full parse. */
+static int text_skip_quoted(scan_t *sc) {
+  size_t i;
+  tskip(sc);
+  i = sc->i;
+  if (i < sc->n && sc->s[i] == '`') {
+    while (++i < sc->n && sc->s[i] != '\r' && sc->s[i] != '\n')
+      ;
+    sc->i = i;
+    return 0;
+  }
+  if (i >= sc->n || sc->s[i] != '"')
+    return -1;
+  for (i++; i < sc->n; i++) {
+    char c = sc->s[i];
+    if (c == '"') {
+      sc->i = i + 1;
+      return 0;
+    }
+    if (c == '\n')
+      return -1;
+    if (c == '\\') {
+      buf_t b;
+      int r;
+      memset(&b, 0, sizeof(b));
+      r = parse_text_quoted_one(sc, &b);
+      free(b.data);
+      return r;
+    }
+  }
+  return -1;
+}
+
 static vnode_t *parse_text_hex_binary(scan_t *sc) {
   buf_t b;
   vnode_t *v;
@@ -8936,6 +8970,13 @@ static vnode_t *parse_text_expr(scan_t *sc);
 
 #define TEXT_OPS "!$%&*+-./:<=>?@^|~"
 
+/* Bytes that tskip or text_item_end acts on. Any other byte only
+ * advances the scan. */
+static const unsigned char text_item_stop[256] = {
+    [' '] = 1, ['\n'] = 1, ['\r'] = 1, ['\t'] = 1, ['\v'] = 1, ['\f'] = 1,
+    [0xef] = 1, ['#'] = 1, ['"'] = 1, ['`'] = 1, ['('] = 1, ['['] = 1,
+    [')'] = 1, [']'] = 1, [','] = 1};
+
 /* Offset of the ',' or closing bracket that ends the list item at
  * sc->i, or sc->n. The input has lexed, so brackets balance and strings
  * end. */
@@ -8949,12 +8990,7 @@ static size_t text_item_end(const scan_t *sc) {
       return t.n;
     c = (unsigned char)t.s[t.i];
     if (text_string_start(c)) {
-      buf_t b;
-      int r;
-      memset(&b, 0, sizeof(b));
-      r = parse_text_quoted_one(&t, &b);
-      free(b.data);
-      if (r)
+      if (text_skip_quoted(&t))
         return t.n;
       continue;
     }
@@ -8968,6 +9004,8 @@ static size_t text_item_end(const scan_t *sc) {
       return t.i;
     }
     t.i++;
+    while (t.i < t.n && !text_item_stop[(unsigned char)t.s[t.i]])
+      t.i++;
   }
 }
 
@@ -8988,12 +9026,7 @@ static void text_item_span(const scan_t *sc, size_t end, size_t *a,
     if (t.i >= t.n)
       return;
     if (text_string_start((unsigned char)t.s[t.i])) {
-      buf_t bb;
-      int r;
-      memset(&bb, 0, sizeof(bb));
-      r = parse_text_quoted_one(&t, &bb);
-      free(bb.data);
-      if (r) {
+      if (text_skip_quoted(&t)) {
         *b = end;
         return;
       }
@@ -9211,12 +9244,7 @@ static int text_lexes(const char *s, size_t n) {
     }
     c = (unsigned char)s[sc.i];
     if (text_string_start(c)) {
-      buf_t b;
-      int r;
-      memset(&b, 0, sizeof(b));
-      r = parse_text_quoted_one(&sc, &b);
-      free(b.data);
-      if (r)
+      if (text_skip_quoted(&sc))
         break;
       continue;
     }
