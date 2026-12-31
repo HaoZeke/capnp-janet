@@ -30,6 +30,21 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The C++ compiler recurses once per level of a nested type. Its s390x
+# frames are larger than its x86-64 frames, and the chain of 3000 below
+# overflows an 8 MiB stack there. qemu-user ignores ulimit and takes the
+# stack size of the program it runs from QEMU_STACK_SIZE.
+capnp_bin=$(command -v capnp)
+capnp() {
+  (
+    soft=$(ulimit -S -s)
+    if [[ $soft != unlimited ]] && ((soft < 65536)); then
+      ulimit -S -s 65536 2>/dev/null || true
+    fi
+    QEMU_STACK_SIZE=64M "$capnp_bin" "$@"
+  )
+}
+
 compile() {
   local src=$1
   capnp compile -I"$CAPNP_INC" -o- "$src" >"$work/req.bin"
@@ -998,9 +1013,9 @@ EOF
 done
 
 # Aliases pass the parenthesis cap of 61 Wrap structs.
-# Cap'n Proto 1.6.1 writes 1048 bytes for 127 and 1056 bytes for 128.
-# The walk at 512 loads 127 flattened Wrap structs.
-# 128 report nestingLimit > 0 and write 0 bytes.
+# Cap'n Proto 1.6.1 capnp convert writes 1048, 1056, 1632, and 8032 bytes.
+# The counts are 127, 128, 200, and 1000.
+# The size walk of a flattened field type is bounded by the message size.
 hold_alias() {
   local n=$1 i=1
   cat <<EOF
@@ -1016,11 +1031,157 @@ EOF
     i=$((i + 1))
   done
 }
-hold_alias 127 >"$work/holda.capnp"
-match "$work/holda.capnp" Hold '{"v":1}'
-hold_bytes 1048
-hold_alias 128 >"$work/holda.capnp"
-reject "$work/holda.capnp" Hold '{"v":1}' "expected nestingLimit > 0"
+for spec in 127:1048 128:1056 200:1632 1000:8032; do
+  hold_alias "${spec%%:*}" >"$work/holda.capnp"
+  match "$work/holda.capnp" Hold '{"v":1}'
+  hold_bytes "${spec##*:}"
+done
+
+# The 1000 chain encodes back to the short text {"v":1}.
+# Cap'n Proto 1.6.1 capnp convert --short binary:json writes that text.
+# The helper reads the data message with no nesting limit, as capnp convert
+# does, so only the schema walk is under test.
+"$helper" "$work/req.bin" Hold '{"v":1}' "$work/short.json" deep >"$work/got.txt"
+if [[ $(cat "$work/short.json") != '{"v":1}' ]]; then
+  echo "flat-names hold 1000 short json" >&2
+  cat "$work/got.txt" "$work/short.json" >&2
+  exit 1
+fi
+# The same 1000 load and encode at a 256 KiB stack.
+(
+  ulimit -s 256
+  "$helper" "$work/req.bin" Hold '{"v":1}' "$work/lib.bin" >"$work/got.txt"
+)
+cmp "$work/lib.bin" "$work/ora.bin"
+
+# 60 aliases of 50 Wrap structs each form a chain of 3000.
+# Cap'n Proto 1.6.1 capnp convert writes 24056 bytes.
+# At 66 aliases its compiler overflows an 8 MiB stack.
+{
+  cat <<'EOF'
+@0xe4a8c0ffee26007a;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Wrap(T) { inner @0 :T $Json.flatten(); }
+struct Hold { w @0 :W60 $Json.flatten(); }
+using W0 = Leaf;
+EOF
+  wopen=$(printf 'Wrap(%.0s' $(seq 1 50))
+  wclose=$(printf ')%.0s' $(seq 1 50))
+  for i in $(seq 1 60); do
+    echo "using W${i} = ${wopen}W$((i - 1))${wclose};"
+  done
+} >"$work/holds.capnp"
+match "$work/holds.capnp" Hold '{"v":1}'
+hold_bytes 24056
+
+# A binding type that points back at the Hold.w Type struct is a cycle.
+# Cap'n Proto 1.6.1 capnpc-c++ reads that request and reports
+# nestingLimit > 0. The size walk stops at its depth bound and writes 0 bytes.
+hold_alias 6 >"$work/holdc.capnp"
+compile "$work/holdc.capnp"
+python3 - "$work/req.bin" <<'PY'
+import struct
+import sys
+
+path = sys.argv[1]
+data = bytearray(open(path, "rb").read())
+assert struct.unpack_from("<I", data, 0)[0] == 0
+base = 8
+
+
+def word(i):
+    return struct.unpack_from("<Q", data, base + 8 * i)[0]
+
+
+def off(v):
+    o = (v >> 2) & 0x3FFFFFFF
+    return o - (1 << 30) if o & 0x20000000 else o
+
+
+def sptr(i):
+    v = word(i)
+    assert v & 3 == 0
+    return i + 1 + off(v), (v >> 32) & 0xFFFF, (v >> 48) & 0xFFFF
+
+
+def comp(i):
+    v = word(i)
+    assert v & 3 == 1 and (v >> 32) & 7 == 7
+    s = i + 1 + off(v)
+    tag = word(s)
+    n = (tag >> 2) & 0x3FFFFFFF
+    dw, pw = (tag >> 32) & 0xFFFF, (tag >> 48) & 0xFFFF
+    return [(s + 1 + k * (dw + pw), dw, pw) for k in range(n)]
+
+
+def text(i):
+    v = word(i)
+    s = i + 1 + off(v)
+    return bytes(data[base + 8 * s : base + 8 * s + (v >> 35) - 1]).decode()
+
+
+def bind_loc(t):
+    b = sptr(t[0] + t[1])
+    sc = comp(b[0] + b[1])[0]
+    bd = comp(sc[0] + sc[1])[0]
+    return bd[0] + bd[1]
+
+
+root = sptr(0)
+nodes = comp(root[0] + root[1])
+hold = [n for n in nodes if text(n[0] + n[1]).endswith(":Hold")][0]
+field = comp(hold[0] + hold[1] + 3)[0]
+t0 = sptr(field[0] + field[1] + 2)
+loc = bind_loc(sptr(bind_loc(t0)))
+rel = (t0[0] - (loc + 1)) & 0x3FFFFFFF
+struct.pack_into("<Q", data, base + 8 * loc, (rel << 2) | (t0[1] << 32) | (t0[2] << 48))
+open(path, "wb").write(data)
+PY
+"$helper" "$work/req.bin" Hold '{"v":1}' "$work/lib.bin" >"$work/got.txt"
+if ! grep -Fx "rc 2" "$work/got.txt" >/dev/null ||
+  ! grep -F "nestingLimit > 0" "$work/got.txt" >/dev/null ||
+  [[ $(wc -c <"$work/lib.bin") -ne 0 ]]; then
+  echo "flat-names hold cycle" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
+
+# Pair(P, P) repeated 14 times names 16384 flattened leaves.
+# Cap'n Proto 1.6.1 capnp convert loads it and writes 256 bytes.
+# Each step doubles the request, so the walk budget doubles with it.
+{
+  cat <<'EOF'
+@0xe4a8c0ffee26008a;
+using Json = import "/capnp/compat/json.capnp";
+struct Leaf { v @0 :Int32; }
+struct Pair(T, U) {
+  a @0 :T $Json.flatten(prefix = "a");
+  b @1 :U $Json.flatten(prefix = "b");
+}
+struct Hold { w @0 :P14 $Json.flatten(); }
+using P0 = Leaf;
+EOF
+  for i in $(seq 1 14); do
+    echo "using P${i} = Pair(P$((i - 1)), P$((i - 1)));"
+  done
+} >"$work/holdp.capnp"
+match "$work/holdp.capnp" Hold '{"aaaaaaaaaaaaaav":1}'
+hold_bytes 256
+
+# At 17 steps the request is 18880144 bytes and the type reads pass the
+# 8 Mi word traversal limit of the request reader.
+# Cap'n Proto 1.6.1 capnp convert compiles in process with no reader and
+# writes 304 bytes. The library names the limit it reached.
+{
+  head -n 9 "$work/holdp.capnp" | sed 's/:P14 /:P17 /'
+  for i in $(seq 1 17); do
+    echo "using P${i} = Pair(P$((i - 1)), P$((i - 1)));"
+  done
+} >"$work/holdp17.capnp"
+reject "$work/holdp17.capnp" Hold '{"aaaaaaaaaaaaaaaaav":1}' \
+  "Exceeded message traversal limit.  See capnp::ReaderOptions.; fieldName = a"
+rm -f "$work/req.bin"
 
 # 15 flattened Wrap structs fail allocation 76.
 # 61 flattened Wrap structs fail allocation 168.
@@ -1090,9 +1251,11 @@ while :; do
   fi
 done
 
-# A Hold field of 14 nested Wrap structs still encodes.
-# 15 reports nestingLimit > 0 and writes 0 bytes.
-# capnpc-c++ exits 1 at 15 and reports the same sentence.
+# A Hold field of 14 or 15 nested Wrap structs encodes.
+# Cap'n Proto 1.6.1 capnp convert writes 144 and 152 bytes.
+# capnpc-c++ reads the request at nestingLimit 64 and exits 1 at 15.
+# capnp convert compiles in process with no reader, and the library follows
+# it, as a SchemaLoader over the request read with no nesting limit does.
 plain_json() {
   python3 -c 'import sys
 n = int(sys.argv[1])
@@ -1115,10 +1278,12 @@ struct Leaf { v @0 :Int32; }
 struct Wrap(T) { inner @0 :T; }
 struct Hold { w @0 :$(hold_typ 15); }
 EOF
-reject "$work/hold15.capnp" Hold "$(plain_json 15)" "nestingLimit > 0"
+match "$work/hold15.capnp" Hold "$(plain_json 15)"
+hold_bytes 152
 
-# A sibling $Json.flatten keeps that 15 Wrap field rejected.
-# capnpc-c++ 1.6.1 exits 1. The library writes 0 bytes.
+# A sibling $Json.flatten does not change that 15 Wrap field.
+# Cap'n Proto 1.6.1 capnp convert writes 40 bytes for the Leaf sibling.
+# It reports that only struct types can be flattened for the Text sibling.
 cat >"$work/holdmix.capnp" <<EOF
 @0xe4a8c0ffee26007c;
 using Json = import "/capnp/compat/json.capnp";
@@ -1129,7 +1294,8 @@ struct Hold {
   side @1 :Leaf \$Json.flatten();
 }
 EOF
-reject "$work/holdmix.capnp" Hold '{"v":1}' "nestingLimit > 0"
+match "$work/holdmix.capnp" Hold '{"v":1}'
+hold_bytes 40
 cat >"$work/holdtext.capnp" <<EOF
 @0xe4a8c0ffee26007d;
 using Json = import "/capnp/compat/json.capnp";
@@ -1140,9 +1306,10 @@ struct Hold {
   side @1 :Text \$Json.flatten();
 }
 EOF
-reject "$work/holdtext.capnp" Hold '{"v":1}' "nestingLimit > 0"
+reject "$work/holdtext.capnp" Hold '{"v":1}' \
+  "only struct types can be flattened"
 
-cxx=$(dirname "$(command -v capnp)")/capnpc-c++
+cxx=$(dirname "$capnp_bin")/capnpc-c++
 if [[ ! -x $cxx ]]; then
   echo "flat-names no capnpc-c++" >&2
   exit 1
@@ -1175,9 +1342,111 @@ if ! grep -F "nestingLimit > 0" "$work/cxxmix.err" >/dev/null; then
   exit 1
 fi
 
-# 15 applications of A(Text) load at nesting 64.
-# The interface text is unknown type.
-# 16 applications report nestingLimit > 0.
+# Plain Wrap chains through aliases load at every length.
+# Cap'n Proto 1.6.1 capnp convert writes 40 bytes for {"w":{"inner":{}}}
+# at 64, 512, and 1000, and capnp convert --short writes that text back.
+for n in 64 512 1000; do
+  {
+    echo '@0xe4a8c0ffee2600a2;'
+    echo 'struct Leaf { v @0 :Int32; }'
+    echo 'struct Wrap(T) { inner @0 :T; }'
+    echo "struct Hold { w @0 :W${n}; }"
+    echo 'using W0 = Leaf;'
+    for i in $(seq 1 "$n"); do
+      echo "using W${i} = Wrap(W$((i - 1)));"
+    done
+  } >"$work/holdw.capnp"
+  match "$work/holdw.capnp" Hold '{"w":{"inner":{}}}'
+  hold_bytes 40
+  "$helper" "$work/req.bin" Hold '{"w":{"inner":{}}}' "$work/short.json" \
+    short >"$work/got.txt"
+  if [[ $(cat "$work/short.json") != '{"w":{"inner":{}}}' ]]; then
+    echo "flat-names plain $n short json" >&2
+    cat "$work/got.txt" "$work/short.json" >&2
+    exit 1
+  fi
+done
+
+# A superclass brand, a method brand, a const type and an annotation type
+# use 1 plain chain of 512.
+# Cap'n Proto 1.6.1 loads, encodes and evaluates every type below, and
+# capnp eval -ojson of the const is the byte oracle.
+plain_alias() {
+  local n=$1 i=1
+  cat <<EOF
+@0xe4a8c0ffee260095;
+struct Wrap(T) { v @0 :T; }
+interface I(T) {}
+using W0 = Text;
+using J0 = Text;
+EOF
+  while [[ $i -le $n ]]; do
+    echo "using W${i} = Wrap(W$((i - 1)));"
+    echo "using J${i} = I(J$((i - 1)));"
+    i=$((i + 1))
+  done
+  cat <<EOF
+struct Root { f @0 :W${n}; g @1 :W${n}; }
+interface Deep extends (J${n}) {
+  m @0 W${n} -> W${n};
+  n @1 (a :W${n}) -> (b :J${n});
+}
+const c :W${n} = (v = (v = (v = ())));
+annotation ann(struct) :W${n};
+struct Marked \$ann(v = (v = ())) { x @0 :Int32; }
+EOF
+}
+plain_alias 512 >"$work/plaina.capnp"
+match "$work/plaina.capnp" Root '{"f":{"v":{"v":{}}},"g":{}}'
+match "$work/plaina.capnp" Marked '{"x":3}'
+reject "$work/plaina.capnp" Deep '{}' "unknown type"
+if grep -F "nestingLimit > 0" "$work/got.txt" >/dev/null; then
+  echo "flat-names plain 512 interface reported nesting" >&2
+  exit 1
+fi
+"$helper" evaljson "$work/req.bin" c "$work/lib.json" >"$work/got.txt"
+capnp eval -I"$CAPNP_INC" -ojson "$work/plaina.capnp" c >"$work/ora.json"
+printf '\n' >>"$work/lib.json"
+if ! grep -Fx "rc 0" "$work/got.txt" >/dev/null ||
+  ! cmp "$work/lib.json" "$work/ora.json"; then
+  echo "flat-names plain 512 const" >&2
+  cat "$work/got.txt" >&2
+  exit 1
+fi
+
+# Brands of 1000 levels in a superclass, a method, a const, and an
+# annotation type. SchemaLoader 1.6.1 over this request read with
+# nestingLimit 1 << 30 loads all 9 nodes, and at 64 it reports
+# nestingLimit > 0. The interfaces are unknown type to the JSON decoder.
+{
+  echo '@0xe4a8c0ffee2600a1;'
+  echo 'struct Leaf { v @0 :Int32; }'
+  echo 'struct Wrap(T) { inner @0 :T; }'
+  echo 'interface A(T) {}'
+  echo 'interface Sup extends (A1000) {}'
+  echo 'interface M { m @0 W1000 -> W1000; }'
+  echo 'const c :W1000 = ();'
+  echo 'annotation an(struct) :W1000;'
+  echo 'struct Hold $an() { w @0 :Int32; }'
+  echo 'using W0 = Leaf;'
+  echo 'using A0 = A(Text);'
+  for i in $(seq 1 1000); do
+    echo "using W${i} = Wrap(W$((i - 1)));"
+    echo "using A${i} = A(A$((i - 1)));"
+  done
+} >"$work/brandmix.capnp"
+match "$work/brandmix.capnp" Hold '{"w":1}'
+for typ in Sup M; do
+  reject "$work/brandmix.capnp" "$typ" '{}' "unknown type"
+  if grep -F "nestingLimit > 0" "$work/got.txt" >/dev/null; then
+    echo "flat-names brand 1000 $typ reported nesting" >&2
+    exit 1
+  fi
+done
+
+# 15 and 16 applications of A(Text) load.
+# SchemaLoader 1.6.1 over the 16 request read with nestingLimit 1 << 30
+# loads 3 nodes. The interface text is unknown type.
 brand_apps() {
   local n=$1
   local t=Text
@@ -1203,7 +1472,11 @@ cat >"$work/brand16.capnp" <<EOF
 interface A(T) {}
 interface BadIface extends ($(brand_apps 16)) {}
 EOF
-reject "$work/brand16.capnp" BadIface '{}' "nestingLimit > 0"
+reject "$work/brand16.capnp" BadIface '{}' "unknown type"
+if grep -F "nestingLimit > 0" "$work/got.txt" >/dev/null; then
+  echo "flat-names brand 16 reported nesting" >&2
+  exit 1
+fi
 
 # Grow names Grow(Box(T)), so each step is a new brand and there is no last
 # handler. Cap'n Proto 1.6.1 overflows its stack. The library writes 0 bytes.
@@ -1226,12 +1499,57 @@ struct RootFork { w @0 :Int32; g @1 :Fork(Text); }
 struct RootTwice { w @0 :Int32; g @1 :Twice(Text); }
 const ex :Root = (w = 7);
 EOF
-for typ in Root RootFlat RootFork RootTwice; do
-  reject "$work/grow.capnp" "$typ" '{"w":7}' \
-    "too many generic type bindings for JSON"
+for spec in Root:Grow RootFlat:Flat RootFork:Fork RootTwice:Twice; do
+  reject "$work/grow.capnp" "${spec%%:*}" '{"w":7}' \
+    "too many generic type bindings for JSON; typeName = ${work#/}/grow.capnp:${spec##*:}"
 done
 
-# JSON eval of that const uses the same 32768 binding walk.
+# 6 MiB of Data adds no pointer words, so the budget and the type depth stay
+# where the request without it puts them.
+# Against the same request without the Data, the base library adds 1 MiB
+# of peak RSS on Root, and a budget that grew with every request word
+# added 82 MiB.
+# The bounds of 32 MiB more peak RSS and 20 s leave room for slow and
+# instrumented runs.
+capnp compile -I"$CAPNP_INC" -o- "$work/grow.capnp" >"$work/grow.bin"
+{
+  sed 's/^@0xe4a8c0ffee260090;$/@0xe4a8c0ffee260094;/' "$work/grow.capnp"
+  printf 'const pad :Data = 0x"'
+  head -c 6291456 /dev/zero | od -An -v -tx1 | tr -d ' \n'
+  printf '";\n'
+} >"$work/growpad.capnp"
+for spec in Root:Grow RootFlat:Flat RootFork:Fork RootTwice:Twice; do
+  reject "$work/growpad.capnp" "${spec%%:*}" '{"w":7}' \
+    "too many generic type bindings for JSON; typeName = ${work#/}/growpad.capnp:${spec##*:}"
+  python3 - "$helper" "$work/grow.bin" "$work/req.bin" "${spec%%:*}" \
+    "$work/lib.bin" <<'PY'
+import resource
+import subprocess
+import sys
+import time
+
+helper, plain, padded, typ, out = sys.argv[1:6]
+# ru_maxrss counts bytes on macOS and KiB elsewhere.
+unit = 1024 if sys.platform == "darwin" else 1
+
+
+def run(req):
+    t = time.monotonic()
+    subprocess.run([helper, req, typ, '{"w":7}', out], check=True,
+                   stdout=subprocess.DEVNULL)
+    return (time.monotonic() - t,
+            resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // unit)
+
+
+_, base = run(plain)
+secs, peak = run(padded)
+if secs > 20 or peak - base > 32 * 1024:
+    sys.exit("flat-names growpad %s %.2f s %d KiB over %d KiB"
+             % (typ, secs, peak - base, base))
+PY
+done
+
+# JSON eval of that const uses the same budgeted walk.
 # 20 nested Twice values would otherwise keep copying brands.
 compile "$work/grow.capnp"
 "$helper" evaljson "$work/req.bin" ex "$work/lib.bin" >"$work/got.txt"
@@ -1272,8 +1590,8 @@ if [[ -n $(sed -n 's/^struct_err //p' "$work/got.txt") || -n $(sed -n 's/^miss_e
   exit 1
 fi
 
-# Fat repeats T 4096 times in 1 field type. The third brand would copy more
-# than 16000000 bindings, so the copy itself stops at the limit.
+# Fat repeats T 4096 times in 1 field type. The third brand would read more
+# than 16000000 bindings, so the type read itself stops at the walk budget.
 pair12=T
 for _ in $(seq 1 12); do
   pair12="Pair(${pair12}, ${pair12})"

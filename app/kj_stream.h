@@ -22,6 +22,11 @@ typedef struct {
   size_t chunk;
   int soft;
   int fatal;
+  /* The first recoverable error since the caller cleared soft_pending,
+   * with kj's description and code location. */
+  int soft_pending;
+  char soft_desc[160];
+  const char *soft_loc;
 } kj_stream_t;
 
 void kj_stream_init(kj_stream_t *s, const uint8_t *data, size_t len,

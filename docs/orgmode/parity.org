@@ -1,10 +1,15 @@
-#+title: Cap'n Proto 1.4.0 parity
+#+title: Cap'n Proto 1.6.1 parity
 #+options: toc:2 num:nil
 
-This table compares the library with Cap'n Proto 1.4.0.
-Nesting limits and the text lexer follow Cap'n Proto 1.6.1, with 1 exception.
-128 flattened =Wrap(T)= structs fail to load, and 1.6.1 loads them.
-The Groups row names the byte counts that differ from 1.4.0.
+This table compares the library with Cap'n Proto 1.6.1.
+Nesting limits and the text lexer follow it.
+Schema load walks types and brands as a 1.6.1 =SchemaLoader= does over a request read with no nesting limit.
+A field default or an annotation value nested 59 levels deep in the schema source fails the whole schema load.
+So does a struct constant nested 60 levels deep.
+The error is =nestingLimit > 0=, and 1.6.1 loads all 3.
+=test/fixtures/load-161-gaps.tsv= pins 1 crafted request of this kind.
+A pair fan-out of 17 or 18 generic levels stops at the 8 Mi word traversal limit of the request reader, and 1.6.1 =capnp convert= loads it.
+The Groups row names the byte counts that changed from 1.4.0 to 1.6.1.
 "Supported" means
 a test in this repository exercises the behavior. "Partial" means the
 test covers the part named in the coverage column.
@@ -21,7 +26,7 @@ RPC: https://capnproto.org/rpc
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check | =wire=, =codegen=, =verify_161= |
+| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check. A request with a node that fails a SchemaLoader check fails to load as a whole with =CAPNP_ERR_SCHEMA=, and =capnp_dyn_init_ex= returns the 1.6.1 exception description. The checks include a type id that names a node of another kind, and a const value of another kind than its type, and a node name that is not valid text | =wire=, =codegen=, =verify_161=, =schema_parity=, =load_161= |
 | Bool, integers, floats | supported | Every width, including =Int64= and =UInt64= past =2^53= | =codegen=, =lists= |
 | Enums | supported | Generated getter stores the enumerant ordinal | =codegen= (=schema/codegen-features.capnp= =Tone=) |
 | Text and Data | supported | NUL rule, interior NUL in list text, raw Data | =list_text=, =codegen= |
@@ -29,10 +34,10 @@ RPC: https://capnproto.org/rpc
 | Unions | supported | Discriminant, scalar arm, group arm | =generated_builder_smoke.janet= via =codegen=, =addressbook= |
 | Groups | supported | Inline fields, init clears the group's pointers. A group must be scoped to the struct that references it. 34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes. Kind 2 is 176 bytes and kind 3 is 80 bytes. Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes for those rows | =generated_builder_smoke.janet= via =codegen=, =schema_group_write= |
 | Nested types and imports | supported | 1 output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
-| Generics | supported | Brands the official compiler writes, with typed accessors for concrete parameters | =test/test_codegen.sh= on =schema/generic.capnp= |
-| Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form | =eval=, =generated_consts.janet= via =codegen= |
-| Field defaults | supported | Data fields store the exclusive-or of the value and the default. Text pointer defaults are covered. Data pointer defaults and struct pointer defaults are covered | =codegen=, =schema/defaults.capnp= in =test/test_codegen.sh= |
-| Annotations | partial | The plugin records annotation values. JSON-name annotations apply on convert and are ignored by =capnp-eval= JSON | =test/test_codegen.sh=, =eval= |
+| Generics | partial | Brands the official compiler writes, with typed accessors for concrete parameters. A =Wrap(T)= chain loads at depth 128, 200, 512, 1000 and 20000, flattened or plain, as in 1.6.1, also in a superclass, method, const and annotation type. A type or brand is walked to 1 level per distinct pointer word of the request, at least 512, so a Data or Text body adds no depth or work. A cyclic brand fails to load with =nestingLimit > 0=, where 1.6.1 with no nesting limit overflows its stack. A pair fan-out of 17 or 18 levels reads past the 8 Mi word traversal limit of the request reader and fails with that error, and 1.6.1 =capnp convert= loads it. 1.6.1 =capnp convert= from source overflows an 8 MiB stack at a flattened chain of 1382, and a 1.6.1 =SchemaLoader= copying a request overflows it at 3232 in =copyPointer=. A brand binding that names a node of another kind loads, where 1.6.1 =SchemaLoader= rejects it | =test/test_flat_names.sh=, =schema_parity=, =test/test_codegen.sh= on =schema/generic.capnp=, =scripts/probe-flat-wrap-chain.cc= |
+| Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form. A struct constant nested 60 levels deep fails the whole schema load, where 1.6.1 loads it | =eval=, =generated_consts.janet= via =codegen= |
+| Field defaults | partial | Data fields store the exclusive-or of the value and the default. Text pointer defaults are covered. Data pointer defaults and struct pointer defaults are covered. A struct default nested 59 levels deep fails the whole schema load, where 1.6.1 loads it | =codegen=, =schema/defaults.capnp= in =test/test_codegen.sh= |
+| Annotations | partial | The plugin records annotation values. JSON-name annotations apply on convert and are ignored by =capnp-eval= JSON. An annotation value nested 59 levels deep fails the whole schema load, where 1.6.1 loads it | =test/test_codegen.sh=, =eval= |
 | AnyPointer | supported | =capnp/getp= and the generated getter | =codegen= |
 | Interfaces | partial | The plugin emits the id and the superclass ids. It emits the ordinal and the param and result sizes. Calls go through the vat. The method table has no stream flag | =generated_iface.janet= via =codegen=, =rpc_interop_cpp= |
 
@@ -40,25 +45,39 @@ RPC: https://capnproto.org/rpc
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Little-endian words | supported | Host byte order is converted at the load and store helpers. The big-endian job builds Cap'n Proto 1.4.0 and runs the user-mode cases on s390x. =clear_zero= and =schema_parity= then run under an s390x kernel | =wire=, =.github/workflows/big-endian.yml= |
+| Little-endian words | supported | Host byte order is converted at the load and store helpers. The big-endian job builds Cap'n Proto 1.6.1 and runs the user-mode cases on s390x. =clear_zero= and =schema_parity= then run under an s390x kernel | =wire=, =.github/workflows/big-endian.yml= |
 | Struct and list pointers | supported | Sizes and null. Inline composite tags too | =wire=, =list_evolution= |
 | Far pointers | supported | Single-word far landing pad | =multiseg=, =examples/wire_tour.c= (=example_wire_tour=) |
 | Double-far pointers | supported | 2-word pad when the object plus 1 word exceeds =max_seg_words= | =multiseg=, =orphan= |
 | Capability pointers | supported | =capnp_builder_set_cap= and cap-table indexes on RPC payloads | =rpc_client=, =rpc_cpp14= |
 | Stream framing | supported | Segment table plus padding. =capnp_read_frame= rejects 512 or more segments. =capnp_message_from_flat= accepts a larger table | =segment_table=, =transport=, =flat_root= |
 | Multi-segment messages | supported | Builder and reader. =capnp_message_copy_flat= too | =multiseg= |
-| Packing | supported | Gives the same bytes as C++ 1.4.0 =capnp convert binary:packed=. The =0xFF= run is included | =packed= |
-| Canonical form | partial | When both calls return, the bytes match. A zero-size struct uses offset -1. The rows are under Canonical bytes. | =canonical= and =differential=. The limit rows are =doc_bounds= |
+| Packing | supported | Gives the same bytes as C++ 1.6.1 =capnp convert binary:packed=. The =0xFF= run is included | =packed= |
+| Canonical form | partial | =capnp_canonicalize= is =AnyStruct::canonicalize= of =getRoot<AnyStruct>()=. =capnp_message_is_canonical= is =MessageReader::isCanonical=. A zero-size struct uses offset -1. =AnyStruct::Reader::canonicalize= of a struct below the root has no counterpart yet. The rows are under Canonical bytes. | =canonical=, =differential=, =list_depth=. The limit rows are =doc_bounds= |
 | Schema evolution, structs | supported | Reads past the data or pointer section return the default | =addressbook=, =robust= |
 | List upgrade and downgrade | partial | 1-byte through 8-byte lists and pointer lists upgrade. Void upgrades to an empty struct. =List(Void)= upgrades to an empty struct. Composite field =@0= downgrades to a primitive or to text. Bit-list element =i= starts at byte =i/8=. =capnp_get_struct_list= returns =CAPNP_ERR_KIND= for a bit list. Other width pairs return the default or =CAPNP_ERR_KIND=. The wire page has the call table. | =list_evolution= |
 | Traversal limit | supported | Default 8 Mi words. The counter decreases across reads on 1 message | =robust=, =flat_root=, =rpc_traversal= |
 | Depth limit | supported | Default 64. A cycle returns =CAPNP_ERR_DEPTH=. A struct list element consumes 1 nesting level, as =ListReader::getStructElement= does. The rows are under Depth and far pointers. | =robust=, =clear_zero=, =list_depth= |
 | Empty struct | supported | Builder writes =0xFFFFFFFC= | =example_wire_tour=, =canonical= |
-| Scalar builder offsets | supported | A store past the struct data section writes the bytes while that address stays inside the segment. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes too. An offset outside the segment returns =CAPNP_ERR_BOUNDS= | =doc_bounds= |
+| Scalar builder offsets | supported | A store past the struct data section writes the bytes while that address stays inside the segment. C++ 1.6.1 =StructBuilder::setDataField= writes those bytes too. An offset outside the segment returns =CAPNP_ERR_BOUNDS= | =doc_bounds= |
 
 ** Canonical bytes
 
-When =capnp_canonicalize= returns 0 and C++ 1.4.0
+=test/canonical_oracle.inc= holds the results of C++ 1.6.1
+=getRoot<AnyStruct>().canonicalize()= and =MessageReader::isCanonical()=
+on the messages in =test/canonical_cases.txt=, at the traversal and
+nesting limit of each case. =scripts/gen-canonical-oracle.sh= writes it.
+=capnp_canonicalize= returns those bytes. =capnp_message_is_canonical=
+returns the same answer. Where C++ throws, both return an error code.
+A far pointer to a missing segment, a capability, an unknown pointer
+kind, and a far landing pad that is not followed return
+=CAPNP_ERR_KIND=.
+=MessageReader::isCanonical= reads the last pointer of each struct with
+=isNull()=, which follows far pointers. That read charges the landing
+pad and throws on a bad pad. =capnp_message_is_canonical= does the same.
+=capnp-eval convert= checks =canonical= input with it.
+
+When =capnp_canonicalize= returns 0 and C++ 1.6.1
 =AnyStruct::canonicalize= returns, the bytes match. A zero-size struct
 uses offset -1. =capnp_canonicalize= of a struct root follows
 =StructReader::totalSize=. =capnp_root= charges the root pointer twice
@@ -70,18 +89,26 @@ reads the children. =copyPointer= then charges =amplifiedRead= of a
 whole number of words pays that body on both sides. The element size can
 be bits, 1 byte, 2 bytes, 4 bytes, 8 bytes, or pointer.
 
-These root lists are =MessageBuilder::setRoot= of an =AnyPointer= copy.
-=AnyStruct::canonicalize= throws =Schema mismatch: Message contains non-struct pointer where struct pointerwas expected=.
-=MessageReader::isCanonical= returns true.
+A root that is not a struct returns =CAPNP_ERR_KIND= from
+=capnp_canonicalize= and =capnp_canonicalize_framed=. The root pointer
+is charged and its far pointers resolve first. The list body is not
+read or charged. C++ 1.6.1
+=getRoot<AnyStruct>()= throws =Schema mismatch: Message contains
+non-struct pointer where struct pointerwas expected=. A non-null root
+at =depth_limit= 0 returns =CAPNP_ERR_DEPTH= before its far pointers
+resolve, as =readStructPointer= checks =nestingLimit= first.
+=capnp_message_set_root_flat= is =MessageBuilder::setRoot= of an
+=AnyPointer= copy and still copies a list root.
+=MessageReader::isCanonical= returns true on the bytes it writes in this table.
 
-| Shape | Length | =capnp_canonicalize= | Bytes | C++ =setRoot= |
-|-------+--------+----------------------+-------+---------------|
-| =List(Void)= | 8388606 | 0 | =01000000f0ffff03= | writes those bytes |
-| =List(Void)= | 8388607 | =CAPNP_ERR_TRAVERSAL= | none | throws =Exceeded message traversal limit= |
-| zero-size composite | 8388605 | 0 | =0100000007000000f4ffff0100000000= | writes those bytes |
-| zero-size composite | 8388606 | =CAPNP_ERR_TRAVERSAL= | none | throws =Exceeded message traversal limit= |
+| Shape | Length | =capnp_canonicalize= | =capnp_message_set_root_flat= body | C++ =setRoot= |
+|-------+--------+----------------------+-------------------------------------+---------------|
+| =List(Void)= | 8388606 | =CAPNP_ERR_KIND= | =01000000f0ffff03= | writes those bytes |
+| =List(Void)= | 8388607 | =CAPNP_ERR_KIND= | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= |
+| zero-size composite | 8388605 | =CAPNP_ERR_KIND= | =0100000007000000f4ffff0100000000= | writes those bytes |
+| zero-size composite | 8388606 | =CAPNP_ERR_KIND= | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= |
 
-The bytes are =01000000f0ffff03=. C++ 1.4.0 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root =List(Void)= of length 8388607 returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=. =AnyStruct::canonicalize= throws that schema mismatch. The bytes are =0100000007000000f4ffff0100000000=. =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root zero-size composite of 8388606 elements returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=.
+A root =List(Void)= of length 8388606 returns =CAPNP_ERR_KIND= from =capnp_canonicalize=. =AnyStruct::canonicalize= throws that schema mismatch.
 
 A near list on a struct with 0 data words and 1 pointer follows the
 element type. This table sets =traversal_left= to 48 and C++
@@ -104,7 +131,7 @@ element type. This table sets =traversal_left= to 48 and C++
 Length 46 returns 0 from =capnp_canonicalize=. The bytes are =00000000000001000100000070010000=. A =List(Byte)= of 360 elements returns 0. A =List(Byte)= of 368 elements returns =CAPNP_ERR_TRAVERSAL=.
 
 At =traversal_left= 48, a near zero-size composite returns these bytes
-from both =capnp_canonicalize= and C++ 1.4.0 =AnyStruct::canonicalize=.
+from both =capnp_canonicalize= and C++ 1.6.1 =AnyStruct::canonicalize=.
 
 | Elements | =capnp_canonicalize= | Bytes |
 |----------+----------------------+-------|
@@ -112,11 +139,11 @@ from both =capnp_canonicalize= and C++ 1.4.0 =AnyStruct::canonicalize=.
 | 45 | 0 | =00000000000001000100000007000000b400000000000000= |
 
 A near zero-size composite of 45 elements returns 0 from =capnp_canonicalize=.
-C++ 1.4.0 =AnyStruct::canonicalize= returns those bytes.
+C++ 1.6.1 =AnyStruct::canonicalize= returns those bytes.
 
 At the default limit of 8388608 words, a near list on that struct returns 0 from =capnp_canonicalize=.
 The struct has 0 data words and 1 pointer.
-C++ 1.4.0 =AnyStruct::canonicalize= returns the same bytes.
+C++ 1.6.1 =AnyStruct::canonicalize= returns the same bytes.
 
 | Shape | Length | Bytes |
 |-------+--------+-------|
@@ -128,11 +155,11 @@ C++ 1.4.0 =AnyStruct::canonicalize= returns the same bytes.
 The input =000000000100010000000000000000000100000007000000f0ffff0100000000=
 is a near zero-size composite of 8388604 elements with 1 trailing zero
 data word. =capnp_canonicalize= returns 0. The bytes are
-=00000000000001000100000007000000f0ffff0100000000=. C++ 1.4.0
+=00000000000001000100000007000000f0ffff0100000000=. C++ 1.6.1
 =AnyStruct::canonicalize= returns those bytes.
 
 A struct with 1 data word and 1 pointer carries a near =List(Void)=.
-Lengths 8388604, 8388605, and 8388606 return 0. C++ 1.4.0
+Lengths 8388604, 8388605, and 8388606 return 0. C++ 1.6.1
 =AnyStruct::canonicalize= returns the bytes. Length 8388607 returns
 =CAPNP_ERR_TRAVERSAL=, and C++ throws =Exceeded message traversal limit=.
 
@@ -148,7 +175,7 @@ composite uses the element count. A body measured in words uses the word
 count for every element size. =totalSize= charges the 2-word landing pad
 inside =followFars=. The unread size is the struct body plus the list
 body. =copyPointer= charges the pad again. A result of 0 in the table is the
-byte string C++ 1.4.0 =AnyStruct::canonicalize= returns. A traversal
+byte string C++ 1.6.1 =AnyStruct::canonicalize= returns. A traversal
 result is =CAPNP_ERR_TRAVERSAL= here and =Exceeded message traversal
 limit= in C++.
 
@@ -164,7 +191,7 @@ limit= in C++.
 Length 8388603 returns =CAPNP_ERR_TRAVERSAL=. A double-far zero-size composite of 8388602 elements returns =CAPNP_ERR_TRAVERSAL=. A double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL=.
 
 With =traversal_left= set to 48, a double-far body of 42 words returns 0
-and C++ 1.4.0 =AnyStruct::canonicalize= returns 0. A body of 43 or 44
+and C++ 1.6.1 =AnyStruct::canonicalize= returns 0. A body of 43 or 44
 words returns =CAPNP_ERR_TRAVERSAL=, and C++ throws =Exceeded message
 traversal limit=.
 
@@ -207,7 +234,7 @@ A single far whose target segment is missing or has 0 words returns
 =capnp_canonicalize_framed=, and =capnp_message_set_root_flat=.
 =followFars= throws =expected segment != nullptr=. A double far whose
 content segment is missing or has 0 words returns the same code.
-=followFars= throws =expected newSegment != nullptr=. The 1.4.0 oracle
+=followFars= throws =expected newSegment != nullptr=. The 1.6.1 oracle
 classifies both texts as 2.
 
 | Case | =depth_limit= | Result | Oracle |
@@ -222,13 +249,13 @@ at 0 returns =CAPNP_ERR_DEPTH=. A non-canonical copy of a data-only
 composite still succeeds. A non-canonical copy returns =CAPNP_ERR_DEPTH=
 when the element holds a non-null struct or list pointer.
 That list's nesting is already 0. A nested composite at =depth_limit= 3 returns 0
-from =capnp_message_set_root_flat=. Cap'n Proto 1.4.0 =setRoot= returns
+from =capnp_message_set_root_flat=. Cap'n Proto 1.6.1 =setRoot= returns
 0 there too. A capability word returns 2 (=CAPNP_ERR_KIND=) from
-=capnp_message_set_root_flat=. Cap'n Proto 1.4.0 =setRoot= reports an
+=capnp_message_set_root_flat=. Cap'n Proto 1.6.1 =setRoot= reports an
 invalid capability pointer. A canonical copy returns 3 (=CAPNP_ERR_DEPTH=).
 The struct holds a capability at nesting 0.
 The nesting check runs before the capability kind.
-Cap'n Proto 1.4.0 =AnyStruct::canonicalize= throws =Message is too deeply-nested=.
+Cap'n Proto 1.6.1 =AnyStruct::canonicalize= throws =Message is too deeply-nested=.
 When nesting remains, that canonical copy returns 2 (=CAPNP_ERR_KIND=).
 A null pointer word copies.
 
@@ -256,7 +283,7 @@ upgraded from a pointer list, and leave the struct-element level unchanged.
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Level 1 two-party RPC | supported | Bootstrap, Call, Return, Finish, Release, Resolve, Abort, Disembargo, Unimplemented, promise pipelining | =rpc_client=, =rpc_cpp14=, =rpc_interop_cpp=, =rpc_janet= |
+| Level 1 two-party RPC | supported | Bootstrap, Call, Return, Finish, Release, Resolve, Abort, Disembargo, Unimplemented, promise pipelining. An Abort whose type is past =unimplemented= is answered with type =failed= | =rpc_client=, =rpc_cpp14=, =rpc_interop_cpp=, =rpc_janet=, =transport= |
 | Level 2 restore | supported | Text object ids and decline. Failure too | =rpc_restorer=, =rpc_janet_host= |
 | Level 3 three-party | partial | Introductions are recorded and a =thirdPartyHosted= descriptor can be written. Provide and Accept are answered with an Unimplemented echo | =rpc_join=, =scripts/gen-rpc-frames.sh= |
 | Level 4 Join | missing | Join is answered with an Unimplemented echo | =rpc_join= |
@@ -267,12 +294,44 @@ upgraded from a pointer list, and leave the struct-element level unchanged.
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Text codec | supported | =capnp decode= / =capnp encode= struct literals. 64 empty parentheses decode, and depth 65 is a parse error. A value token inside those delimiters counts as 1 more level. A leaf inside 63 groups decodes. A leaf inside 64 groups is a parse error | =dyn=, =eval=, =example_dyn_note=, =verify_161= |
-| JSON codec | partial | =capnp convert binary:json= matches on encoded values the tests cover. JSON annotations apply on convert. 64 empty JSON objects decode, and 65 fail. A chain of 64 empty objects decodes. A chain of 65 empty objects returns =CAPNP_ERR_KIND=. A leaf ={"v":1}= decodes in a chain of 64 objects and does not add a level. C++ 1.4.0 and C++ 1.6.1 accept 64 nested objects and reject a chain of 65 | =dyn= and =doc_bounds=. =convert_parity= and =eval= too |
-| =capnp eval= | supported | Constants and field defaults. Forms exercised are text and JSON. Forms exercised are also binary and packed. Forms exercised are also flat and canonical | =eval= |
+| Text codec | supported | =capnp decode= / =capnp encode= struct literals. 64 empty parentheses decode, and depth 65 is a parse error. A value token inside those delimiters counts as 1 more level. A leaf inside 63 groups decodes. A leaf inside 64 groups is a parse error. A backtick line is a string literal that ends in a newline, and adjacent string literals join, as in the 1.6.1 lexer | =dyn=, =eval=, =example_dyn_note=, =verify_161=, =cli_161= |
+| JSON codec | partial | =capnp convert= to and from JSON matches 1.6.1 on output bytes, accept and reject, and error text. A JSON syntax error or a value of the wrong JSON type prints the 1.6.1 code location and description. 1 exception: =capnp-eval= prints that description on 1 line, where =capnp= prints an =*** Uncaught exception ***= block with a stack. JSON annotations apply on convert. 64 empty JSON objects decode, and 65 fail. A chain of 64 empty objects decodes. A chain of 65 empty objects returns =CAPNP_ERR_KIND=. A leaf ={"v":1}= decodes in a chain of 64 objects and does not add a level. C++ 1.4.0 and C++ 1.6.1 accept 64 nested objects and reject a chain of 65. A value that is not a string for a base64 or hex field decodes as a release build of 1.6.1 does. A Data array element that is not a number writes byte 0, as the release build does. A number out of range for an integer or enum field decodes as 1.6.1 on x86-64 decodes it, on every CPU. See Exceptions. A JSON array of more than 178956970 values fails with the 1.6.1 =layout.c++:1234= line, because 1.6.1 builds each array as a struct list of 3 words per value in 1 segment. An array of exactly 178956970 values fails with the 1.6.1 =layout.c++:505= line, because its values and list tag fill a segment and leave no word for the landing pad. Not yet implemented: =JsonCodec= options (=setHasMode=, =setRejectUnknownFields=, =setMaxNestingDepth=, =setPrettyPrint=), roots that are not structs, the =JsonValue= API, and custom type and field handlers | =dyn= and =doc_bounds=. =convert_parity=, =eval= and =cli_161= too |
+| =capnp eval= | partial | Constants and field defaults. Forms exercised are text and JSON. Forms exercised are also binary and packed. Forms exercised are also flat and canonical. A list index in decimal, 0x hex or leading-0 octal reads modulo 2^64 and one past the list is rejected, as in 1.6.1. The first name of an expression or of a root type must be a top-level declaration of the schema file. A constant nested in an interface resolves. A message output form on a value outside a struct prints the 1.6.1 message. The path walk follows 1.6.1: names resolve through nested declarations from the file scope, then struct fields and list indexes. A path that fails prints the 1.6.1 message, such as =invalid syntax=, ='nums[8]' is out-of-bounds.=, ='Inner' cannot be evaluated.=, ='k' is not a struct.= or ='Holder' has no member 'zz'.=. A union member that is not set prints the 1.6.1 =dynamic.c++:141= line. A path or root type that starts with a =using= name fails, with ='L' is not defined.= for eval and =unknown type= for encode, decode and convert, where 1.6.1 follows the alias | =eval=, =cli_161= |
 | Random and differential parity | supported | =capnp-eval= against the CLI on generated values | =random_parity=, =differential= |
+| Conversion error reports | partial | After a message with a recoverable error, =capnp-eval= prints the =*** ERROR CONVERTING PREVIOUS MESSAGE ***= block and fails the run, as =capnp= 1.6.1 does. The description and code location match for text and JSON value errors, a root pointer that is not a struct or is out of bounds, too many segments, an empty segment 0, a short read, and packed input that ends inside a run. Other reader errors give a generic description, because the library reports them by kind only. The =*** WARNING ***= block for input that looks like another format is not printed. Where =capnp= throws an uncaught exception, =capnp-eval= prints one line with the 1.6.1 code location and description for an AnyPointer sent to JSON, a capability, a failed canonical check and running out of memory, and a generic line otherwise | =cli_161= |
+| Deep and cyclic messages in =capnp-eval= | supported | =capnp-eval= lifts the nesting and traversal limits as =capnp= 1.6.1 does. It accepts every message without a cycle whose nesting fits in the thread stack it can create, 32 KiB per level up to 64 GiB, and prints what 1.6.1 prints. The tests check 4000 and 50000 levels. A cycle, or nesting deeper than that stack holds, ends the run with the nesting error block and exit status 1. This is an exception: 1.6.1 overflows its stack there and ends with signal 11. See Exceptions | =eval_depth= |
 
 Pack and canonical stay C calls. =capnp_dyn_*= stays a C call.
 Those calls stay on the C side. Orphans are a C builder feature:
 =test/test_orphan.c= (meson target =orphan=) adopts and disowns them. It
 also frees them, including composite lists.
+
+** Exceptions
+
+These differences stay because the C++ 1.6.1 behavior is a crash, undefined behavior, or output that differs between builds.
+
+- A message with a cycle, decoded or converted by =capnp-eval=.
+  =capnp= 1.6.1 lifts the nesting limit for every conversion and recurses until the stack overflows.
+  =capnp decode --short corpus.capnp Root < m12-cycle.bin= prints =*** Received signal #11: Segmentation fault= and exits 1.
+  =decode=, =convert binary:json=, =binary:packed= and =binary:canonical= end the same way.
+  A chain of N structs crashes 1.6.1 above about 8300 levels with an 8 MiB stack and decodes with =ulimit -s unlimited=.
+  =capnp-eval= runs the conversion on a thread whose stack holds 32 KiB per level.
+  It sets the nesting limit of each message to its word count plus 2, because a message without a cycle nests no deeper than it has words.
+  Binary input gets a stack for as many levels as the input has bytes. Text and JSON input gets a stack for 2 levels per parenthesis, brace or bracket the decoder accepts.
+  A message that =$Json.flatten= fields build deeper than its input is long converts on a second thread sized from a heap walk of its depth.
+  Under a finite =RLIMIT_AS= or =RLIMIT_DATA=, each of those stacks takes at most 1/4 of the limit.
+  When the nesting limit is reached, it prints the =*** ERROR CONVERTING PREVIOUS MESSAGE ***= block with "Message is too deeply-nested or contains cycles." and exits 1.
+  A canonical conversion prints that description as a single failed line.
+  =test/eval_depth.py= checks 4000 and 50000 levels and flattened =Wrap(T)= chains of 9 and 300 from JSON against the 1.6.1 output, and the cycle under a 256 KiB =ulimit -s=.
+- A JSON number converted to an integer or enum field outside that type.
+  JsonCodec passes 2^63 to an Int64 field and 2^64 to a UInt64 field after its range check, and casts any double to an enum's =uint16_t=.
+  C++ leaves an out-of-range float to integer cast undefined, so 1.6.1 gives what the CPU's conversion instruction gives.
+  On x86-64 that is CVTTSD2SI, which returns the integer indefinite value, =INT64_MIN= or =INT32_MIN=, for NaN and out-of-range input (Intel SDM volume 2A).
+  1.6.1 on x86-64 reads ={"i64": 9223372036854775808}= as -9223372036854775808 and reports the failed round trip, ={"num": 18446744073709551616}= as 0, ={"color": -1}= as 65535 and ={"color": 1e300}= as 0.
+  =capnp-eval= and =capnp_dyn= compute those x86-64 results in portable C on every CPU, so s390x and other CPUs that saturate give the same bytes.
+  =convert_parity= compares these cases with values recorded from 1.6.1 on x86-64 when the local =capnp= casts differently, and on x86-64 it requires those values to equal the live =capnp=.
+  =test/cli_161.py= holds the 1.6.1 x86-64 output for these inputs.
+- An uncaught exception in =capnp-eval=.
+  =capnp= 1.6.1 prints =*** Uncaught exception ***= with the kj location, the description and a stack trace of addresses from its own binary.
+  =capnp-eval= prints the same location and description on 1 line after =capnp-eval: =, because the stack addresses differ between builds and runs.
+  =test/cli_161.py= compares that line in its uncaught mode.

@@ -1,6 +1,6 @@
 /* Empty flat buffers and a null root word.
  * Expected values are from scripts/probe-flat-root.cc against Cap'n Proto
- * C++ 1.4.0. A zero-word array constructs and getRoot throws. Lengths
+ * C++ 1.6.1. A zero-word array constructs and getRoot throws. Lengths
  * 1..7 are not a whole word. A root word of zero is a null pointer and
  * a zero-size struct: age 25, flag true, score -9, name "anon", bytes
  * empty, inner.n 3, hasName and hasInner false. Nesting 0 with a

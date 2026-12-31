@@ -1,0 +1,1038 @@
+#!/usr/bin/env python3
+"""Write the hand-built schema requests in test/fixtures/schema-crafted/.
+
+Each request is a CodeGeneratorRequest laid out word by word, in shapes
+the schema compiler does not write. The expected result of each one is
+the Cap'n Proto 1.6.1 SchemaLoader result that scripts/gen-load-161.sh
+records in test/fixtures/load-161.tsv. Pass --check to compare the files.
+"""
+import os
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "..", "test", "fixtures", "schema-crafted")
+
+# Element sizes.
+VOID, BIT, BYTE, TWO, FOUR, EIGHT, PTR, COMP = range(8)
+# Node kinds.
+ND_FILE, ND_STRUCT, ND_ENUM, ND_IFACE, ND_CONST, ND_ANN = range(6)
+# Type kinds.
+TY_LIST, TY_ENUM, TY_STRUCT = 14, 15, 16
+
+NODE = (5, 6)
+FIELD = (3, 4)
+TYPE = (3, 1)
+VALUE = (2, 1)
+ENUMERANT = (1, 2)
+METHOD = (3, 5)
+
+
+class Msg:
+    def __init__(self):
+        self.b = bytearray(8)
+
+    def alloc(self, n):
+        at = len(self.b) // 8
+        self.b += bytes(8 * n)
+        return at
+
+    def put(self, word, v):
+        struct.pack_into("<Q", self.b, 8 * word, v & 0xFFFFFFFFFFFFFFFF)
+
+    def put_at(self, base, byte, fmt, v):
+        struct.pack_into("<" + fmt, self.b, 8 * base + byte, v)
+
+    def sptr(self, at, target, dw, pw):
+        off = (target - at - 1) & 0x3FFFFFFF
+        self.put(at, (off << 2) | (dw << 32) | (pw << 48))
+
+    def lptr(self, at, target, es, count):
+        off = (target - at - 1) & 0x3FFFFFFF
+        self.put(at, 1 | (off << 2) | (es << 32) | (count << 35))
+
+    def struct(self, at, size):
+        dw, pw = size
+        t = self.alloc(dw + pw)
+        self.sptr(at, t, dw, pw)
+        return t
+
+    def text(self, at, s, nul=True):
+        raw = s.encode() + (b"\0" if nul else b"")
+        t = self.alloc((len(raw) + 7) // 8)
+        self.b[8 * t:8 * t + len(raw)] = raw
+        self.lptr(at, t, BYTE, len(raw))
+        return t
+
+    def comp(self, at, n, size):
+        dw, pw = size
+        step = dw + pw
+        t = self.alloc(1 + n * step)
+        self.put(t, ((n & 0x3FFFFFFF) << 2) | (dw << 32) | (pw << 48))
+        self.lptr(at, t, COMP, n * step)
+        return [t + 1 + i * step for i in range(n)]
+
+    def bytes(self):
+        words = len(self.b) // 8
+        return struct.pack("<II", 0, words) + bytes(self.b)
+
+
+class Req:
+    """A request whose root holds a composite list of n nodes."""
+
+    def __init__(self, n, pad=0):
+        # A pad is a list of pad null pointers in a root slot past the
+        # fields CodeGeneratorRequest has, which no reader follows.
+        self.m = Msg()
+        root = self.m.struct(0, (0, 5 if pad else 2))
+        self.nodes = self.m.comp(root, n, NODE)
+        if pad:
+            self.m.lptr(root + 4, self.m.alloc(pad), PTR, pad)
+
+    def ptr(self, s, size, i):
+        return s + size[0] + i
+
+    def node(self, i, nid, name, which, scope=0):
+        s = self.nodes[i]
+        m = self.m
+        m.put_at(s, 0, "Q", nid)
+        m.put_at(s, 8, "I", name.rfind(":") + 1)
+        m.put_at(s, 12, "H", which)
+        m.put_at(s, 16, "Q", scope)
+        m.text(self.ptr(s, NODE, 0), name)
+        return s
+
+    def set_group(self, s):
+        self.m.put_at(s, 28, "B", 1)
+
+    def members(self, s, n, size):
+        return self.m.comp(self.ptr(s, NODE, 3), n, size)
+
+    def field_name(self, f, name, code_order):
+        self.m.put_at(f, 0, "H", code_order)
+        self.m.text(self.ptr(f, FIELD, 0), name)
+
+    def group_field(self, f, name, code_order, gid):
+        self.field_name(f, name, code_order)
+        self.m.put_at(f, 8, "H", 1)
+        self.m.put_at(f, 16, "Q", gid)
+
+    def bytes(self):
+        return self.m.bytes()
+
+
+def ref_group_enum():
+    # Enum E, struct P with group g1 -> G, group G with group badg -> E.
+    # G is already referenced when its own bad group field is read.
+    r = Req(3)
+    r.node(0, 0x1001, "t:E", ND_ENUM)
+    p = r.node(1, 0x1002, "t:P", ND_STRUCT)
+    g = r.node(2, 0x1003, "t:P.g1", ND_STRUCT, scope=0x1002)
+    r.set_group(g)
+    (f,) = r.members(p, 1, FIELD)
+    r.group_field(f, "g1", 0, 0x1003)
+    (f,) = r.members(g, 1, FIELD)
+    r.group_field(f, "badg", 0, 0x1001)
+    return r.bytes()
+
+
+def list_of_struct(r, at, depth, sid):
+    """Type List^depth(Struct sid) at pointer word at."""
+    for _ in range(depth):
+        t = r.m.struct(at, TYPE)
+        r.m.put_at(t, 0, "H", TY_LIST)
+        at = r.ptr(t, TYPE, 0)
+    t = r.m.struct(at, TYPE)
+    r.m.put_at(t, 0, "H", TY_STRUCT)
+    r.m.put_at(t, 8, "Q", sid)
+
+
+def deep_list_kind(depth):
+    # Struct S has 1 pointer field of type List^depth(Struct E), and E is
+    # an enum. The default value is a null list.
+    def make():
+        r = Req(2)
+        r.node(0, 0xA001, "l:E", ND_ENUM)
+        s = r.node(1, 0xA002, "l:S", ND_STRUCT)
+        r.m.put_at(s, 24, "H", 1)
+        (f,) = r.members(s, 1, FIELD)
+        r.field_name(f, "x", 0)
+        list_of_struct(r, r.ptr(f, FIELD, 2), depth, 0xA001)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def const_deep_list_kind(depth):
+    # Const c has type List^depth(Struct E) and a null list value.
+    def make():
+        r = Req(2)
+        r.node(0, 0xA001, "l:E", ND_ENUM)
+        c = r.node(1, 0xA003, "l:c", ND_CONST)
+        list_of_struct(r, r.ptr(c, NODE, 3), depth, 0xA001)
+        v = r.m.struct(r.ptr(c, NODE, 4), VALUE)
+        r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def members_void_huge():
+    # Struct S's fields pointer is a void list of 2^29 - 1 elements, 8
+    # bytes on the wire. 1.6.1 charges it in totalSize() and fails on the
+    # traversal limit before it validates a member.
+    r = Req(1)
+    s = r.node(0, 0xA001, "v:S", ND_STRUCT)
+    r.m.lptr(r.ptr(s, NODE, 3), r.m.alloc(0), VOID, (1 << 29) - 1)
+    return r.bytes()
+
+
+def wide_list_kind_near_limit():
+    # Struct S has 1 field of type List(Struct E), and E is an enum. Both
+    # Type structs have 20 data words. A void list of 8388520 elements
+    # under E spends the traversal limit down to 88 words more than the
+    # load needs, fewer than 1 more read of a 21-word Type.
+    r = Req(2)
+    e = r.node(0, 0xA001, "l:E", ND_ENUM)
+    r.m.lptr(r.ptr(e, NODE, 1), r.m.alloc(0), VOID, 8388608 - 88)
+    s = r.node(1, 0xA002, "l:S", ND_STRUCT)
+    r.m.put_at(s, 24, "H", 1)
+    (f,) = r.members(s, 1, FIELD)
+    r.field_name(f, "x", 0)
+    t = r.m.struct(r.ptr(f, FIELD, 2), (20, 1))
+    r.m.put_at(t, 0, "H", TY_LIST)
+    t = r.m.struct(t + 20, (20, 1))
+    r.m.put_at(t, 0, "H", TY_STRUCT)
+    r.m.put_at(t, 8, "Q", 0xA001)
+    v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+    r.m.put_at(v, 0, "H", TY_LIST)
+    return r.bytes()
+
+
+def members_as(which, es, elems, disc=0):
+    # A struct, enum or interface whose member list is a list of es
+    # elements. Pointer elements are texts, or a struct pointer for None.
+    # Data elements are the given integers. disc is the struct's
+    # discriminantCount.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x5555, "a:B", which)
+        if disc:
+            r.m.put_at(s, 30, "H", disc)
+        at = r.ptr(s, NODE, 3)
+        if es == PTR:
+            t = r.m.alloc(len(elems))
+            r.m.lptr(at, t, PTR, len(elems))
+            for i, e in enumerate(elems):
+                if e is None:
+                    r.m.struct(t + i, (1, 0))
+                else:
+                    r.m.text(t + i, e[0], nul=e[1])
+        else:
+            width = {BYTE: 1, TWO: 2, FOUR: 4, EIGHT: 8}[es]
+            t = r.m.alloc((len(elems) * width + 7) // 8)
+            for i, e in enumerate(elems):
+                r.m.put_at(t, i * width, {1: "B", 2: "H", 4: "I", 8: "Q"}[width], e)
+            r.m.lptr(at, t, es, len(elems))
+        return r.bytes()
+    return make
+
+
+def bad_second_name(which, size, first_code, disc=0):
+    # 2 members. The first has codeOrder first_code and name "a". The
+    # second has codeOrder 1 and a name with no NUL. 1.6.1 checks the
+    # discriminant count and the first member's codeOrder before it reads
+    # the second name.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x5555, "a:B", which)
+        if disc:
+            r.m.put_at(s, 30, "H", disc)
+        a, b = r.members(s, 2, size)
+        r.m.put_at(a, 0, "H", first_code)
+        r.m.text(r.ptr(a, size, 0), "a")
+        r.m.put_at(b, 0, "H", 1)
+        r.m.text(r.ptr(b, size, 0), "bad", nul=False)
+        if which == ND_IFACE:
+            for m in (a, b):
+                r.m.put_at(m, 8, "Q", 0x5555)
+                r.m.put_at(m, 16, "Q", 0x5555)
+        return r.bytes()
+    return make
+
+
+def many_members(which, n):
+    # A struct, enum or interface with n members named m0, m1, ... in
+    # code order. Fields are Void, and methods take and return struct S.
+    def make():
+        r = Req(2)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        s = r.node(1, 0x5555, "a:B", which)
+        size = {ND_STRUCT: FIELD, ND_ENUM: ENUMERANT, ND_IFACE: METHOD}[which]
+        for i, m in enumerate(r.members(s, n, size)):
+            r.m.put_at(m, 0, "H", i)
+            r.m.text(r.ptr(m, size, 0), "m%d" % i)
+            if which == ND_IFACE:
+                r.m.put_at(m, 8, "Q", 0x5554)
+                r.m.put_at(m, 16, "Q", 0x5554)
+        return r.bytes()
+    return make
+
+
+def many_nodes(shape, n):
+    # Struct S, then n structs or consts with distinct ids. A "groups"
+    # struct has 1 group field naming a group id no node has. A "structs"
+    # struct has 1 pointer field whose type names the last struct. An
+    # "orphan" request puts a group whose scope no node has before n
+    # empty structs.
+    def make():
+        r = Req(n + 1)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        for k in range(n):
+            if shape == "orphan":
+                s = r.node(k + 1, 0xE000 + k, "h:P%d" % k, ND_STRUCT,
+                           scope=0 if k else 0xFFFF0)
+                if not k:
+                    r.set_group(s)
+                continue
+            if shape == "consts":
+                c = r.node(k + 1, 0xD000 + k, "h:C%d" % k, ND_CONST)
+                r.m.struct(r.ptr(c, NODE, 3), TYPE)
+                r.m.struct(r.ptr(c, NODE, 4), VALUE)
+                continue
+            s = r.node(k + 1, 0xE000 + k, "h:G%d" % k, ND_STRUCT)
+            (f,) = r.members(s, 1, FIELD)
+            if shape == "groups":
+                r.group_field(f, "g", 0, 0x100000 + k)
+                continue
+            r.m.put_at(s, 24, "H", 1)
+            r.m.text(r.ptr(f, FIELD, 0), "f")
+            t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(t, 0, "H", TY_STRUCT)
+            r.m.put_at(t, 8, "Q", 0xE000 + n - 1)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        return r.bytes()
+    return make
+
+
+def ann_alias(nf, na):
+    # Struct B has nf Void fields. Each field's annotation pointer aliases
+    # 1 list of na $Json.name("j") annotations. 1.6.1 reads annotations
+    # from its unchecked copy, so only the request size spends the
+    # traversal limit.
+    def make():
+        r = Req(3)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        r.node(1, 0x7777, "a:ann", ND_ANN)
+        s = r.node(2, 0x5555, "a:B", ND_STRUCT)
+        tag = None
+        for i, f in enumerate(r.members(s, nf, FIELD)):
+            r.m.put_at(f, 0, "H", i)
+            r.m.text(r.ptr(f, FIELD, 0), "f%d" % i)
+            r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+            at = r.ptr(f, FIELD, 1)
+            if tag is None:
+                anns = r.m.comp(at, na, (1, 2))
+                for a in anns:
+                    r.m.put_at(a, 0, "Q", JSON_NAME)
+                    val = r.m.struct(a + 1, VALUE)
+                    r.m.put_at(val, 0, "H", 12)
+                    r.m.text(val + 2, "j")
+                tag = anns[0] - 1
+            else:
+                r.m.lptr(at, tag, COMP, na * 3)
+        return r.bytes()
+    return make
+
+
+def unfmix64(k):
+    # Inverse of the murmur3 fmix64 finalizer.
+    m = (1 << 64) - 1
+    k ^= k >> 33
+    k = (k * pow(0xc4ceb9fe1a85ec53, -1, 1 << 64)) & m
+    k ^= k >> 33
+    k = (k * pow(0xff51afd7ed558ccd, -1, 1 << 64)) & m
+    return k ^ (k >> 33)
+
+
+def flood_ids(n, hostile):
+    # n structs shaped as many_nodes("structs", n). Hostile ids all give
+    # 0 in the low 32 bits of an unseeded fmix64, so they share 1 probe
+    # chain in such an index. Plain ids are 0xE000 + k.
+    def make():
+        ids = [unfmix64((k + 1) << 32) if hostile else 0xE000 + k
+               for k in range(n)]
+        r = Req(n + 1)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        for k, sid in enumerate(ids):
+            s = r.node(k + 1, sid, "h:G%d" % k, ND_STRUCT)
+            (f,) = r.members(s, 1, FIELD)
+            r.m.put_at(s, 24, "H", 1)
+            r.m.text(r.ptr(f, FIELD, 0), "f")
+            t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(t, 0, "H", TY_STRUCT)
+            r.m.put_at(t, 8, "Q", ids[-1])
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        return r.bytes()
+    return make
+
+
+def flood_names(n, hostile):
+    # Struct B with n Void fields. Hostile names have an unseeded 64-bit
+    # FNV-1a whose low bits, masked to a table of 2n to 4n slots, fall in
+    # the first 256 slots. Plain names are the first n candidates.
+    def make():
+        cap = 16
+        while cap // 2 < n:
+            cap *= 2
+        names, i = [], 0
+        while len(names) < n:
+            nm = "n%x" % i
+            i += 1
+            h = 14695981039346656037
+            for c in nm.encode():
+                h = ((h ^ c) * 1099511628211) & ((1 << 64) - 1)
+            if not hostile or h & (cap - 1) < 256:
+                names.append(nm)
+        r = Req(2)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        s = r.node(1, 0x5555, "a:B", ND_STRUCT)
+        for k, f in enumerate(r.members(s, n, FIELD)):
+            r.m.put_at(f, 0, "H", k)
+            r.m.text(r.ptr(f, FIELD, 0), names[k])
+        return r.bytes()
+    return make
+
+
+def nodes_as_pointers(elems):
+    # The request's node list is a list of pointers.
+    def make():
+        m = Msg()
+        root = m.struct(0, (0, 2))
+        t = m.alloc(len(elems))
+        m.lptr(root, t, PTR, len(elems))
+        for i, e in enumerate(elems):
+            if e is None:
+                m.struct(t + i, (1, 0))
+            else:
+                m.text(t + i, e[0], nul=e[1])
+        return m.bytes()
+    return make
+
+
+JSON_NAME, JSON_BASE64 = 0xFA5B1FD61C2E7C3D, 0xD7D879450A253E4B
+
+
+def name_ann_ptr(r, at):
+    # A pointer list whose 1 element is a struct pointer to an Annotation
+    # $Json.name("zz"). Read as a struct list, the element has id 0.
+    t = r.m.alloc(1)
+    r.m.lptr(at, t, PTR, 1)
+    a = r.m.struct(t, (1, 1))
+    r.m.put_at(a, 0, "Q", JSON_NAME)
+    v = r.m.struct(a + 1, VALUE)
+    r.m.put_at(v, 0, "H", 12)
+    r.m.text(r.ptr(v, VALUE, 0), "zz")
+
+
+def field_ann(es):
+    # Struct S has 1 Data field d whose annotation list has es elements.
+    # An EIGHT list holds the $Json.base64 id as the Annotation id.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x6001, "j:S", ND_STRUCT)
+        r.m.put_at(s, 24, "H", 1)
+        (f,) = r.members(s, 1, FIELD)
+        r.field_name(f, "d", 0)
+        t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+        r.m.put_at(t, 0, "H", 13)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", 13)
+        at = r.ptr(f, FIELD, 1)
+        if es == EIGHT:
+            t = r.m.alloc(1)
+            r.m.put_at(t, 0, "Q", JSON_BASE64)
+            r.m.lptr(at, t, EIGHT, 1)
+        else:
+            name_ann_ptr(r, at)
+        return r.bytes()
+    return make
+
+
+def enumerant_ann_ptr():
+    # Enum E has 1 enumerant aa whose annotation list is name_ann_ptr.
+    # Struct S has 1 field e of type E.
+    r = Req(2)
+    e = r.node(0, 0x6002, "j:E", ND_ENUM)
+    (t,) = r.members(e, 1, ENUMERANT)
+    r.m.text(r.ptr(t, ENUMERANT, 0), "aa")
+    name_ann_ptr(r, r.ptr(t, ENUMERANT, 1))
+    s = r.node(1, 0x6001, "j:S", ND_STRUCT)
+    r.m.put_at(s, 14, "H", 1)
+    (f,) = r.members(s, 1, FIELD)
+    r.field_name(f, "e", 0)
+    ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+    r.m.put_at(ty, 0, "H", TY_ENUM)
+    r.m.put_at(ty, 8, "Q", 0x6002)
+    v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+    r.m.put_at(v, 0, "H", TY_ENUM)
+    return r.bytes()
+
+
+JSON_FLATTEN, JSON_DISC = 0x82D3E852AF0336BF, 0xCFA794E8D19A0162
+
+
+def json_ann_list(r, at, shape, aid=0, value=None):
+    # An annotation list in the given shape: a struct pointer, a bit list,
+    # or 1 annotation aid whose value is a text pointer ("valtext"), null,
+    # a Value with a struct at pointer 0 ("ptr0struct"), a Value with a
+    # text at pointer 0 ("ptr0text"), or a Value whose pointer 0 is an
+    # options struct with a struct pointer as its name ("optname-struct").
+    # A Value with "prefix" holds FlattenOptions(prefix = "p_") under the
+    # Void union member.
+    if shape == "struct":
+        r.m.struct(at, (1, 0))
+        return
+    if shape == "bit":
+        r.m.lptr(at, r.m.alloc(1), BIT, 3)
+        return
+    (a,) = r.m.comp(at, 1, (1, 1))
+    r.m.put_at(a, 0, "Q", aid)
+    if value == "valtext":
+        r.m.text(a + 1, "zz")
+        return
+    if value is None:
+        return
+    v = r.m.struct(a + 1, VALUE)
+    p0 = r.ptr(v, VALUE, 0)
+    if value == "ptr0struct":
+        r.m.put_at(v, 0, "H", 12)
+        r.m.struct(p0, (1, 0))
+    elif value == "ptr0text":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        r.m.text(p0, "zz")
+    elif value == "optname-struct":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        o = r.m.struct(p0, (0, 2))
+        r.m.struct(o, (1, 0))
+    elif value == "prefix":
+        o = r.m.struct(p0, (0, 1))
+        r.m.text(o, "p_")
+
+
+def json_ann(field=None, node=None, enumerant=None, flat=False):
+    # Enum E has enumerant aa. Struct T has n :Int32. Struct S has d and
+    # e :E, where d is Data, or T when flat is set. The given annotation
+    # lists (json_ann_list arguments) go on d, on S and on aa.
+    def make():
+        r = Req(3)
+        e = r.node(0, 0x6002, "j:E", ND_ENUM)
+        (t,) = r.members(e, 1, ENUMERANT)
+        r.m.text(r.ptr(t, ENUMERANT, 0), "aa")
+        if enumerant:
+            json_ann_list(r, r.ptr(t, ENUMERANT, 1), *enumerant)
+        s = r.node(1, 0x6001, "j:S", ND_STRUCT)
+        r.m.put_at(s, 14, "H", 1)
+        r.m.put_at(s, 24, "H", 1)
+        if node:
+            json_ann_list(r, r.ptr(s, NODE, 2), *node)
+        tn = r.node(2, 0x6003, "j:T", ND_STRUCT)
+        r.m.put_at(tn, 14, "H", 1)
+        (n,) = r.members(tn, 1, FIELD)
+        r.field_name(n, "n", 0)
+        for idx, size in ((2, TYPE), (3, VALUE)):
+            r.m.put_at(r.m.struct(r.ptr(n, FIELD, idx), size), 0, "H", 6)
+        d, ef = r.members(s, 2, FIELD)
+        r.field_name(d, "d", 0)
+        ty = r.m.struct(r.ptr(d, FIELD, 2), TYPE)
+        v = r.m.struct(r.ptr(d, FIELD, 3), VALUE)
+        kind = TY_STRUCT if flat else 13
+        r.m.put_at(ty, 0, "H", kind)
+        r.m.put_at(v, 0, "H", kind)
+        if flat:
+            r.m.put_at(ty, 8, "Q", 0x6003)
+        if field:
+            json_ann_list(r, r.ptr(d, FIELD, 1), *field)
+        r.field_name(ef, "e", 1)
+        ty = r.m.struct(r.ptr(ef, FIELD, 2), TYPE)
+        r.m.put_at(ty, 0, "H", TY_ENUM)
+        r.m.put_at(ty, 8, "Q", 0x6002)
+        r.m.put_at(r.m.struct(r.ptr(ef, FIELD, 3), VALUE), 0, "H", TY_ENUM)
+        return r.bytes()
+    return make
+
+
+def not_struct(r, at, kind):
+    # A text or a list of 1 EIGHT element at pointer word at.
+    if kind == "text":
+        r.m.text(at, "zz")
+    else:
+        r.m.lptr(at, r.m.alloc(1), EIGHT, 1)
+
+
+def slot_ptrs(typ, val):
+    # Struct S has 1 slot field. A type or value of None is a Void
+    # struct; otherwise it is the not_struct kind.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x7001, "a:S", ND_STRUCT)
+        (f,) = r.members(s, 1, FIELD)
+        r.field_name(f, "x", 0)
+        for idx, kind in ((2, typ), (3, val)):
+            at = r.ptr(f, FIELD, idx)
+            if kind is None:
+                r.m.struct(at, TYPE if idx == 2 else VALUE)
+            else:
+                not_struct(r, at, kind)
+        return r.bytes()
+    return make
+
+
+def ann_type(kind):
+    # Annotation A whose type pointer is the not_struct kind.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:A", ND_ANN)
+        not_struct(r, r.ptr(n, NODE, 3), kind)
+        return r.bytes()
+    return make
+
+
+def list_elem(kind, node, which=0):
+    # A field or const of type List(x) whose element type pointer is the
+    # not_struct kind. which sets the field's union tag; 1.6.1 validates
+    # neither the slot nor the group of a tag past 1.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:S", node)
+        if node == ND_STRUCT:
+            r.m.put_at(n, 24, "H", 1)
+            (f,) = r.members(n, 1, FIELD)
+            r.field_name(f, "x", 0)
+            r.m.put_at(f, 8, "H", which)
+            tat, vat = r.ptr(f, FIELD, 2), r.ptr(f, FIELD, 3)
+        else:
+            tat, vat = r.ptr(n, NODE, 3), r.ptr(n, NODE, 4)
+        t = r.m.struct(tat, TYPE)
+        r.m.put_at(t, 0, "H", TY_LIST)
+        not_struct(r, r.ptr(t, TYPE, 0), kind)
+        v = r.m.struct(vat, VALUE)
+        r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def unknown_which_offset():
+    # Struct S has no data words. Field x has union tag 0x3900, offset
+    # 1000 and type UInt64. 1.6.1 checks the offset of slot fields only.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+        r.m.put_at(n, 24, "H", 1)
+        (f,) = r.members(n, 1, FIELD)
+        r.field_name(f, "x", 0)
+        r.m.put_at(f, 4, "I", 1000)
+        r.m.put_at(f, 8, "H", 0x3900)
+        t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+        r.m.put_at(t, 0, "H", 9)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", 9)
+        return r.bytes()
+    return make
+
+
+def super_list_elem(kind):
+    # Interface I1 extends I0 with a brand that binds List(x), where the
+    # element type pointer is the not_struct kind, or null for None.
+    def make():
+        r = Req(2)
+        r.node(0, 0x7002, "a:I0", ND_IFACE)
+        i1 = r.node(1, 0x7003, "a:I1", ND_IFACE)
+        (sup,) = r.m.comp(r.ptr(i1, NODE, 4), 1, (1, 1))
+        r.m.put_at(sup, 0, "Q", 0x7002)
+        b = r.m.struct(sup + 1, (0, 1))
+        (sc,) = r.m.comp(b, 1, (2, 1))
+        r.m.put_at(sc, 0, "Q", 0x7002)
+        (bd,) = r.m.comp(sc + 2, 1, (1, 1))
+        r.m.put_at(bd, 0, "H", 1)
+        t = r.m.struct(bd + 1, TYPE)
+        r.m.put_at(t, 0, "H", TY_LIST)
+        if kind is not None:
+            not_struct(r, r.ptr(t, TYPE, 0), kind)
+        return r.bytes()
+    return make
+
+
+def generic_list_chain(levels, per, pad=0):
+    # Struct R holds S0(Text). Each Sk(T) holds S(k+1)(List^per(T)), and
+    # the last one holds T, so the binding at level k has k * per lists.
+    def make():
+        r = Req(levels + 2, pad)
+        ids = [0x9100 + k for k in range(levels + 1)]
+
+        def slot(n, name):
+            r.m.put_at(n, 24, "H", 1)
+            (f,) = r.members(n, 1, FIELD)
+            r.field_name(f, name, 0)
+            return r.m.struct(r.ptr(f, FIELD, 2), TYPE), f
+
+        def bind(t, sid, elem):
+            r.m.put_at(t, 0, "H", TY_STRUCT)
+            r.m.put_at(t, 8, "Q", sid)
+            b = r.m.struct(r.ptr(t, TYPE, 0), (0, 1))
+            (sc,) = r.m.comp(b, 1, (2, 1))
+            r.m.put_at(sc, 0, "Q", sid)
+            (bd,) = r.m.comp(sc + 2, 1, (1, 1))
+            r.m.put_at(bd, 0, "H", 1)
+            return r.m.struct(bd + 1, TYPE) if elem else bd
+
+        n = r.node(0, 0x9000, "g:R", ND_STRUCT)
+        t, f = slot(n, "r")
+        bt = bind(t, ids[0], True)
+        r.m.put_at(bt, 0, "H", 12)
+        r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        for k, sid in enumerate(ids):
+            n = r.node(k + 1, sid, "g:S%d" % k, ND_STRUCT)
+            r.m.put_at(n, 36, "B", 1)
+            (p,) = r.m.comp(r.ptr(n, NODE, 5), 1, (0, 1))
+            r.m.text(p, "T")
+            t, f = slot(n, "f")
+            v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+            if k < levels:
+                r.m.put_at(v, 0, "H", TY_STRUCT)
+                t = bind(t, ids[k + 1], True)
+                for _ in range(per):
+                    r.m.put_at(t, 0, "H", TY_LIST)
+                    t = r.m.struct(r.ptr(t, TYPE, 0), TYPE)
+            else:
+                r.m.put_at(v, 0, "H", 18)
+            r.m.put_at(t, 0, "H", 18)
+            r.m.put_at(t, 8, "H", 1)
+            r.m.put_at(t, 16, "Q", sid)
+        return r.bytes()
+    return make
+
+
+ALIAS_WORDS = 65536
+
+
+def alias_object(m, at, kind):
+    # 1 object of about ALIAS_WORDS words at pointer word at.
+    n = ALIAS_WORDS
+    if kind == "struct":
+        m.struct(at, (n - 1, 0))
+    elif kind == "comp":
+        m.comp(at, 8, (n // 8, 0))
+    elif kind == "far":
+        pad = m.alloc(1)
+        m.lptr(pad, m.alloc(n), BYTE, 8 * n)
+        m.put(at, 2 | (pad << 3))
+    elif kind == "text":
+        t = m.alloc(n)
+        m.b[8 * t:8 * (t + n) - 1] = b"a" * (8 * n - 1)
+        m.lptr(at, t, BYTE, 8 * n)
+    else:
+        es, per = {"void": (VOID, 1), "bit": (BIT, 64), "byte": (BYTE, 8),
+                   "two": (TWO, 4), "four": (FOUR, 2), "eight": (EIGHT, 1),
+                   "ptr": (PTR, 1)}[kind]
+        m.lptr(at, m.alloc(0 if es == VOID else n), es, per * n)
+
+
+def alias_ann_value(kind, k):
+    # k structs share 1 annotation whose id no reader knows. Its value
+    # holds an alias_object that the loader does not read. 1.6.1 copies
+    # the object with each node, so 128 structs pass the traversal limit.
+    def make():
+        r = Req(k)
+        tag = None
+        for i in range(k):
+            s = r.node(i, 0xB000 + i, "z:S%d" % i, ND_STRUCT)
+            at = r.ptr(s, NODE, 2)
+            if tag is None:
+                (a,) = r.m.comp(at, 1, (1, 2))
+                r.m.put_at(a, 0, "Q", 0x5A5A5A5A5A5A5A5A)
+                v = r.m.struct(a + 1, VALUE)
+                alias_object(r.m, r.ptr(v, VALUE, 0), kind)
+                tag = a - 1
+            else:
+                r.m.lptr(at, tag, COMP, 3)
+        return r.bytes()
+    return make
+
+
+def alias_ann_bits(k):
+    # k structs whose annotation lists are 1 shared bit list of
+    # ALIAS_WORDS words. The loader's annotation read fails on the bit
+    # list and spends nothing.
+    def make():
+        r = Req(k)
+        t = r.m.alloc(ALIAS_WORDS)
+        for i in range(k):
+            s = r.node(i, 0xB000 + i, "z:S%d" % i, ND_STRUCT)
+            r.m.lptr(r.ptr(s, NODE, 2), t, BIT, 64 * ALIAS_WORDS)
+        return r.bytes()
+    return make
+
+
+def alias_file_name(k):
+    # k file nodes share 1 display name of ALIAS_WORDS words, which the
+    # loader reads only to check it.
+    def make():
+        r = Req(k)
+        n = ALIAS_WORDS
+        t = r.m.alloc(n)
+        r.m.b[8 * t:8 * (t + n) - 1] = b"a" * (8 * n - 1)
+        for i, s in enumerate(r.nodes):
+            r.m.put_at(s, 0, "Q", 0xB000 + i)
+            r.m.lptr(r.ptr(s, NODE, 0), t, BYTE, 8 * n)
+        return r.bytes()
+    return make
+
+
+ALIAS_KINDS = ("struct", "comp", "void", "bit", "byte", "two", "four",
+               "eight", "ptr", "text", "far")
+
+TAIL_ALIAS = 126
+LONG = "n" * 150
+HUGE = "n" * 8000
+
+
+def tail_req(tail, pad):
+    # TAIL_ALIAS structs that each copy 1 shared alias byte object, struct
+    # z:P whose unread annotation value is an EIGHT list of pad words, then
+    # the tail nodes. Each pad word costs 1.6.1 1 word, so the largest pad
+    # it loads leaves no traversal limit past the tail, and 1 more fails.
+    def make():
+        nt = {"enum": 2, "slots": 1, "dup-method": 2, "kind": 2,
+              "scope-kind": 2, "group-scope": 2, "ph-kind": 2}[tail]
+        r = Req(TAIL_ALIAS + 1 + nt)
+        tag = None
+        for i in range(TAIL_ALIAS):
+            s = r.node(i, 0xB000 + i, "z:S%d" % i, ND_STRUCT)
+            at = r.ptr(s, NODE, 2)
+            if tag is None:
+                (a,) = r.m.comp(at, 1, (1, 2))
+                r.m.put_at(a, 0, "Q", 0x5A5A5A5A5A5A5A5A)
+                v = r.m.struct(a + 1, VALUE)
+                alias_object(r.m, r.ptr(v, VALUE, 0), "byte")
+                tag = a - 1
+            else:
+                r.m.lptr(at, tag, COMP, 3)
+        s = r.node(TAIL_ALIAS, 0xBFFF, "z:P", ND_STRUCT)
+        (a,) = r.m.comp(r.ptr(s, NODE, 2), 1, (1, 2))
+        r.m.put_at(a, 0, "Q", 0x5A5A5A5A5A5A5A5A)
+        v = r.m.struct(a + 1, VALUE)
+        r.m.lptr(r.ptr(v, VALUE, 0), r.m.alloc(pad), EIGHT, pad)
+        i = TAIL_ALIAS + 1
+        if tail == "enum":
+            # Enum E with 20 enumerants e<k><HUGE>, and struct T with 1
+            # field of type E.
+            e = r.node(i, 0xC001, "z:E", ND_ENUM)
+            for k, ev in enumerate(r.members(e, 20, ENUMERANT)):
+                r.m.put_at(ev, 0, "H", k)
+                r.m.text(r.ptr(ev, ENUMERANT, 0), "e%d" % k + HUGE)
+            t = r.node(i + 1, 0xC002, "z:T", ND_STRUCT)
+            r.m.put_at(t, 14, "H", 1)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "e", 0)
+            ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(ty, 0, "H", TY_ENUM)
+            r.m.put_at(ty, 8, "Q", 0xC001)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_ENUM)
+        elif tail == "slots":
+            # Struct T with 200 Void slot fields.
+            t = r.node(i, 0xC002, "z:T", ND_STRUCT)
+            for k, f in enumerate(r.members(t, 200, FIELD)):
+                r.field_name(f, "f%d" % k, k)
+                r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+                r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        elif tail == "dup-method":
+            # Interface I with 2 methods named m<LONG> that take and
+            # return struct z:T.
+            r.node(i, 0xC002, "z:T", ND_STRUCT)
+            n = r.node(i + 1, 0xC004, "z:I", ND_IFACE)
+            for k, m in enumerate(r.members(n, 2, METHOD)):
+                r.m.put_at(m, 0, "H", k)
+                r.m.text(r.ptr(m, METHOD, 0), "m" + LONG)
+                r.m.put_at(m, 8, "Q", 0xC002)
+                r.m.put_at(m, 16, "Q", 0xC002)
+        elif tail == "group-scope":
+            # Struct T with a group field naming C003, then group z:<LONG>
+            # whose scope is z:P instead of T.
+            t = r.node(i, 0xC002, "z:T", ND_STRUCT)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "g", 0)
+            r.m.put_at(f, 8, "H", 1)
+            r.m.put_at(f, 16, "Q", 0xC003)
+            r.set_group(r.node(i + 1, 0xC003, "z:" + LONG, ND_STRUCT,
+                               scope=0xBFFF))
+        elif tail == "ph-kind":
+            # Struct T whose field type names C001 before it loads, then
+            # C001 as enum z:<LONG>.
+            t = r.node(i, 0xC002, "z:T", ND_STRUCT)
+            r.m.put_at(t, 24, "H", 1)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "s", 0)
+            ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(ty, 0, "H", TY_STRUCT)
+            r.m.put_at(ty, 8, "Q", 0xC001)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H",
+                       TY_STRUCT)
+            r.node(i + 1, 0xC001, "z:" + LONG, ND_ENUM)
+        elif tail == "scope-kind":
+            # Enum z:<LONG>, then group z:G whose scope id names it.
+            r.node(i, 0xC001, "z:" + LONG, ND_ENUM)
+            r.set_group(r.node(i + 1, 0xC003, "z:G", ND_STRUCT, scope=0xC001))
+        else:
+            # Enum z:<LONG>, then struct T with 1 field whose struct type
+            # names that enum.
+            r.node(i, 0xC001, "z:" + LONG, ND_ENUM)
+            t = r.node(i + 1, 0xC002, "z:T", ND_STRUCT)
+            r.m.put_at(t, 24, "H", 1)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "s", 0)
+            ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(ty, 0, "H", TY_STRUCT)
+            r.m.put_at(ty, 8, "Q", 0xC001)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H",
+                       TY_STRUCT)
+        return r.bytes()
+    return make
+
+
+CASES = {
+    "ref-group-enum": ref_group_enum,
+    "list70-struct-is-enum": deep_list_kind(70),
+    "const-list70-struct-is-enum": const_deep_list_kind(70),
+    "list-struct-is-enum-near-limit": wide_list_kind_near_limit,
+    "fields-void-huge": members_void_huge,
+    "fields-ptr-name-no-nul": members_as(ND_STRUCT, PTR, [("abc", False)]),
+    # Member names are checked in member order, after the struct checks
+    # and the codeOrder of each earlier member, as in 1.6.1.
+    "fields-ptr-name-no-nul-disc": members_as(ND_STRUCT, PTR, [("abc", False)],
+                                              disc=256),
+    "order-field-codeorder": bad_second_name(ND_STRUCT, FIELD, 5),
+    "order-struct-disccount": bad_second_name(ND_STRUCT, FIELD, 0, disc=5),
+    "order-enumerant-codeorder": bad_second_name(ND_ENUM, ENUMERANT, 5),
+    "order-method-codeorder": bad_second_name(ND_IFACE, METHOD, 5),
+    "fields-ptr-dup": members_as(ND_STRUCT, PTR, [("a", True), ("a", True)]),
+    "fields-ptr-struct": members_as(ND_STRUCT, PTR, [None]),
+    "fields-four-dup": members_as(ND_STRUCT, FOUR, [0, 1]),
+    "fields-four-codeorder": members_as(ND_STRUCT, FOUR, [5]),
+    "enumerants-ptr-name-no-nul": members_as(ND_ENUM, PTR, [("abc", False)]),
+    "enumerants-ptr-dup": members_as(ND_ENUM, PTR, [("a", True), ("a", True)]),
+    "enumerants-two-dup": members_as(ND_ENUM, TWO, [0, 1]),
+    "enumerants-two-codeorder": members_as(ND_ENUM, TWO, [5]),
+    "enumerants-ptr-codeorder": members_as(ND_ENUM, PTR, [("a", True), ("b", True)]),
+    "methods-ptr-name-no-nul": members_as(ND_IFACE, PTR, [("abc", False)]),
+    "methods-ptr-dup": members_as(ND_IFACE, PTR, [("m", True), ("m", True)]),
+    "methods-eight-dup": members_as(ND_IFACE, EIGHT, [0, 1]),
+    "methods-eight-codeorder": members_as(ND_IFACE, EIGHT, [0x7]),
+    "nodes-ptr-struct": nodes_as_pointers([None]),
+    "nodes-ptr-name-no-nul": nodes_as_pointers([("f.capnp", False)]),
+    "nodes-ptr-files": nodes_as_pointers([("f.capnp", True), ("g.capnp", True)]),
+    "field-ann-eight-base64": field_ann(EIGHT),
+    "field-ann-ptr-name": field_ann(PTR),
+    "enumerant-ann-ptr-name": enumerant_ann_ptr,
+    "slot-type-text": slot_ptrs("text", None),
+    "slot-type-eight-list": slot_ptrs("eight", None),
+    "slot-value-text": slot_ptrs(None, "text"),
+    "slot-value-eight-list": slot_ptrs(None, "eight"),
+    "ann-type-text": ann_type("text"),
+    "ann-type-eight-list": ann_type("eight"),
+    "field-list-elem-text": list_elem("text", ND_STRUCT),
+    "field-list-elem-eight-list": list_elem("eight", ND_STRUCT),
+    "field-unknown-which-list-elem-eight-list": list_elem("eight", ND_STRUCT, 0x3900),
+    "field-unknown-which-offset": unknown_which_offset(),
+    "const-list-elem-text": list_elem("text", ND_CONST),
+    "super-list-elem-text": super_list_elem("text"),
+    "super-list-elem-eight-list": super_list_elem("eight"),
+    "super-list-elem-null": super_list_elem(None),
+    "json-field-anns-struct": json_ann(field=("struct",)),
+    "json-field-anns-bit": json_ann(field=("bit",)),
+    "json-field-name-valtext": json_ann(field=("comp", JSON_NAME, "valtext")),
+    "json-field-name-ptr0struct": json_ann(field=("comp", JSON_NAME, "ptr0struct")),
+    "json-field-flatten-ptr0text": json_ann(field=("comp", JSON_FLATTEN, "ptr0text"), flat=True),
+    "json-field-flatten-void": json_ann(field=("comp", JSON_FLATTEN, "prefix"), flat=True),
+    "json-node-anns-struct": json_ann(node=("struct",)),
+    "json-node-disc-optname-struct": json_ann(node=("comp", JSON_DISC, "optname-struct")),
+    "json-enumerant-anns-struct": json_ann(enumerant=("struct",)),
+    "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
+    "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),
+    "generic-list-chain": generic_list_chain(3, 250),
+}
+
+
+# Too large to keep in the tree. test_dyn.sh writes them with --write.
+LARGE = {
+    # The JSON walk reads about 8.6 million types to reach level 262,
+    # where the binding passes 65535 lists. The pad raises the walk
+    # budget past that.
+    "generic-list-chain-wrap": generic_list_chain(263, 250, pad=9000000),
+    # 1.6.1 loads each of these. A duplicate name check that read every
+    # earlier name on the counter spent the traversal limit on them.
+    "many-fields": many_members(ND_STRUCT, 8000),
+    "many-enumerants": many_members(ND_ENUM, 8000),
+    "many-methods": many_members(ND_IFACE, 4000),
+    # 1.6.1 finds a node by id in a map and loads each of these in under
+    # 4 seconds. A scan per lookup took 166 seconds on the groups request.
+    "many-groups": many_nodes("groups", 64000),
+    "many-consts": many_nodes("consts", 64000),
+    "many-structs": many_nodes("structs", 64000),
+    "many-after-orphan": many_nodes("orphan", 256000),
+    # 1.6.1 loads the first and fails the second on the traversal limit.
+    "ann-alias-json-3964": ann_alias(3964, 300),
+    "ann-alias-json-3965": ann_alias(3965, 300),
+    # 1.6.1 loads each of these in time linear in its size. Each hostile
+    # request is built against an unseeded index hash.
+    "flood-ids": flood_ids(16000, True),
+    "plain-ids": flood_ids(16000, False),
+    "flood-names": flood_names(8000, True),
+    "plain-names": flood_names(8000, False),
+}
+# 1.6.1 loads 127 nodes of each and fails 128 on the traversal limit.
+for _k in (127, 128):
+    for _kind in ALIAS_KINDS:
+        LARGE["alias-%s-%d" % (_kind, _k)] = alias_ann_value(_kind, _k)
+    LARGE["alias-ann-bits-%d" % _k] = alias_ann_bits(_k)
+    LARGE["alias-file-name-%d" % _k] = alias_file_name(_k)
+# The largest pad at which 1.6.1 loads the tail or gives its own error.
+# Each tail-<name>-over request has 1 more pad word and fails on the
+# traversal limit.
+TAIL_PAD = {"enum": 109941, "slots": 127038, "dup-method": 129983,
+            "kind": 130003, "scope-kind": 130009, "group-scope": 130010,
+            "ph-kind": 130003}
+for _t, _p in TAIL_PAD.items():
+    LARGE["tail-%s" % _t] = tail_req(_t, _p)
+    LARGE["tail-%s-over" % _t] = tail_req(_t, _p + 1)
+# 1.6.1 still fails the copy of the group node 8 pad words past the limit.
+LARGE["tail-group-scope-over8"] = tail_req("group-scope", 130018)
+
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--write":
+        with open(sys.argv[3], "wb") as f:
+            f.write(LARGE[sys.argv[2]]())
+        return 0
+    check = len(sys.argv) > 1 and sys.argv[1] == "--check"
+    os.makedirs(OUT, exist_ok=True)
+    bad = 0
+    for name, make in sorted(CASES.items()):
+        path = os.path.join(OUT, name + ".bin")
+        data = make()
+        if check:
+            with open(path, "rb") as f:
+                if f.read() != data:
+                    print("FAIL %s differs" % path, file=sys.stderr)
+                    bad = 1
+        else:
+            with open(path, "wb") as f:
+                f.write(data)
+    if check and not bad:
+        print("ok   %d schema-crafted fixtures match" % len(CASES))
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(main())

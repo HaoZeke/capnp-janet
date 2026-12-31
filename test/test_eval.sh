@@ -116,26 +116,27 @@ for type in M M.Inner2 Nest.Leaf; do
   printf '()' | "$BIN" convert text:binary "$TMP/main.capnp" "$type" >"$TMP/ours.bin"
   cmp "$TMP/ref.bin" "$TMP/ours.bin"
 done
-# capnp eval and convert reject a bare nested or imported name. capnp-eval
-# accepts it when no type or constant has that full name.
-lenient() {
-  local want="$1"
-  shift
-  [[ "$("$BIN" "$@" <"$TMP/in.txt")" == "$want" ]] || {
-    echo "capnp-eval $*: expected $want" >&2
+# capnp eval and convert reject a bare nested or imported name, and so does
+# capnp-eval, with the same message after the program name.
+rejects() {
+  local ref ours
+  ref=$(capnp "$@" <"$TMP/in.txt" 2>&1 >/dev/null | head -1) && true
+  ours=$("$BIN" "$@" <"$TMP/in.txt" 2>&1 >/dev/null) && {
+    echo "capnp-eval $*: expected a failure" >&2
+    exit 1
+  }
+  [[ "${ref#*: }" == "${ours#capnp-eval: }" ]] || {
+    echo "capnp-eval $*: '$ours' differs from '$ref'" >&2
     exit 1
   }
 }
 printf '()' >"$TMP/in.txt"
-lenient 15 eval "$TMP/main.capnp" Inner2.q
-lenient 16 eval "$TMP/main.capnp" only
-lenient 17 eval "$TMP/main.capnp" Leaf.z
-lenient 11 eval "$TMP/main.capnp" Lib.v
-lenient 12 eval "$TMP/main.capnp" Inner.w
-printf '(w = 4)' >"$TMP/in.txt"
-lenient '{"w": 4}' convert text:json "$TMP/main.capnp" Inner
-printf '(z = 4)' >"$TMP/in.txt"
-lenient '{"z": 4}' convert text:json "$TMP/main.capnp" Leaf
+for expr in Inner2.q only Leaf.z Lib.v Inner.w; do
+  rejects eval "$TMP/main.capnp" "$expr"
+done
+for type in Inner Leaf Leaf.X; do
+  rejects convert text:json "$TMP/main.capnp" "$type"
+done
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary

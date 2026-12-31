@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate test/fixtures/schema-parity/validate-probe.bin.
 #
-# capnp on PATH must be 1.4.0. The pkg-config file beside that binary
+# capnp on PATH must be 1.6.1. The pkg-config file beside that binary
 # must be the same release. Pass --check to compare. The script compiles
 # validate-probe.capnp, then scripts/gen-validate-probe.cc applies the
 # mutations listed in that schema and writes the probe.
@@ -39,9 +39,9 @@ if [[ $cli_ver != "$pcver" ]]; then
   exit 1
 fi
 case $ver in
-  *'1.4.0'*) ;;
+  *'1.6.1'*) ;;
   *)
-    echo "gen-validate-probe: need capnp 1.4.0, have $ver" >&2
+    echo "gen-validate-probe: need capnp 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

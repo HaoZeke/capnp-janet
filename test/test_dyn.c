@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef CAPNP_ASAN
 /* AddressSanitizer owns malloc. The hook frees those blocks with the
  * system allocator, so it stays out. The other checks still run. */
@@ -38,6 +39,9 @@ static volatile int in_realloc;
 static int seen128;
 static int double_free;
 static int track_fail;
+/* When positive, counts malloc and realloc calls down, and the call
+ * that brings it to 0 fails. */
+static long oom_countdown;
 static void **livep;
 static size_t nlive, clive;
 static void **deadp;
@@ -97,6 +101,8 @@ void *malloc(size_t n) {
   void *r;
   if (!hook_ready || !real_malloc)
     return NULL;
+  if (oom_countdown > 0 && --oom_countdown == 0)
+    return NULL;
   /* realloc(NULL, n) is a fresh buffer, not a piece-list growth. */
   if (grow_arm && !in_realloc && n == 128) {
     seen128++;
@@ -134,6 +140,8 @@ void *realloc(void *p, size_t n) {
     return fresh;
   }
   if (!hook_ready || !real_realloc)
+    return NULL;
+  if (oom_countdown > 0 && --oom_countdown == 0)
     return NULL;
   was = grow_arm && take_live(p);
   r = real_realloc(p, n);
@@ -750,20 +758,17 @@ static int cmd_disc(const char *req, const char *mode) {
   }
   capnp_message_free(&m);
   rc = capnp_dyn_init(&d, flat, fl);
-  if (rc != CAPNP_OK) {
-    free(flat);
-    return 1;
-  }
   free(flat);
+  /* Offset 4 ends past one data word, so SchemaLoader::load rejects the
+   * node and the request fails. A discriminant at 0x80000000 must not
+   * wrap the end-bit product, so that request fails too. */
+  if (oob || huge)
+    return rc != CAPNP_ERR_SCHEMA || d != NULL;
+  if (rc != CAPNP_OK)
+    return 1;
   rc = capnp_dyn_decode_json(d, "U", json, strlen(json), &msg, &mn);
   free(msg);
   capnp_dyn_free(d);
-  /* Offset 4 ends past one data word, so the struct is absent and
-   * decode fails. A discriminant at 0x80000000 used to wrap the
-   * uint32 end-bit product and still load. The product is 64-bit,
-   * so that struct is dropped too. */
-  if (oob || huge)
-    return rc == CAPNP_OK;
   return rc != CAPNP_OK;
 }
 
@@ -853,7 +858,293 @@ static int cmd_grow(const char *req, const char *msg_path) {
   return 0;
 }
 
+/* Evaluates the same struct const count times on one loader. Every result
+ * must equal the first. */
+static int cmd_repeat(const char *req, const char *expr, const char *count) {
+  capnp_dyn_t *d = NULL;
+  uint8_t *buf = NULL, *first = NULL;
+  size_t len = 0, fn = 0;
+  long i, n = strtol(count, NULL, 10);
+  int rc = 1;
+  if (load_file(req, &buf, &len) || capnp_dyn_init(&d, buf, len) != CAPNP_OK) {
+    free(buf);
+    return 1;
+  }
+  for (i = 0; i < n; i++) {
+    uint8_t *out = NULL;
+    size_t on = 0;
+    if (capnp_dyn_eval_struct(d, expr, &out, &on) != CAPNP_OK) {
+      fprintf(stderr, "eval %ld of %ld failed: %s\n", i + 1, n, capnp_dyn_error(d));
+      goto done;
+    }
+    if (!first) {
+      first = out;
+      fn = on;
+      continue;
+    }
+    if (on != fn || memcmp(out, first, on) != 0) {
+      fprintf(stderr, "eval %ld of %ld differs from the first\n", i + 1, n);
+      free(out);
+      goto done;
+    }
+    free(out);
+  }
+  rc = first ? 0 : 1;
+done:
+  free(first);
+  capnp_dyn_free(d);
+  free(buf);
+  return rc;
+}
+
+/* Load each request with the 1st, 2nd, ... allocation failing in turn.
+ * Each load must give CAPNP_ERR_ALLOC or the result and text of the load
+ * with no failure, so a schema error is never lost to a failed record. */
+static int cmd_oom_load(int nreq, char **reqs) {
+  int r, bad = 0;
+  for (r = 0; r < nreq; r++) {
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    char want[1024], got[1024];
+    capnp_dyn_t *d = NULL;
+    int want_rc;
+    long k;
+    if (load_file(reqs[r], &buf, &len))
+      return 1;
+    want[0] = 0;
+    want_rc = capnp_dyn_init_ex(&d, buf, len, want, sizeof(want));
+    capnp_dyn_free(d);
+    for (k = 1;; k++) {
+      int rc;
+      d = NULL;
+      got[0] = 0;
+#ifndef CAPNP_ASAN
+      oom_countdown = k;
+#endif
+      rc = capnp_dyn_init_ex(&d, buf, len, got, sizeof(got));
+#ifdef CAPNP_ASAN
+      (void)rc;
+      (void)want_rc;
+      capnp_dyn_free(d);
+      break;
+#else
+      if (oom_countdown > 0) {
+        oom_countdown = 0;
+        capnp_dyn_free(d);
+        break;
+      }
+      oom_countdown = 0;
+      capnp_dyn_free(d);
+      if (rc != CAPNP_ERR_ALLOC && (rc != want_rc || strcmp(got, want) != 0)) {
+        fprintf(stderr, "%s: allocation %ld failed: rc %d \"%s\", want rc %d \"%s\"\n",
+                reqs[r], k, rc, got, want_rc, want);
+        bad = 1;
+        break;
+      }
+#endif
+    }
+    free(buf);
+  }
+  return bad;
+}
+
+enum { CALL_DECODE, CALL_JSON, CALL_TEXT };
+
+static int run_call(capnp_dyn_t *d, int call, const char *type, const char *json,
+                    const capnp_ptr_t *root, char **out, size_t *n) {
+  if (call == CALL_DECODE)
+    return capnp_dyn_decode_json(d, type, json, strlen(json), (uint8_t **)out, n);
+  if (call == CALL_JSON)
+    return capnp_dyn_encode_json(d, type, root, out, n);
+  return capnp_dyn_encode_text(d, type, root, out, n);
+}
+
+/* Runs a JSON decode of json as type, then a JSON and a text encode of
+ * the result, with the 1st, 2nd, ... allocation of each call failing in
+ * turn. Each call must give CAPNP_ERR_ALLOC or its result with no
+ * failure. */
+static int cmd_oom_call(const char *req, const char *type, const char *json) {
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m = {0};
+  capnp_ptr_t root;
+  uint8_t *buf = NULL, *msg = NULL;
+  size_t len = 0, mn = 0;
+  int call, bad = 0;
+  if (load_file(req, &buf, &len) || capnp_dyn_init(&d, buf, len) != CAPNP_OK ||
+      capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn) != CAPNP_OK ||
+      capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK) {
+    fprintf(stderr, "%s: no baseline for %s\n", req, type);
+    bad = 1;
+    goto done;
+  }
+  for (call = CALL_JSON; call <= CALL_TEXT && !bad; call++) {
+    char *want = NULL;
+    size_t wn = 0;
+    int want_rc = run_call(d, call, type, json, &root, &want, &wn);
+    long k;
+    for (k = 1;; k++) {
+      char *got = NULL;
+      size_t gn = 0;
+      int rc, left;
+#ifndef CAPNP_ASAN
+      oom_countdown = k;
+#endif
+      rc = run_call(d, call, type, json, &root, &got, &gn);
+#ifdef CAPNP_ASAN
+      left = 1;
+#else
+      left = oom_countdown > 0;
+      oom_countdown = 0;
+#endif
+      if (rc != CAPNP_ERR_ALLOC &&
+          (rc != want_rc || gn != wn || (wn && memcmp(got, want, wn) != 0))) {
+        fprintf(stderr, "%s: call %d allocation %ld failed: rc %d, want rc %d\n",
+                type, call, k, rc, want_rc);
+        bad = 1;
+      }
+      free(got);
+      if (left || bad)
+        break;
+    }
+    free(want);
+  }
+done:
+  capnp_message_free(&m);
+  free(msg);
+  capnp_dyn_free(d);
+  free(buf);
+  return bad;
+}
+
+/* Decode json as type, encode it back, and compare with want. A want of
+ * "error" expects the decode to fail, and "error:TEXT" also expects the
+ * error text. */
+static int cmd_json_trip(const char *req, const char *type, const char *json,
+                         const char *want) {
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m = {0};
+  capnp_ptr_t root;
+  uint8_t *buf = NULL, *msg = NULL;
+  size_t len = 0, mn = 0, tn = 0;
+  char *text = NULL;
+  int rc = 1, drc;
+  char err[512];
+  if (load_file(req, &buf, &len))
+    return 1;
+  err[0] = 0;
+  drc = capnp_dyn_init_ex(&d, buf, len, err, sizeof(err));
+  if (strncmp(want, "load-error:", 11) == 0) {
+    rc = drc == CAPNP_OK || strcmp(err, want + 11) != 0;
+    if (rc)
+      fprintf(stderr, "%s: load gave rc %d \"%s\", want %s\n", req, drc, err,
+              want);
+    capnp_dyn_free(d);
+    free(buf);
+    return rc;
+  }
+  if (drc != CAPNP_OK) {
+    fprintf(stderr, "%s: load failed: %s\n", req, d ? "" : err);
+    free(buf);
+    return 1;
+  }
+  drc = capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn);
+  if (strncmp(want, "error", 5) == 0) {
+    const char *text = want[5] == ':' ? want + 6 : NULL;
+    rc = drc == CAPNP_OK || (text && strcmp(capnp_dyn_error(d), text) != 0);
+    if (rc)
+      fprintf(stderr, "%s: decode of %s gave rc %d \"%s\", want %s\n", req, json,
+              drc, drc == CAPNP_OK ? "" : capnp_dyn_error(d), want);
+    goto done;
+  }
+  if (drc != CAPNP_OK) {
+    fprintf(stderr, "%s: decode of %s failed: %s\n", req, json, capnp_dyn_error(d));
+    goto done;
+  }
+  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK ||
+      capnp_dyn_encode_json(d, type, &root, &text, &tn) != CAPNP_OK)
+    goto done;
+  rc = tn != strlen(want) || memcmp(text, want, tn) != 0;
+  if (rc)
+    fprintf(stderr, "%s: got %.*s, want %s\n", req, (int)tn, text, want);
+done:
+  free(text);
+  capnp_message_free(&m);
+  free(msg);
+  capnp_dyn_free(d);
+  free(buf);
+  return rc;
+}
+
+/* CPU time of the calling thread, so that other processes on the same
+ * cores do not count. Falls back to process CPU time, then to clock(). */
+static int cpu_now_ns(long long *out) {
+#if defined(CLOCK_THREAD_CPUTIME_ID) || defined(CLOCK_PROCESS_CPUTIME_ID)
+  struct timespec t;
+#endif
+  clock_t c;
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0) {
+    *out = (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+    return 0;
+  }
+#endif
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
+  if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t) == 0) {
+    *out = (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+    return 0;
+  }
+#endif
+  c = clock();
+  if (c == (clock_t)-1)
+    return 1;
+  *out = (long long)((double)c * (1e9 / (double)CLOCKS_PER_SEC));
+  return 0;
+}
+
+/* Prints the shortest of count loads of req in CPU nanoseconds. */
+static int cmd_load_time(const char *req, const char *count) {
+  uint8_t *buf = NULL;
+  size_t len = 0;
+  long i, n = strtol(count, NULL, 10);
+  long long best = -1;
+  if (load_file(req, &buf, &len))
+    return 1;
+  for (i = 0; i < n; i++) {
+    capnp_dyn_t *d = NULL;
+    long long a, b, ns;
+    int rc, clk;
+    clk = cpu_now_ns(&a);
+    rc = capnp_dyn_init(&d, buf, len);
+    clk |= cpu_now_ns(&b);
+    capnp_dyn_free(d);
+    if (clk) {
+      fprintf(stderr, "%s: no CPU clock\n", req);
+      free(buf);
+      return 1;
+    }
+    if (rc != CAPNP_OK) {
+      fprintf(stderr, "%s: load gave rc %d\n", req, rc);
+      free(buf);
+      return 1;
+    }
+    ns = b - a;
+    if (best < 0 || ns < best)
+      best = ns;
+  }
+  free(buf);
+  printf("%lld\n", best);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 4 && strcmp(argv[1], "load-time") == 0)
+    return cmd_load_time(argv[2], argv[3]);
+  if (argc >= 3 && strcmp(argv[1], "oom-load") == 0)
+    return cmd_oom_load(argc - 2, argv + 2);
+  if (argc == 5 && strcmp(argv[1], "oom-call") == 0)
+    return cmd_oom_call(argv[2], argv[3], argv[4]);
+  if (argc == 6 && strcmp(argv[1], "json-trip") == 0)
+    return cmd_json_trip(argv[2], argv[3], argv[4], argv[5]);
   if (argc == 4 && strcmp(argv[1], "read") == 0)
     return cmd_read(argv[2], argv[3]);
   if (argc == 4 && strcmp(argv[1], "edges") == 0)
@@ -874,6 +1165,8 @@ int main(int argc, char **argv) {
     return cmd_reject(argv[2], argv[3], argv[4], argv[5], argv[6]);
   if (argc == 4 && strcmp(argv[1], "disc") == 0)
     return cmd_disc(argv[2], argv[3]);
+  if (argc == 5 && strcmp(argv[1], "repeat") == 0)
+    return cmd_repeat(argv[2], argv[3], argv[4]);
   fprintf(stderr, "usage: test_dyn <mode> ...\n");
   return 2;
 }

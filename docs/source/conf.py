@@ -68,7 +68,7 @@ html_theme_options = {
         {"title": "Architecture", "url": "architecture", "summary": "C core, Janet module, packs"},
         {"title": "Guide", "url": "guide", "summary": "Builders, lists, unions, RPC"},
         {"title": "Reference", "url": "reference", "summary": "C and Janet entry points"},
-        {"title": "Parity", "url": "parity", "summary": "Cap'n Proto 1.4.0"},
+        {"title": "Parity", "url": "parity", "summary": "Cap'n Proto 1.6.1"},
         {"title": "Contributing", "url": "contributing", "summary": "Tests, codegen, releases"},
         {"title": "Wire", "url": "wire", "summary": "Packed, canonical, evolution"},
         {

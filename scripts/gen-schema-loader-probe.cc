@@ -1,4 +1,4 @@
-/* Read a capnp 1.4.0 CodeGeneratorRequest for schema-loader-probe.capnp
+/* Read a capnp 1.6.1 CodeGeneratorRequest for schema-loader-probe.capnp
  * and write schema-loader-probe.bin. The node list and each mutation are
  * in the comment block of that schema: file node omitted, ids 0x1001
  * through 0xA001, display name probe.capnp:<name> with prefix 12,

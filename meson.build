@@ -168,6 +168,15 @@ test_robust = executable(
 )
 test('robust', test_robust)
 
+test_size32 = executable(
+  'test_size32',
+  'test/test_size32.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads],
+)
+test('size32', test_size32, timeout: 120)
+
 test_flat_root = executable(
   'test_flat_root',
   'test/test_flat_root.c',
@@ -322,6 +331,29 @@ test_list_depth = executable(
   dependencies: [threads, libdl],
 )
 test('list_depth', test_list_depth)
+
+# Builds its own capnp_dyn.c with the copy count compiled in.
+test_encode_linear = executable(
+  'test_encode_linear',
+  'test/test_encode_linear.c',
+  'src/capnp_dyn.c',
+  objects: capnp_janet_lib.extract_objects(
+    'src/capnp_message.c',
+    'src/capnp_builder.c',
+    'src/capnp_packed.c',
+    'src/capnp_canonical.c',
+    'src/capnp_rpc.c',
+    'src/capnp_transport.c',
+    'src/capnp_elem.c',
+    'src/capnp_view.c',
+  ),
+  c_args: capnp_janet_consumer_args + [
+    '-DCAPNP_JANET_BUILDING',
+    '-DCAPNP_DYN_COUNT_COPIES',
+  ],
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads, libdl],
+)
 
 # Linked from the objects so the poisoned-message case can reach the
 # hidden capnp_poison_msg and capnp_poison_read.
@@ -483,6 +515,23 @@ test(
   args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
 )
 
+test_load_161 = executable(
+  'test_load_161',
+  'test/test_load_161.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+)
+test(
+  'load_161',
+  test_load_161,
+  args: [
+    meson.project_source_root() / 'test/fixtures',
+    meson.project_source_root() / 'test/fixtures/load-161.tsv',
+    meson.project_source_root() / 'test/fixtures/load-161-gaps.tsv',
+  ],
+  timeout: 300,
+)
+
 peak_preload = shared_library(
   'peak_preload',
   'test/peak_preload.c',
@@ -589,6 +638,17 @@ if bash.found()
     },
   )
   test(
+    'ptr_index',
+    bash,
+    args: [meson.project_source_root() / 'test/test_ptr_index.sh'],
+    depends: janet_module,
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'differential',
     bash,
     args: [meson.project_source_root() / 'test/test_differential.sh'],
@@ -604,6 +664,7 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_dyn.sh'],
     depends: [test_dyn],
     workdir: meson.project_source_root(),
+    timeout: 300,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
@@ -639,6 +700,36 @@ if bash.found()
     workdir: meson.project_source_root(),
     # 5 s and 23 s alone on debug pixi builds on 2 machines.
     timeout: 120,
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
+    'cli_161',
+    bash,
+    args: [meson.project_source_root() / 'test/test_cli_161.sh'],
+    depends: [capnp_eval],
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
+    'encode_linear',
+    bash,
+    args: [meson.project_source_root() / 'test/test_encode_linear.sh'],
+    depends: [test_encode_linear],
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
+    'eval_depth',
+    bash,
+    args: [meson.project_source_root() / 'test/test_eval_depth.sh'],
+    depends: [capnp_eval],
+    workdir: meson.project_source_root(),
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
@@ -956,6 +1047,13 @@ if bash.found()
       args: [meson.project_source_root() / 'scripts/gen-rpc-restorer-frames.sh', '--check'],
       workdir: meson.project_source_root(),
       timeout: 120,
+    )
+    test(
+      'load_161_oracle',
+      bash,
+      args: [meson.project_source_root() / 'scripts/gen-load-161.sh', '--check'],
+      workdir: meson.project_source_root(),
+      timeout: 300,
     )
   endif
 endif

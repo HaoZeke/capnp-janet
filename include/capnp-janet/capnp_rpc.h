@@ -3,7 +3,7 @@
  * Answers the level 1 messages a peer sends to a capability this vat
  * hosts, and the level 2 persistence hooks. Provide, Accept, and Join
  * are answered with an Unimplemented message that echoes the message
- * received, as Cap'n Proto C++ 1.4.0 does. schema/rpc-threeparty.capnp
+ * received, as Cap'n Proto C++ 1.6.1 does. schema/rpc-threeparty.capnp
  * names a third vat for descriptors rpc-twoparty.capnp leaves empty.
  *
  * A connection is around a megabyte: the answer and question tables hold

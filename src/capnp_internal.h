@@ -125,6 +125,15 @@ CAPNP_JANET_HIDDEN int capnp_builder_init_list(const capnp_bptr_t *body,
  * JsonCodec has. */
 CAPNP_JANET_HIDDEN void capnp_dyn_set_max_depth(int depth);
 
+/* Parentheses, braces and brackets a text or JSON value may open before
+ * the decoders refuse it, which they check before building the value. */
+CAPNP_JANET_HIDDEN int capnp_dyn_value_nest_limit(void);
+
+/* Bytes the text and JSON encoders of this thread have appended to or
+ * moved within their output buffers, for the linear-time test. Defined
+ * only when capnp_dyn.c is built with CAPNP_DYN_COUNT_COPIES. */
+CAPNP_JANET_HIDDEN uint64_t capnp_dyn_encode_bytes_copied(void);
+
 /* Text (@json 0) or JSON encoding that reads a corrupt pointer as its
  * default and goes on, as `capnp convert` does. *wire_err receives the
  * first reader error, or CAPNP_OK. Fails with CAPNP_ERR_IO when the walk
@@ -155,6 +164,27 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
                                                      size_t len, uint8_t **out,
                                                      size_t *out_len,
                                                      int *soft);
+/* The `capnp eval` message for the last eval path that failed, such as
+ * "'nums[8]' is out-of-bounds.", or "". A message that starts with
+ * "capnp/" is the "<location>: failed: <description>" line of an
+ * uncaught exception in 1.6.1. */
+CAPNP_JANET_HIDDEN const char *capnp_dyn_eval_msg(void);
+/* capnp_dyn_error() after eval of a value that has no message form. */
+#define CAPNP_DYN_EVAL_NOT_STRUCT \
+  "not a struct; binary output is only available on structs"
+/* Whether name[0..n) is declared at the top level of the first
+ * requested file, where the compiler looks up the first name of a
+ * `capnp eval` expression or a root type. 1 when the request names no
+ * file. */
+CAPNP_JANET_HIDDEN int capnp_dyn_main_scope_has(capnp_dyn_t *d,
+                                                const char *name, size_t n);
+/* The kj description and code location of the first error the last
+ * decode_*_recover call went on after, or "" when there was none. */
+CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_desc(void);
+/* "<location>: failed: <description>" of the kj exception `capnp convert`
+ * would not catch for the last decode_*_recover call, or "". */
+CAPNP_JANET_HIDDEN const char *capnp_dyn_fatal_desc(void);
+CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_loc(void);
 /* Canonical copy of @root, a struct, list, or null. A corrupt pointer is
  * written as null and sets *soft, and a section is truncated by its raw
  * words. The result may not be canonical then; callers check. A list root
@@ -163,6 +193,11 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
 CAPNP_JANET_HIDDEN int capnp_canonicalize_recover(const capnp_ptr_t *root,
                                                   uint8_t **out,
                                                   size_t *out_len, int *soft);
+
+/* getRoot<AnyStruct>: capnp_root for a struct or null root. Any other
+ * root returns CAPNP_ERR_KIND once its far pointers resolve. A non-null
+ * root at depth_limit 0 returns CAPNP_ERR_DEPTH before those. */
+CAPNP_JANET_HIDDEN int capnp_root_struct(capnp_message_t *m, capnp_ptr_t *out);
 
 /* Segment bytes of one pointer, with no segment table. keep_size 0
  * trims like canonicalize. keep_size 1 keeps each struct's full size,
@@ -191,7 +226,7 @@ CAPNP_JANET_HIDDEN int capnp_rpc_abort_typed(struct capnp_rpc_conn *c,
                                              uint16_t type,
                                              const char *reason);
 
-/* Why the last pointer read failed. Schema loading prints the 1.4.0
+/* Why the last pointer read failed. Schema loading prints the 1.6.1
  * text from this. Cleared at the start of each resolve. */
 enum {
   CAPNP_FAULT_NONE = 0,
@@ -246,8 +281,14 @@ CAPNP_JANET_HIDDEN capnp_fault_t capnp_load_fault(const capnp_message_t *m);
 CAPNP_JANET_HIDDEN void capnp_load_held(capnp_message_t *m, int on);
 /* Spend the amplification left after the second read. Returns 0 or a fault. */
 CAPNP_JANET_HIDDEN int capnp_amp_rest(capnp_message_t *m);
+/* 1, with the traversal fault set, when the pending amplification alone
+ * already passes the traversal limit, as totalSize() fails in 1.6.1
+ * before the node is validated. */
+CAPNP_JANET_HIDDEN int capnp_amp_over(capnp_message_t *m);
 /* Drop pending amplification. Used between schema nodes. */
 CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
+/* Seed for the hash indexes of the schema loader. 1 value per process. */
+CAPNP_JANET_HIDDEN uint64_t capnp_hash_seed(void);
 
 /* Pointer `idx` as a struct, PointerReader::getStruct. A null pointer is
  * the default empty struct. Any other kind is a schema mismatch. */
@@ -286,20 +327,20 @@ CAPNP_JANET_HIDDEN int capnp_list_follow_elem(const capnp_ptr_t *list,
  * zero-size composite counts its tag and one word per element. The
  * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
-/* Same walk. idx lists Field indexes whose type is walked at depth.
- * Node.struct.fields is pointer 3. Field.type is pointer 2.
- * Every other pointer keeps the node's reader depth. idx is sorted. */
-CAPNP_JANET_HIDDEN int capnp_struct_pads_boost(const capnp_ptr_t *node,
-                                               const uint32_t *idx, uint32_t n,
-                                               int depth);
+/* Same walk over a schema Node. Every Type and Brand under the node is
+ * walked to `depth`. Every other pointer keeps the node's reader depth. */
+CAPNP_JANET_HIDDEN int capnp_struct_pads_node(const capnp_ptr_t *node, int depth);
+/* Distinct pointer words reachable from the root of m, without charging
+ * the traversal limit. Data, Text and other primitive bodies count 0.
+ * 0 when the message is empty or memory runs out. */
+CAPNP_JANET_HIDDEN uint64_t capnp_msg_ptr_words(const capnp_message_t *m);
 
 /* StructReader::totalSize, then unread, for capnp_canonicalize of a
  * struct root. The struct body is counted and given back, including a
  * trailing zero data word. Far landing pads are charged and are not
  * part of that count, so they stay spent. A void list and a zero-size
  * composite are not amplified here. copyPointer does that on the copy.
- * A failure leaves every charge spent and skips the unread. A list
- * root is not passed here. */
+ * A failure leaves every charge spent and skips the unread. */
 CAPNP_JANET_HIDDEN int capnp_canon_account(const capnp_ptr_t *node);
 
 #endif

@@ -13,9 +13,9 @@ command -v capnp >/dev/null || {
   echo "gen-rpc-restorer-frames: no capnp CLI on PATH" >&2
   exit 1
 }
-# Headers come from the same prefix as the capnp binary. A 1.4.0
-# compiler with 1.5.0 headers fails this check in a way that depends
-# on which pkg-config file is found first.
+# Headers come from the same prefix as the capnp binary. A compiler
+# and headers from 2 different releases fail this check in a way that
+# depends on which pkg-config file is found first.
 capnp_bin=$(readlink -f "$(command -v capnp)")
 prefix=$(cd "$(dirname "$capnp_bin")/.." && pwd)
 pc_dir=""

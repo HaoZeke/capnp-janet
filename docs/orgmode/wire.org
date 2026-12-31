@@ -42,7 +42,7 @@ Keep those bytes alive while you read the message.
 =0xFF= run of up to 255 words.
 
 =capnp_canonicalize= matches =capnp convert binary:canonical= on
-AddressBook when =capnp_canonicalize= returns 0 and C++ 1.4.0
+AddressBook when =capnp_canonicalize= returns 0 and C++ 1.6.1
 =AnyStruct::canonicalize= returns. With =traversal_left= set to 48, a
 double-far body of 43 words returns =CAPNP_ERR_TRAVERSAL=.
 That holds for every element size whose body is a whole number of words. The limit rows are

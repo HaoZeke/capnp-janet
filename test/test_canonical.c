@@ -117,8 +117,114 @@ static void test_addressbook_canonical_readable(void) {
   capnp_message_free(&m2);
 }
 
+struct oracle_row {
+  unsigned long long trav;
+  int nest;
+  const char *in;
+  int canon_rc;
+  const char *canon;
+  int is_rc;
+  int is_canon;
+};
+
+static const struct oracle_row oracle[] = {
+#include "canonical_oracle.inc"
+};
+
+static uint8_t *unhex(const char *h, size_t *n) {
+  size_t len = strlen(h) / 2, i;
+  /* FlatArrayMessageReader reads whole words, so the oracle zero-pads. */
+  size_t padded = (len + 7) / 8 * 8;
+  uint8_t *b = calloc(padded ? padded : 1, 1);
+  for (i = 0; b && i < len; i++) {
+    unsigned v = 0;
+    sscanf(h + 2 * i, "%2x", &v);
+    b[i] = (uint8_t)v;
+  }
+  *n = padded;
+  return b;
+}
+
+static void tohex(const uint8_t *b, size_t n, char *out) {
+  size_t i;
+  for (i = 0; i < n; i++)
+    snprintf(out + 2 * i, 3, "%02x", b[i]);
+  out[2 * n] = 0;
+}
+
+/* capnp_canonicalize and capnp_message_is_canonical against
+ * AnyStruct::canonicalize and MessageReader::isCanonical. */
+static void test_oracle(void) {
+  size_t r;
+  for (r = 0; r < sizeof oracle / sizeof oracle[0]; r++) {
+    const struct oracle_row *o = &oracle[r];
+    size_t n = 0, clen = 0;
+    uint8_t *in = unhex(o->in, &n), *canon = NULL;
+    capnp_message_t m = {0};
+    char msg[64];
+    int rc, yes = -1;
+    snprintf(msg, sizeof msg, "oracle row %zu", r);
+    CHECK(in != NULL, msg);
+    if (!in)
+      continue;
+    rc = capnp_message_from_flat(&m, in, n);
+    CHECK_EQ_U32(rc, CAPNP_OK, msg);
+    if (rc != CAPNP_OK) {
+      free(in);
+      continue;
+    }
+    m.traversal_left = o->trav;
+    m.depth_limit = o->nest;
+    rc = capnp_canonicalize(&m, &canon, &clen);
+    CHECK_EQ_U32(rc, o->canon_rc, msg);
+    if (rc == CAPNP_OK && o->canon_rc == CAPNP_OK) {
+      char *got = malloc(2 * clen + 1);
+      CHECK(got != NULL, msg);
+      if (got) {
+        tohex(canon, clen, got);
+        CHECK_STREQ(got, strlen(got), o->canon, msg);
+        free(got);
+      }
+    }
+    free(canon);
+    m.traversal_left = o->trav;
+    m.depth_limit = o->nest;
+    rc = capnp_message_is_canonical(&m, &yes);
+    CHECK_EQ_U32(rc, o->is_rc, msg);
+    if (rc == CAPNP_OK)
+      CHECK_EQ_U32(yes, o->is_canon, msg);
+    capnp_message_free(&m);
+    free(in);
+  }
+}
+
+/* The canonical form of any message is canonical. */
+static void test_canonical_output_is_canonical(void) {
+  size_t r;
+  for (r = 0; r < sizeof oracle / sizeof oracle[0]; r++) {
+    const struct oracle_row *o = &oracle[r];
+    size_t n = 0;
+    uint8_t *in;
+    capnp_segment_t seg;
+    capnp_message_t m = {0};
+    int yes = 0;
+    if (o->canon_rc != CAPNP_OK)
+      continue;
+    in = unhex(o->canon, &n);
+    seg.data = in;
+    seg.words = n / CAPNP_WORD_BYTES;
+    CHECK(in && capnp_message_from_segments(&m, &seg, 1) == CAPNP_OK, "load");
+    CHECK(capnp_message_is_canonical(&m, &yes) == CAPNP_OK && yes,
+          "canonical output is canonical");
+    capnp_message_free(&m);
+    free(in);
+  }
+}
+
 int main(void) {
   test_truncate_defaults();
   test_addressbook_canonical_readable();
+  test_oracle();
+  test_canonical_output_is_canonical();
   return harness_finish();
 }

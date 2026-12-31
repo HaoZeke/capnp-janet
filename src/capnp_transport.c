@@ -21,7 +21,7 @@
 
 /* A pipe needs write(), which has no MSG_NOSIGNAL equivalent.
  *
- * kj 1.4.0 does not mask SIGPIPE around a write.
+ * kj 1.6.1 does not mask SIGPIPE around a write.
  * UnixEventPort::ignoreSigpipe() installs signal(SIGPIPE, SIG_IGN)
  * once (src/kj/async-unix.c++:218-231). The write paths then call
  * ::writev or ::sendmsg with a zero flags word (src/kj/io.c++:450,
@@ -198,7 +198,7 @@ int capnp_read_frame(int fd, uint8_t *buf, size_t cap, size_t *out_len) {
   rc = read_table(fd, buf, cap, &table_bytes, &total_words);
   if (rc)
     return rc;
-  if ((size_t)table_bytes + (size_t)total_words * 8 > cap)
+  if (total_words > (cap - table_bytes) / 8)
     return CAPNP_ERR_BOUNDS;
   if (total_words &&
       read_full(fd, buf + table_bytes, (size_t)total_words * 8))

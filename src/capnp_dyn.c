@@ -7,7 +7,10 @@
 #include <ctype.h>
 #include <errno.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
+#include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,28 +56,21 @@ enum {
 #define JSON_FIELD_TYPE_ID 0xe31026e735d69ddfull
 #define JSON_CALL_TYPE_ID 0xa0d9f6eca1c93d48ull
 
-/* A limit of 64 stops a chain of 40 flattened Wrap structs.
- * Cap'n Proto 1.6.1 accepts that chain. 256 covers the walk.
+/* List levels of 1 type, and the nest of 1 type parsed from text.
+ * A Wrap chain is not bounded here.
  * JSON_MAX_DEPTH stays 64.
- * capnpc-c++ reads a CodeGeneratorRequest at the reader limit of 64.
- * brand-depth-32 and ann-nest21 report nestingLimit > 0.
+ * A value inside a schema node keeps the reader limit of 64, so
+ * ann-nest21 reports nestingLimit > 0.
  * A data message keeps the reader limit of 64. */
 #define TYPE_MAX_DEPTH 256
-/* A flattened field type is walked at 512.
- * 15 flattened Wrap structs sit past the reader limit of 64.
- * 127 flattened Wrap structs load.
- * 128 report nestingLimit > 0, and Cap'n Proto 1.6.1 loads them.
- * A type on another field keeps that limit.
- * An interface brand and an annotation nest keep that limit.
- * A data message keeps the reader limit of 64. */
-#define SCHEMA_DEPTH_LIMIT 512
 /* JsonCodec's default maxNestingDepth. */
 #define JSON_MAX_DEPTH 64
-/* Type bindings that 1 JSON handler walk may read.
+/* Type reads and handlers that 1 JSON handler walk may spend, on top of
+ * 1 for each word of the schema request.
  * Grow(T) with a field of type Grow(Box(T)) names a new brand at each step.
  * That walk has no last handler. Cap'n Proto 1.6.1 overflows its stack there.
- * A chain of 127 flattened Wrap structs reads 8128 bindings.
- * 1 field brand may copy 32768 bindings. */
+ * A flattened Wrap chain spends a fixed count for each step, and each step
+ * adds words to the request, so a longer chain brings a larger budget. */
 #define JSON_BIND_LIMIT 32768u
 /* Compiler lexer cap for parentheses and brackets. It is not the reader
  * nesting limit: capnp encode still rejects the 65th group when message
@@ -86,9 +82,9 @@ static _Thread_local int value_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
 static int dyn_max_depth = CAPNP_DEFAULT_DEPTH_LIMIT;
 /* Set only while `capnp eval -ojson` encodes. Convert keeps annotations. */
 static _Thread_local int drop_json_ann;
-/* Type bindings that clone_rtype may still copy. UINT32_MAX is no limit.
+/* Budget left in the JSON handler walk. UINT32_MAX is no limit.
  * A field of type Grow(Pair(T, T)) doubles its brand at each step.
- * The copy stops here, before the walk counts that brand. */
+ * The type read stops here, before the walk counts that brand. */
 static _Thread_local uint32_t bind_copies = UINT32_MAX;
 
 typedef struct {
@@ -105,6 +101,8 @@ typedef struct {
   rtype_t *binds;
 } brand_scope_t;
 
+/* scopes points into a brand interned in the table of the thread that
+ * built it. A brand is built and released within 1 call on 1 thread. */
 typedef struct {
   brand_scope_t *scopes;
   uint32_t nscopes;
@@ -121,6 +119,9 @@ struct rtype {
 typedef struct {
   char *name;
   char *json_name;
+  /* Set when a JSON annotation read failed. A JSON call that uses this
+   * type fails with it, as JsonCodec::handleByAnnotation does. */
+  char *json_err;
   uint16_t code_order;
 } dyn_enum_val_t;
 
@@ -164,6 +165,7 @@ typedef struct {
   char *flatten_prefix;
   disc_opts_t sub_disc;
   int json_data_mode; /* 0 array, 1 base64, 2 hex */
+  char *json_err; /* as in dyn_enum_val_t */
 } dyn_field_t;
 
 typedef struct {
@@ -185,6 +187,7 @@ typedef struct {
    * A 96 byte array kept 95 bytes. */
   char **params;
   disc_opts_t disc_opts;
+  char *json_err; /* as in dyn_enum_val_t */
   capnp_ptr_t node_ptr;
 } dyn_struct_t;
 
@@ -233,6 +236,11 @@ struct capnp_dyn {
   uint32_t rcap;
   struct capnp_load_st load;
   dyn_gscope_t *gscopes;
+  /* capnp_msg_ptr_words of the request. Bounds type and brand nesting. */
+  uint64_t ptr_words;
+  /* Traversal counter at the end of init. Each public call starts from
+   * it, so schema reads in one call do not shorten the next. */
+  uint64_t call_budget;
 };
 
 /* Member sizes. 368 counts the error buffer and the load record. */
@@ -242,23 +250,51 @@ _Static_assert(sizeof(struct capnp_dyn) ==
                        sizeof(dyn_enum_t *) + sizeof(uint32_t) * 2 + 368 +
                        sizeof(char *) + sizeof(uint64_t) + sizeof(const char *) +
                        sizeof(size_t) + sizeof(dyn_reject_t *) +
-                       sizeof(uint32_t) * 2 + sizeof(dyn_gscope_t *),
+                       sizeof(uint32_t) * 2 + sizeof(dyn_gscope_t *) +
+                       sizeof(uint64_t) * 2,
                "loader allocation size");
 
+/* Set when a buffer or list growth fails, so the public encoder can
+ * report allocation failure instead of a type error. One slot per
+ * thread: two encoders must not share it. */
+static _Thread_local int encode_oom;
+
+/* Set when a rejected node or a placeholder could not be recorded, so
+ * the load reports allocation failure instead of loading without it. */
+static _Thread_local int load_oom;
+
+/* Bytes the encoders have appended or moved within an output buffer.
+ * Only the linear-time test compiles the count in. */
+#ifdef CAPNP_DYN_COUNT_COPIES
+static _Thread_local uint64_t encode_bytes_copied;
+
+uint64_t capnp_dyn_encode_bytes_copied(void) { return encode_bytes_copied; }
+#define COUNT_COPIED(n) (encode_bytes_copied += (n))
+#else
+#define COUNT_COPIED(n) ((void)0)
+#endif
+
 static int buf_add(buf_t *b, const char *s, size_t n) {
+  if (n > SIZE_MAX - 1u - b->n) {
+    encode_oom = 1;
+    return -1;
+  }
   if (b->n + n + 1 > b->cap) {
-    size_t c = b->cap ? b->cap * 2u : 128u;
+    size_t need = b->n + n + 1, c = b->cap ? b->cap : 128u;
     char *p;
-    while (c < b->n + n + 1)
-      c *= 2u;
+    while (c < need)
+      c = c > SIZE_MAX / 2u ? need : c * 2u;
     p = (char *)realloc(b->data, c);
-    if (!p)
+    if (!p) {
+      encode_oom = 1;
       return -1;
+    }
     b->data = p;
     b->cap = c;
   }
   if (n)
     memcpy(b->data + b->n, s, n);
+  COUNT_COPIED(n);
   b->n += n;
   b->data[b->n] = 0;
   return 0;
@@ -280,9 +316,139 @@ static int buf_fmt_i(buf_t *b, int64_t v) {
   return buf_str(b, tmp);
 }
 
-static void free_rtype(rtype_t *rt);
+/* A brand is interned per thread. Scopes are sorted by scope id and every
+ * binding's brand is interned, so 2 brands are equal when their scopes
+ * pointers are equal. A copy takes a reference. Bindings sit after the
+ * scopes in the same allocation. */
+typedef struct brand_blk {
+  uint32_t refs;
+  uint32_t nscopes;
+  uint64_t hash;
+  struct brand_blk *next;
+  brand_scope_t scopes[];
+} brand_blk_t;
+
+/* The table belongs to the calling thread, and a capnp_dyn_t may move to
+ * another thread between calls. A brand_env_t must not outlive the call
+ * that made it, so capnp_dyn_t must never hold one. */
+static _Thread_local brand_blk_t **brand_tab;
+static _Thread_local uint32_t brand_tab_cap;
+static _Thread_local uint32_t brand_tab_n;
+
+static brand_blk_t *brand_blk(const brand_env_t *env) {
+  return (brand_blk_t *)(void *)((char *)env->scopes -
+                                 offsetof(brand_blk_t, scopes));
+}
+
+static uint64_t brand_mix(uint64_t h, uint64_t v) {
+  h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+  return h;
+}
+
+static uint64_t brand_hash(const brand_scope_t *sc, uint32_t ns) {
+  uint64_t h = ns ^ capnp_hash_seed();
+  uint32_t i, j;
+  for (i = 0; i < ns; i++) {
+    h = brand_mix(h, sc[i].scope_id);
+    h = brand_mix(h, sc[i].nbinds);
+    for (j = 0; j < sc[i].nbinds; j++) {
+      const rtype_t *b = &sc[i].binds[j];
+      h = brand_mix(h, (uint64_t)b->which | (uint64_t)b->list_depth << 16 |
+                           (uint64_t)b->any_kind << 32);
+      h = brand_mix(h, b->type_id);
+      h = brand_mix(h, (uint64_t)(uintptr_t)b->brand.scopes);
+    }
+  }
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdull;
+  h ^= h >> 33;
+  return h;
+}
+
+static int brand_eq(const brand_blk_t *b, const brand_scope_t *sc,
+                    uint32_t ns) {
+  uint32_t i, j;
+  if (b->nscopes != ns)
+    return 0;
+  for (i = 0; i < ns; i++) {
+    const brand_scope_t *x = &b->scopes[i];
+    if (x->scope_id != sc[i].scope_id || x->nbinds != sc[i].nbinds)
+      return 0;
+    for (j = 0; j < x->nbinds; j++) {
+      const rtype_t *p = &x->binds[j], *q = &sc[i].binds[j];
+      if (p->which != q->which || p->list_depth != q->list_depth ||
+          p->type_id != q->type_id || p->any_kind != q->any_kind ||
+          p->brand.scopes != q->brand.scopes)
+        return 0;
+    }
+  }
+  return 1;
+}
+
+static void brand_unlink(brand_blk_t *b) {
+  brand_blk_t **pp;
+  if (!brand_tab_cap)
+    return;
+  pp = &brand_tab[b->hash & (brand_tab_cap - 1u)];
+  while (*pp && *pp != b)
+    pp = &(*pp)->next;
+  if (*pp) {
+    *pp = b->next;
+    brand_tab_n--;
+  }
+}
+
+/* A chain of brands is released without recursion. */
+static void brand_release(brand_blk_t *b) {
+  brand_blk_t *work;
+  if (--b->refs)
+    return;
+  brand_unlink(b);
+  b->next = NULL;
+  work = b;
+  while (work) {
+    uint32_t i, j;
+    b = work;
+    work = b->next;
+    for (i = 0; i < b->nscopes; i++) {
+      for (j = 0; j < b->scopes[i].nbinds; j++) {
+        const brand_env_t *e = &b->scopes[i].binds[j].brand;
+        brand_blk_t *c;
+        if (!e->scopes)
+          continue;
+        c = brand_blk(e);
+        if (--c->refs)
+          continue;
+        brand_unlink(c);
+        c->next = work;
+        work = c;
+      }
+    }
+    free(b);
+  }
+  if (!brand_tab_n) {
+    free(brand_tab);
+    brand_tab = NULL;
+    brand_tab_cap = 0;
+  }
+}
 
 static void free_brand_env(brand_env_t *env) {
+  if (!env)
+    return;
+  if (env->scopes)
+    brand_release(brand_blk(env));
+  env->scopes = NULL;
+  env->nscopes = 0;
+}
+
+static void free_rtype(rtype_t *rt) {
+  if (rt)
+    free_brand_env(&rt->brand);
+}
+
+/* A brand under construction owns its arrays. Its bindings are interned. */
+static void free_brand_build(brand_env_t *env) {
   uint32_t i, j;
   if (!env)
     return;
@@ -296,85 +462,265 @@ static void free_brand_env(brand_env_t *env) {
   env->nscopes = 0;
 }
 
-static void free_rtype(rtype_t *rt) {
-  if (rt)
-    free_brand_env(&rt->brand);
+static void drop_brand_build_arrays(brand_env_t *env) {
+  uint32_t i;
+  for (i = 0; i < env->nscopes; i++)
+    free(env->scopes[i].binds);
+  free(env->scopes);
+  env->scopes = NULL;
+  env->nscopes = 0;
 }
 
-static int clone_rtype(const rtype_t *src, rtype_t *dst);
-
-static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
-  uint32_t i, j;
-  memset(dst, 0, sizeof(*dst));
-  if (!src || !src->nscopes)
-    return 0;
-  dst->scopes =
-      (brand_scope_t *)calloc(src->nscopes, sizeof(brand_scope_t));
-  if (!dst->scopes)
+static int brand_tab_grow(void) {
+  uint32_t ncap = brand_tab_cap ? brand_tab_cap * 2u : 64u, i;
+  brand_blk_t **nt;
+  if (brand_tab_cap > UINT32_MAX / 4u)
     return -1;
-  dst->nscopes = src->nscopes;
-  for (i = 0; i < src->nscopes; i++) {
-    dst->scopes[i].scope_id = src->scopes[i].scope_id;
-    if (src->scopes[i].nbinds) {
-      dst->scopes[i].binds =
-          (rtype_t *)calloc(src->scopes[i].nbinds, sizeof(rtype_t));
-      if (!dst->scopes[i].binds) {
-        free_brand_env(dst);
-        return -1;
-      }
-      dst->scopes[i].nbinds = src->scopes[i].nbinds;
-      for (j = 0; j < src->scopes[i].nbinds; j++) {
-        if (clone_rtype(&src->scopes[i].binds[j], &dst->scopes[i].binds[j])) {
-          free_brand_env(dst);
+  nt = (brand_blk_t **)calloc(ncap, sizeof(*nt));
+  if (!nt)
+    return -1;
+  for (i = 0; i < brand_tab_cap; i++) {
+    brand_blk_t *b = brand_tab[i];
+    while (b) {
+      brand_blk_t *nx = b->next;
+      b->next = nt[b->hash & (ncap - 1u)];
+      nt[b->hash & (ncap - 1u)] = b;
+      b = nx;
+    }
+  }
+  free(brand_tab);
+  brand_tab = nt;
+  brand_tab_cap = ncap;
+  return 0;
+}
+
+/* A table that holds no brand is freed, so a failed first seal leaves 0
+ * live blocks. */
+static void brand_tab_trim(void) {
+  if (brand_tab_n)
+    return;
+  free(brand_tab);
+  brand_tab = NULL;
+  brand_tab_cap = 0;
+}
+
+static void sort_brand_scopes(brand_env_t *env);
+
+/* Interns a built brand and takes its arrays. On failure the built brand
+ * is freed. Either way env is interned or empty on return. */
+static int brand_seal(brand_env_t *env) {
+  brand_scope_t *sc = env->scopes;
+  uint32_t ns = env->nscopes, i;
+  uint64_t h, nbt = 0;
+  brand_blk_t *b;
+  rtype_t *binds;
+  size_t size;
+  if (!sc || !ns) {
+    free_brand_build(env);
+    return 0;
+  }
+  sort_brand_scopes(env);
+  h = brand_hash(sc, ns);
+  if (brand_tab_cap) {
+    for (b = brand_tab[h & (brand_tab_cap - 1u)]; b; b = b->next) {
+      if (b->hash == h && brand_eq(b, sc, ns)) {
+        free_brand_build(env);
+        if (b->refs == UINT32_MAX)
           return -1;
-        }
+        b->refs++;
+        env->scopes = b->scopes;
+        env->nscopes = b->nscopes;
+        return 0;
       }
     }
   }
+  if ((brand_tab_n + 1u > brand_tab_cap / 2u || !brand_tab_cap) &&
+      brand_tab_grow()) {
+    free_brand_build(env);
+    return -1;
+  }
+  for (i = 0; i < ns; i++)
+    nbt += sc[i].nbinds;
+  {
+    uint64_t total = (uint64_t)sizeof(brand_blk_t) +
+                     (uint64_t)ns * sizeof(brand_scope_t);
+    if (nbt > (UINT64_MAX - total) / sizeof(rtype_t) ||
+        total + nbt * sizeof(rtype_t) > (uint64_t)SIZE_MAX) {
+      free_brand_build(env);
+      brand_tab_trim();
+      return -1;
+    }
+    size = (size_t)(total + nbt * sizeof(rtype_t));
+  }
+  b = (brand_blk_t *)malloc(size);
+  if (!b) {
+    free_brand_build(env);
+    brand_tab_trim();
+    return -1;
+  }
+  b->refs = 1;
+  b->nscopes = ns;
+  b->hash = h;
+  binds = (rtype_t *)(void *)&b->scopes[ns];
+  for (i = 0; i < ns; i++) {
+    b->scopes[i].scope_id = sc[i].scope_id;
+    b->scopes[i].nbinds = sc[i].nbinds;
+    b->scopes[i].binds = sc[i].nbinds ? binds : NULL;
+    if (sc[i].nbinds)
+      memcpy(binds, sc[i].binds, (size_t)sc[i].nbinds * sizeof(rtype_t));
+    binds += sc[i].nbinds;
+  }
+  drop_brand_build_arrays(env);
+  b->next = brand_tab[h & (brand_tab_cap - 1u)];
+  brand_tab[h & (brand_tab_cap - 1u)] = b;
+  brand_tab_n++;
+  env->scopes = b->scopes;
+  env->nscopes = ns;
+  return 0;
+}
+
+static int clone_brand_env(const brand_env_t *src, brand_env_t *dst) {
+  memset(dst, 0, sizeof(*dst));
+  if (!src || !src->scopes || !src->nscopes)
+    return 0;
+  if (brand_blk(src)->refs == UINT32_MAX)
+    return -1;
+  *dst = *src;
+  brand_blk(dst)->refs++;
   return 0;
 }
 
 static int clone_rtype(const rtype_t *src, rtype_t *dst) {
-  if (bind_copies != UINT32_MAX) {
-    if (bind_copies == 0)
-      return -1;
-    bind_copies--;
-  }
   *dst = *src;
-  memset(&dst->brand, 0, sizeof(dst->brand));
   return clone_brand_env(&src->brand, &dst->brand);
 }
 
-static int rtype_same(const rtype_t *a, const rtype_t *b);
+/* Handlers on a walk path, keyed by struct id and interned brand.
+ * A slot whose count falls to 0 stays and is reused by that key. */
+typedef struct {
+  uint64_t id;
+  const void *brand;
+  uint32_t count;
+  uint32_t used;
+} path_slot_t;
+
+/* The first PATH_SMALL keys stay in small, so a short walk allocates
+ * nothing. The first table has 4 slots for each of those keys. */
+#define PATH_SMALL 16u
+typedef struct {
+  path_slot_t *s;
+  uint32_t cap;
+  uint32_t n;
+  uint32_t nsmall;
+  path_slot_t small[PATH_SMALL];
+} path_set_t;
+
+static const void *path_key(const brand_env_t *b) {
+  return b && b->nscopes ? (const void *)b->scopes : NULL;
+}
+
+static uint32_t path_hash(uint64_t id, const void *key) {
+  uint64_t h = brand_mix(id ^ capnp_hash_seed(), (uint64_t)(uintptr_t)key);
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ull;
+  h ^= h >> 29;
+  return (uint32_t)h;
+}
+
+static path_slot_t *path_find(const path_set_t *ps, uint64_t id,
+                              const void *key) {
+  uint32_t i;
+  if (!ps->cap) {
+    for (i = 0; i < ps->nsmall; i++) {
+      if (ps->small[i].id == id && ps->small[i].brand == key)
+        return (path_slot_t *)&ps->small[i];
+    }
+    return NULL;
+  }
+  for (i = path_hash(id, key) & (ps->cap - 1u);; i = (i + 1u) & (ps->cap - 1u)) {
+    path_slot_t *sl = &ps->s[i];
+    if (!sl->used)
+      return NULL;
+    if (sl->id == id && sl->brand == key)
+      return sl;
+  }
+}
+
+static int path_has(const path_set_t *ps, uint64_t id, const brand_env_t *b) {
+  const path_slot_t *sl = path_find(ps, id, path_key(b));
+  return sl && sl->count;
+}
+
+static void path_put(path_slot_t *s, uint32_t cap, const path_slot_t *v) {
+  uint32_t i;
+  for (i = path_hash(v->id, v->brand) & (cap - 1u); s[i].used;
+       i = (i + 1u) & (cap - 1u))
+    ;
+  s[i] = *v;
+}
+
+static int path_add(path_set_t *ps, uint64_t id, const brand_env_t *b) {
+  const void *key = path_key(b);
+  path_slot_t *sl = path_find(ps, id, key);
+  path_slot_t v;
+  if (sl) {
+    sl->count++;
+    return 0;
+  }
+  v.id = id;
+  v.brand = key;
+  v.count = 1;
+  v.used = 1;
+  if (!ps->cap && ps->nsmall < PATH_SMALL) {
+    ps->small[ps->nsmall++] = v;
+    return 0;
+  }
+  if ((ps->n + 1u) * 2u > ps->cap) {
+    uint32_t ncap = ps->cap ? ps->cap * 2u : PATH_SMALL * 4u, j;
+    path_slot_t *ns;
+    if (ps->cap > UINT32_MAX / 4u)
+      return -1;
+    ns = (path_slot_t *)calloc(ncap, sizeof(*ns));
+    if (!ns)
+      return -1;
+    if (!ps->cap) {
+      for (j = 0; j < ps->nsmall; j++)
+        path_put(ns, ncap, &ps->small[j]);
+      ps->n = ps->nsmall;
+    }
+    for (j = 0; j < ps->cap; j++) {
+      if (ps->s[j].used)
+        path_put(ns, ncap, &ps->s[j]);
+    }
+    free(ps->s);
+    ps->s = ns;
+    ps->cap = ncap;
+  }
+  path_put(ps->s, ps->cap, &v);
+  ps->n++;
+  return 0;
+}
+
+static void path_del(path_set_t *ps, uint64_t id, const brand_env_t *b) {
+  path_slot_t *sl = path_find(ps, id, path_key(b));
+  if (sl && sl->count)
+    sl->count--;
+}
+
+static void path_free(path_set_t *ps) {
+  free(ps->s);
+  ps->s = NULL;
+  ps->cap = 0;
+  ps->n = 0;
+  ps->nsmall = 0;
+}
 
 /* JsonCodec keys a handler by StructSchema, which is the node id plus the brand.
  * 2 uses of 1 struct id with different brands are 2 handlers. */
 static int brand_same(const brand_env_t *a, const brand_env_t *b) {
-  uint32_t i, j;
-  uint32_t na = (a && a->scopes) ? a->nscopes : 0;
-  uint32_t nb = (b && b->scopes) ? b->nscopes : 0;
-
-  if (na != nb)
-    return 0;
-  for (i = 0; i < na; i++) {
-    if (a->scopes[i].scope_id != b->scopes[i].scope_id ||
-        a->scopes[i].nbinds != b->scopes[i].nbinds)
-      return 0;
-    for (j = 0; j < a->scopes[i].nbinds; j++) {
-      if (!rtype_same(&a->scopes[i].binds[j], &b->scopes[i].binds[j]))
-        return 0;
-    }
-  }
-  return 1;
-}
-
-static int rtype_same(const rtype_t *a, const rtype_t *b) {
-  if (!a || !b)
-    return a == b;
-  if (a->which != b->which || a->list_depth != b->list_depth ||
-      a->type_id != b->type_id || a->any_kind != b->any_kind)
-    return 0;
-  return brand_same(&a->brand, &b->brand);
+  const brand_scope_t *x = (a && a->nscopes) ? a->scopes : NULL;
+  const brand_scope_t *y = (b && b->nscopes) ? b->scopes : NULL;
+  return x == y;
 }
 
 static int is_ptr_type(uint16_t w) {
@@ -409,12 +755,25 @@ static const char *node_text(const capnp_ptr_t *s, uint16_t idx) {
   return t;
 }
 
+/* A name the loader keeps. 1.6.1 copies the node before it reads a name,
+ * so a name past the traversal limit fails the load: the result is 1 and
+ * the fault is recorded. Any other failure reads as an empty name. */
+static int kept_text(const capnp_ptr_t *s, uint16_t idx, const char **out) {
+  const char *t = NULL;
+  size_t n = 0;
+  int rc = capnp_get_text(s, idx, &t, &n);
+  *out = rc == CAPNP_OK && t ? t : "";
+  return rc == CAPNP_ERR_TRAVERSAL;
+}
+
 static char *name_dup(const char *s);
 
-/* Suffixes of the display name. Both are NUL terminated. */
-static void name_parts(const capnp_ptr_t *node, const char **full,
-                       const char **shortn) {
-  const char *disp = node_text(node, 0);
+/* Suffixes of the display name. Both are NUL terminated. The result is
+ * 1 when the read ran out of traversal budget. */
+static int name_parts(const capnp_ptr_t *node, const char **full,
+                      const char **shortn) {
+  const char *disp;
+  int over = kept_text(node, 0, &disp);
   uint32_t plen = capnp_get_u32(node, 8, 0);
   const char *colon = disp ? strrchr(disp, ':') : NULL;
   const char *fs = colon ? colon + 1 : (disp ? disp : "");
@@ -425,12 +784,15 @@ static void name_parts(const capnp_ptr_t *node, const char **full,
     *shortn = disp + plen;
   else
     *shortn = fs;
+  return over;
 }
 
+/* -1 when out of memory. 1 when the display name ran out of traversal
+ * budget; both names are then empty. */
 static int store_type_names(const capnp_ptr_t *node, char **full,
                             char **shortn) {
   const char *fs, *ss;
-  name_parts(node, &fs, &ss);
+  int over = name_parts(node, &fs, &ss);
   *full = name_dup(fs);
   *shortn = name_dup(ss);
   if (!*full || !*shortn) {
@@ -440,7 +802,7 @@ static int store_type_names(const capnp_ptr_t *node, char **full,
     *shortn = NULL;
     return -1;
   }
-  return 0;
+  return over;
 }
 
 static void free_charp(char **p) {
@@ -448,10 +810,303 @@ static void free_charp(char **p) {
     free(*p);
 }
 
-static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
+static void free_u8p(uint8_t **p) {
+  if (p)
+    free(*p);
+}
+
+/* uint64 key to uint64 value, open addressing with linear probing. */
+typedef struct {
+  uint64_t *key;
+  uint64_t *val;
+  uint8_t *used;
+  uint32_t mask;
+  uint32_t n;
+} id_map_t;
+
+static uint32_t id_hash(uint64_t k) {
+  k ^= capnp_hash_seed();
+  k ^= k >> 33;
+  k *= 0xff51afd7ed558ccdull;
+  k ^= k >> 33;
+  k *= 0xc4ceb9fe1a85ec53ull;
+  k ^= k >> 33;
+  return (uint32_t)k;
+}
+
+/* FNV-1a from a seeded basis. Its low bits mix poorly, and the lowest
+ * bit does not depend on the basis, so the sum is mixed before a table
+ * masks it. */
+static uint32_t name_hash(const char *name) {
+  uint64_t h = 14695981039346656037ull ^ capnp_hash_seed();
+  const unsigned char *c;
+  for (c = (const unsigned char *)name; *c; c++)
+    h = (h ^ *c) * 1099511628211ull;
+  return id_hash(h);
+}
+
+static void id_map_free(id_map_t *m) {
+  free(m->key);
+  free(m->val);
+  free(m->used);
+  memset(m, 0, sizeof(*m));
+}
+
+static uint64_t *id_map_get(const id_map_t *m, uint64_t k) {
   uint32_t i;
+  if (!m->used)
+    return NULL;
+  for (i = id_hash(k) & m->mask; m->used[i]; i = (i + 1u) & m->mask) {
+    if (m->key[i] == k)
+      return &m->val[i];
+  }
+  return NULL;
+}
+
+static void id_map_ins(id_map_t *m, uint64_t k, uint64_t v) {
+  uint32_t i = id_hash(k) & m->mask;
+  while (m->used[i])
+    i = (i + 1u) & m->mask;
+  m->used[i] = 1;
+  m->key[i] = k;
+  m->val[i] = v;
+  m->n++;
+}
+
+static int id_map_put(id_map_t *m, uint64_t k, uint64_t v) {
+  uint64_t *p = id_map_get(m, k);
+  if (p) {
+    *p = v;
+    return 0;
+  }
+  if (!m->used || (m->n + 1u) * 2u > m->mask + 1u) {
+    id_map_t g;
+    uint32_t cap = m->used ? (m->mask + 1u) * 2u : 64u, i;
+    if (m->used && m->mask >= (1u << 30))
+      return -1;
+    g.key = (uint64_t *)malloc((size_t)cap * sizeof(uint64_t));
+    g.val = (uint64_t *)malloc((size_t)cap * sizeof(uint64_t));
+    g.used = (uint8_t *)calloc(cap, 1);
+    g.mask = cap - 1u;
+    g.n = 0;
+    if (!g.key || !g.val || !g.used) {
+      id_map_free(&g);
+      return -1;
+    }
+    for (i = 0; m->used && i <= m->mask; i++) {
+      if (m->used[i])
+        id_map_ins(&g, m->key[i], m->val[i]);
+    }
+    id_map_free(m);
+    *m = g;
+  }
+  id_map_ins(m, k, v);
+  return 0;
+}
+
+static void id_map_del(id_map_t *m, uint64_t k) {
+  uint64_t *p = id_map_get(m, k);
+  uint32_t i, j;
+  if (!p)
+    return;
+  i = (uint32_t)(p - m->val);
+  for (j = (i + 1u) & m->mask; m->used[j]; j = (j + 1u) & m->mask) {
+    uint32_t h = id_hash(m->key[j]) & m->mask;
+    /* Entry j stays when its home slot lies cyclically in (i, j]. */
+    if (i <= j ? (h > i && h <= j) : (h > i || h <= j))
+      continue;
+    m->key[i] = m->key[j];
+    m->val[i] = m->val[j];
+    i = j;
+  }
+  m->used[i] = 0;
+  m->n--;
+}
+
+#define IX_NONE UINT32_MAX
+/* A table below this many rows is scanned and gets no index, so loading
+ * a schema of common size allocates no per-node table. */
+#define IX_MIN 1024u
+
+/* Table rows [0, n) by id. The value holds the first row in its high
+ * half and the last row in its low half; prev links the rows that share
+ * an id. Rows are only appended or popped from the end. */
+typedef struct {
+  id_map_t map;
+  uint32_t *prev;
+  uint32_t n;
+  uint32_t cap;
+} tab_ix_t;
+
+static void tab_ix_free(tab_ix_t *ix) {
+  id_map_free(&ix->map);
+  free(ix->prev);
+  memset(ix, 0, sizeof(*ix));
+}
+
+static int tab_ix_sync(tab_ix_t *ix, const char *base, size_t stride,
+                       size_t id_off, uint32_t count) {
+  while (ix->n < count) {
+    uint32_t k = ix->n;
+    uint64_t id, *v;
+    memcpy(&id, base + (size_t)k * stride + id_off, sizeof(id));
+    if (k == ix->cap) {
+      uint32_t ncap = ix->cap ? ix->cap * 2u : 64u;
+      uint32_t *np;
+      if (ix->cap > UINT32_MAX / 2u)
+        return -1;
+      np = (uint32_t *)realloc(ix->prev, (size_t)ncap * sizeof(*np));
+      if (!np)
+        return -1;
+      ix->prev = np;
+      ix->cap = ncap;
+    }
+    v = id_map_get(&ix->map, id);
+    if (v) {
+      ix->prev[k] = (uint32_t)*v;
+      *v = (*v & ~(uint64_t)UINT32_MAX) | k;
+    } else {
+      ix->prev[k] = IX_NONE;
+      if (id_map_put(&ix->map, id, (uint64_t)k << 32 | k))
+        return -1;
+    }
+    ix->n++;
+  }
+  return 0;
+}
+
+static void tab_ix_pop(tab_ix_t *ix, uint64_t id, uint32_t k) {
+  uint64_t *v;
+  if (k >= ix->n)
+    return;
+  v = id_map_get(&ix->map, id);
+  if (v) {
+    if (ix->prev[k] == IX_NONE)
+      id_map_del(&ix->map, id);
+    else
+      *v = (*v & ~(uint64_t)UINT32_MAX) | ix->prev[k];
+  }
+  ix->n = k;
+}
+
+/* Id lookups for 1 schema walk. Each table is indexed when first looked
+ * up and kept in step after that, so a walk over n nodes stays near
+ * linear. An index that cannot grow is dropped, and its lookups go back
+ * to a scan with the same result. */
+typedef struct {
+  const capnp_dyn_t *d;
+  tab_ix_t s;
+  tab_ix_t e;
+  id_map_t nodes;
+  id_map_t aux;
+  const void *aux_w;
+  uint32_t naux;
+  id_map_t ph;
+  uint32_t nph;
+  id_map_t gs;
+  const void *gs_head;
+  id_map_t scopes;
+  uint32_t nscopes;
+  int s_off, e_off, nodes_off, aux_off, ph_off, gs_off, scopes_off;
+  int nodes_built, gs_on;
+} walk_ix_t;
+
+static _Thread_local walk_ix_t *walk_ix;
+
+static walk_ix_t *walk_ix_for(const capnp_dyn_t *d) {
+  return walk_ix && walk_ix->d == d ? walk_ix : NULL;
+}
+
+static void walk_ix_free(walk_ix_t *ix) {
+  tab_ix_free(&ix->s);
+  tab_ix_free(&ix->e);
+  id_map_free(&ix->nodes);
+  id_map_free(&ix->aux);
+  id_map_free(&ix->ph);
+  id_map_free(&ix->gs);
+  id_map_free(&ix->scopes);
+}
+
+/* First and last struct row with id. 0 when the index is unavailable. */
+static int struct_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first,
+                       uint32_t *last) {
+  walk_ix_t *ix = walk_ix_for(d);
+  uint64_t *v;
+  if (!ix || ix->s_off || (!ix->s.n && d->nstructs < IX_MIN))
+    return 0;
+  if (tab_ix_sync(&ix->s, (const char *)d->structs, sizeof(dyn_struct_t),
+                  offsetof(dyn_struct_t, id), d->nstructs)) {
+    tab_ix_free(&ix->s);
+    ix->s_off = 1;
+    return 0;
+  }
+  v = id_map_get(&ix->s.map, id);
+  *first = v ? (uint32_t)(*v >> 32) : IX_NONE;
+  *last = v ? (uint32_t)*v : IX_NONE;
+  return 1;
+}
+
+static int enum_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first) {
+  walk_ix_t *ix = walk_ix_for(d);
+  uint64_t *v;
+  if (!ix || ix->e_off || (!ix->e.n && d->nenums < IX_MIN))
+    return 0;
+  if (tab_ix_sync(&ix->e, (const char *)d->enums, sizeof(dyn_enum_t),
+                  offsetof(dyn_enum_t, id), d->nenums)) {
+    tab_ix_free(&ix->e);
+    ix->e_off = 1;
+    return 0;
+  }
+  v = id_map_get(&ix->e.map, id);
+  *first = v ? (uint32_t)(*v >> 32) : IX_NONE;
+  return 1;
+}
+
+static struct capnp_load_st *load_ids(const capnp_dyn_t *d);
+
+/* First request node with id, as a scan that skips unreadable nodes
+ * finds it. 0 when the index is unavailable. The build is not charged:
+ * 1.6.1 finds a node by id in a map. */
+static int node_first(const capnp_dyn_t *d, uint64_t id, uint32_t *out) {
+  walk_ix_t *ix = walk_ix_for(d);
+  uint64_t *v;
+  if (!ix || ix->nodes_off ||
+      (!ix->nodes_built && capnp_list_len(&d->nodes_list) < IX_MIN))
+    return 0;
+  if (!ix->nodes_built) {
+    capnp_message_t *m = (capnp_message_t *)&d->msg;
+    struct capnp_load_st *ld = load_ids(d), keep = *ld;
+    uint64_t left = m->traversal_left;
+    uint32_t i, n = capnp_list_len(&d->nodes_list);
+    m->traversal_left = UINT64_MAX;
+    for (i = 0; i < n && !ix->nodes_off; i++) {
+      capnp_ptr_t node;
+      uint64_t nid;
+      if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK)
+        continue;
+      nid = capnp_get_u64(&node, 0, 0);
+      if (!id_map_get(&ix->nodes, nid) && id_map_put(&ix->nodes, nid, i)) {
+        id_map_free(&ix->nodes);
+        ix->nodes_off = 1;
+      }
+    }
+    m->traversal_left = left;
+    *ld = keep;
+    if (ix->nodes_off)
+      return 0;
+    ix->nodes_built = 1;
+  }
+  v = id_map_get(&ix->nodes, id);
+  *out = v ? (uint32_t)*v : IX_NONE;
+  return 1;
+}
+
+static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
+  uint32_t i, first;
   if (!d)
     return NULL;
+  if (struct_rows(d, id, &first, &i))
+    return i == IX_NONE ? NULL : &d->structs[i];
   i = d->nstructs;
   while (i > 0) {
     i--;
@@ -463,11 +1118,20 @@ static dyn_struct_t *find_struct_id(const capnp_dyn_t *d, uint64_t id) {
 
 static dyn_enum_t *find_enum_id(capnp_dyn_t *d, uint64_t id) {
   uint32_t i;
+  if (enum_rows(d, id, &i))
+    return i == IX_NONE ? NULL : &d->enums[i];
   for (i = 0; i < d->nenums; i++) {
     if (d->enums[i].id == id)
       return &d->enums[i];
   }
   return NULL;
+}
+
+static void pop_enum(capnp_dyn_t *d) {
+  walk_ix_t *ix = walk_ix_for(d);
+  if (ix && !ix->e_off)
+    tab_ix_pop(&ix->e, d->enums[d->nenums - 1].id, d->nenums - 1);
+  d->nenums--;
 }
 
 static dyn_struct_t *find_struct_by_simple_name(const capnp_dyn_t *d,
@@ -528,59 +1192,127 @@ static char *name_dup(const char *s) {
   return p;
 }
 
-static int parse_disc_options(const capnp_ptr_t *val, disc_opts_t *out) {
-  capnp_ptr_t st, p0, p1;
-  if (!val || val->kind != CAPNP_PK_STRUCT)
+/* JsonCodec::handleByAnnotation reads the JSON annotations when a JSON
+ * call starts, from the loaded schema. A read that fails there fails the
+ * call, so the fault text is kept on the field, struct or enumerant and
+ * the load goes on. 0 = recorded or already set, -1 = alloc. */
+static int ann_fault(capnp_dyn_t *d, char **slot);
+static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                          char **slot);
+
+/* Text pointer idx of s as getText reads it. 0 = read, 1 = fault kept. */
+static int ann_text(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                    const char **out, char **err) {
+  const char *t = NULL;
+  size_t n = 0;
+  *out = "";
+  if (s->kind != CAPNP_PK_STRUCT)
     return 0;
-  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
+  if (capnp_get_text(s, idx, &t, &n) != CAPNP_OK)
+    return ann_text_fault(d, s, idx, err) ? -1 : 1;
+  *out = node_text(s, idx);
+  return 0;
+}
+
+/* Value.getStruct() of an annotation value, whatever its union says. */
+static int ann_value_struct(capnp_dyn_t *d, const capnp_ptr_t *val,
+                            capnp_ptr_t *out, char **err) {
+  memset(out, 0, sizeof(*out));
+  if (val->kind != CAPNP_PK_STRUCT)
     return 0;
-  if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
+  if (capnp_get_struct_ptr(val, 0, out) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  return 0;
+}
+
+static int parse_disc_options(capnp_dyn_t *d, const capnp_ptr_t *val,
+                              disc_opts_t *out, char **err) {
+  capnp_ptr_t st, p;
+  const char *t;
+  int k, rc = ann_value_struct(d, val, &st, err);
+  if (rc)
+    return rc;
+  if (st.kind != CAPNP_PK_STRUCT)
     return 0;
   out->present = 1;
-  if (capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL) {
-    out->has_name = 1;
-    out->name = name_dup(node_text(&st, 0));
-    if (!out->name)
+  for (k = 0; k < 2; k++) {
+    char *copy;
+    if (capnp_getp(&st, (uint16_t)k, &p) != CAPNP_OK || p.kind == CAPNP_PK_NULL)
+      continue;
+    rc = ann_text(d, &st, (uint16_t)k, &t, err);
+    if (rc)
+      return rc;
+    copy = name_dup(t);
+    if (!copy)
       return -1;
-  }
-  if (capnp_getp(&st, 1, &p1) == CAPNP_OK && p1.kind != CAPNP_PK_NULL) {
-    out->has_value_name = 1;
-    out->value_name = name_dup(node_text(&st, 1));
-    if (!out->value_name)
-      return -1;
+    if (k == 0) {
+      out->has_name = 1;
+      free(out->name);
+      out->name = copy;
+    } else {
+      out->has_value_name = 1;
+      free(out->value_name);
+      out->value_name = copy;
+    }
   }
   return 0;
 }
 
-static int parse_flatten_options(const capnp_ptr_t *val, char **prefix) {
-  capnp_ptr_t st, p0;
+static int parse_flatten_options(capnp_dyn_t *d, const capnp_ptr_t *val,
+                                 char **prefix, char **err) {
+  capnp_ptr_t st;
   const char *text = "";
-  if (val && val->kind == CAPNP_PK_STRUCT &&
-      capnp_get_u16(val, 0, 0xffff) == TY_STRUCT &&
-      capnp_getp(val, 0, &st) == CAPNP_OK && st.kind == CAPNP_PK_STRUCT &&
-      capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL)
-    text = node_text(&st, 0);
-  *prefix = name_dup(text);
-  return *prefix ? 0 : -1;
+  int rc = ann_value_struct(d, val, &st, err);
+  if (rc == 0)
+    rc = ann_text(d, &st, 0, &text, err);
+  if (rc < 0)
+    return -1;
+  *prefix = name_dup(rc ? "" : text);
+  return *prefix ? rc : -1;
 }
 
-static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
+/* The annotation list of s at pointer idx. 0 = read, 1 = fault kept. */
+static int ann_list(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                    capnp_ptr_t *anns, char **err) {
+  if (capnp_get_struct_list(s, idx, anns) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  return 0;
+}
+
+/* Annotation i of anns and its value. 0 = read, 1 = fault kept. */
+static int ann_at(capnp_dyn_t *d, const capnp_ptr_t *anns, uint32_t i,
+                  int want_value, uint64_t *id, capnp_ptr_t *val, char **err) {
+  capnp_ptr_t ann;
+  memset(val, 0, sizeof(*val));
+  if (capnp_list_get_struct(anns, i, &ann) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  *id = capnp_get_u64(&ann, 0, 0);
+  if (want_value && capnp_get_struct_ptr(&ann, 0, val) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  return 0;
+}
+
+static int field_annotations(capnp_dyn_t *d, const capnp_ptr_t *fnode,
+                             dyn_field_t *df) {
   capnp_ptr_t anns;
   uint32_t i, n;
-  if (capnp_getp(fnode, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-    return 0;
+  int rc = ann_list(d, fnode, 1, &anns, &df->json_err);
+  if (rc || anns.kind != CAPNP_PK_LIST)
+    return rc < 0 ? -1 : 0;
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
-    capnp_ptr_t ann, val;
-    uint64_t id;
-    if (capnp_list_getp(&anns, i, &ann) != CAPNP_OK)
-      continue;
-    id = capnp_get_u64(&ann, 0, 0);
-    if (capnp_getp(&ann, 0, &val) != CAPNP_OK)
-      memset(&val, 0, sizeof(val));
-    if (id == JSON_NAME_ANN_ID && val.kind == CAPNP_PK_STRUCT) {
-      char *jn = name_dup(node_text(&val, 0));
-      char *dn;
+    capnp_ptr_t val;
+    uint64_t id = 0;
+    rc = ann_at(d, &anns, i, 1, &id, &val, &df->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    if (id == JSON_NAME_ANN_ID) {
+      const char *t;
+      char *jn, *dn;
+      rc = ann_text(d, &val, 0, &t, &df->json_err);
+      if (rc)
+        return rc < 0 ? -1 : 0;
+      jn = name_dup(t);
       if (!jn)
         return -1;
       dn = name_dup(jn);
@@ -595,13 +1327,17 @@ static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
     } else if (id == JSON_FLATTEN_ANN_ID) {
       char *px = NULL;
       df->json_flatten = 1;
-      if (parse_flatten_options(&val, &px))
+      rc = parse_flatten_options(d, &val, &px, &df->json_err);
+      if (rc < 0)
         return -1;
       free(df->flatten_prefix);
       df->flatten_prefix = px;
+      if (rc)
+        return 0;
     } else if (id == JSON_DISC_ANN_ID) {
-      if (parse_disc_options(&val, &df->sub_disc))
-        return -1;
+      rc = parse_disc_options(d, &val, &df->sub_disc, &df->json_err);
+      if (rc)
+        return rc < 0 ? -1 : 0;
     } else if (id == JSON_BASE64_ANN_ID) {
       df->json_data_mode = 1;
     } else if (id == JSON_HEX_ANN_ID) {
@@ -611,57 +1347,94 @@ static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
   return 0;
 }
 
-static int load_struct_annotations(const capnp_ptr_t *node, dyn_struct_t *st) {
+static int struct_annotations(capnp_dyn_t *d, const capnp_ptr_t *node,
+                              dyn_struct_t *st) {
   capnp_ptr_t anns;
   uint32_t i, n;
-  if (capnp_getp(node, 2, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-    return 0;
+  int rc = ann_list(d, node, 2, &anns, &st->json_err);
+  if (rc || anns.kind != CAPNP_PK_LIST)
+    return rc < 0 ? -1 : 0;
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
-    capnp_ptr_t ann, val;
-    if (capnp_list_getp(&anns, i, &ann) != CAPNP_OK)
+    capnp_ptr_t val;
+    uint64_t id = 0;
+    rc = ann_at(d, &anns, i, 0, &id, &val, &st->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    if (id != JSON_DISC_ANN_ID)
       continue;
-    if (capnp_get_u64(&ann, 0, 0) == JSON_DISC_ANN_ID &&
-        capnp_getp(&ann, 0, &val) == CAPNP_OK) {
-      if (parse_disc_options(&val, &st->disc_opts))
-        return -1;
-    }
+    rc = ann_at(d, &anns, i, 1, &id, &val, &st->json_err);
+    if (rc == 0)
+      rc = parse_disc_options(d, &val, &st->disc_opts, &st->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
   }
   return 0;
 }
 
-static void load_default(const capnp_ptr_t *field, dyn_field_t *f) {
-  capnp_ptr_t value;
+static int enumerant_annotations(capnp_dyn_t *d, const capnp_ptr_t *ev,
+                                 dyn_enum_val_t *v) {
+  capnp_ptr_t anns;
+  uint32_t i, n;
+  int rc = ann_list(d, ev, 1, &anns, &v->json_err);
+  if (rc || anns.kind != CAPNP_PK_LIST)
+    return rc < 0 ? -1 : 0;
+  n = capnp_list_len(&anns);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t val;
+    uint64_t id = 0;
+    const char *t;
+    char *jn;
+    rc = ann_at(d, &anns, i, 0, &id, &val, &v->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    if (id != JSON_NAME_ANN_ID)
+      continue;
+    rc = ann_at(d, &anns, i, 1, &id, &val, &v->json_err);
+    if (rc == 0)
+      rc = ann_text(d, &val, 0, &t, &v->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    jn = name_dup(t);
+    if (!jn)
+      return -1;
+    free(v->json_name);
+    v->json_name = jn;
+  }
+  return 0;
+}
+
+static void load_default(const capnp_ptr_t *value, dyn_field_t *f) {
   uint16_t which;
   f->def_bits = 0;
   f->has_def_val = 0;
-  if (capnp_getp(field, 3, &value) != CAPNP_OK || value.kind != CAPNP_PK_STRUCT)
+  if (!value || value->kind != CAPNP_PK_STRUCT)
     return;
-  f->def_val = value;
+  f->def_val = *value;
   f->has_def_val = 1;
-  which = capnp_get_u16(&value, 0, 0xffff);
+  which = capnp_get_u16(value, 0, 0xffff);
   switch (which) {
   case TY_BOOL:
-    f->def_bits = (uint64_t)capnp_get_bool(&value, 16, 0);
+    f->def_bits = (uint64_t)capnp_get_bool(value, 16, 0);
     break;
   case TY_I8:
   case TY_U8:
-    f->def_bits = capnp_get_u8(&value, 2, 0);
+    f->def_bits = capnp_get_u8(value, 2, 0);
     break;
   case TY_I16:
   case TY_U16:
   case TY_ENUM:
-    f->def_bits = capnp_get_u16(&value, 2, 0);
+    f->def_bits = capnp_get_u16(value, 2, 0);
     break;
   case TY_I32:
   case TY_U32:
   case TY_F32:
-    f->def_bits = capnp_get_u32(&value, 4, 0);
+    f->def_bits = capnp_get_u32(value, 4, 0);
     break;
   case TY_I64:
   case TY_U64:
   case TY_F64:
-    f->def_bits = capnp_get_u64(&value, 8, 0);
+    f->def_bits = capnp_get_u64(value, 8, 0);
     break;
   default:
     break;
@@ -710,6 +1483,7 @@ static void release_fields(dyn_struct_t *st) {
     free(f->flatten_prefix);
     free(f->sub_disc.name);
     free(f->sub_disc.value_name);
+    free(f->json_err);
   }
   free(st->fields);
   st->fields = NULL;
@@ -731,12 +1505,16 @@ static void free_param_names(dyn_struct_t *st) {
 /* Drop the struct just added by load_struct_node. Sibling nodes stay. */
 static void drop_last_struct(capnp_dyn_t *d) {
   dyn_struct_t *st;
+  walk_ix_t *ix = walk_ix_for(d);
   if (!d->nstructs)
     return;
+  if (ix && !ix->s_off)
+    tab_ix_pop(&ix->s, d->structs[d->nstructs - 1].id, d->nstructs - 1);
   st = &d->structs[--d->nstructs];
   release_fields(st);
   free(st->disc_opts.name);
   free(st->disc_opts.value_name);
+  free(st->json_err);
   free_param_names(st);
   free(st->name);
   free(st->short_name);
@@ -751,8 +1529,10 @@ static void note_reject(capnp_dyn_t *d, const char *name, uint64_t id,
     uint32_t ncap = d->rcap ? d->rcap * 2u : 4u;
     dyn_reject_t *p =
         (dyn_reject_t *)realloc(d->rejects, (size_t)ncap * sizeof(*p));
-    if (!p)
+    if (!p) {
+      load_oom = 1;
       return;
+    }
     d->rejects = p;
     d->rcap = ncap;
   }
@@ -761,10 +1541,11 @@ static void note_reject(capnp_dyn_t *d, const char *name, uint64_t id,
   r->name = name_dup(name ? name : "");
   if (!r->name) {
     d->nrejects--;
+    load_oom = 1;
     return;
   }
   r->id = id;
-  snprintf(r->msg, sizeof(r->msg), "%s", msg ? msg : "");
+  snprintf(r->msg, sizeof(r->msg), "%.*s", (int)sizeof(r->msg) - 1, msg ? msg : "");
 }
 
 static const char *reject_named(const capnp_dyn_t *d, const char *name) {
@@ -804,30 +1585,48 @@ static const char *reject_by_id(const capnp_dyn_t *d, uint64_t id) {
   return NULL;
 }
 
-/* True when an earlier member of this list already uses name. */
-static int prior_member_name(const capnp_ptr_t *list, uint32_t idx,
-                             const char *name) {
-  uint32_t j;
-  for (j = 0; j < idx; j++) {
-    capnp_ptr_t prev;
-    if (capnp_list_getp(list, j, &prev) != CAPNP_OK)
-      continue;
-    if (strcmp(node_text(&prev, 0), name) == 0)
+/* The member names seen so far in 1 list. The names point into the
+ * request, so the set copies nothing. Each name is read once, so a list
+ * of n members costs O(n) reads and no extra traversal. */
+typedef struct {
+  const char **slot;
+  uint32_t mask;
+} name_set_t;
+
+static int name_set_init(name_set_t *ns, uint32_t n) {
+  uint32_t cap = 16;
+  while (cap / 2u < n && cap < (1u << 31))
+    cap *= 2u;
+  ns->slot = (const char **)calloc(cap, sizeof(*ns->slot));
+  ns->mask = cap - 1u;
+  return ns->slot ? 0 : -1;
+}
+
+static void name_set_free(name_set_t *ns) {
+  free(ns->slot);
+  ns->slot = NULL;
+}
+
+/* 1 when name is already in the set; otherwise adds it and gives 0. */
+static int name_set_seen(name_set_t *ns, const char *name) {
+  uint32_t i;
+  for (i = name_hash(name) & ns->mask; ns->slot[i]; i = (i + 1u) & ns->mask) {
+    if (strcmp(ns->slot[i], name) == 0)
       return 1;
   }
+  ns->slot[i] = name;
   return 0;
 }
 
 /* schema-loader.c++ slot width: data bits and whether the slot is a pointer. */
-static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
+static void slot_width(const capnp_ptr_t *typ, uint32_t *bits,
                        uint32_t *is_ptr) {
-  capnp_ptr_t typ;
   uint16_t w;
   *bits = 0;
   *is_ptr = 0;
-  if (capnp_getp(field, 2, &typ) != CAPNP_OK || typ.kind != CAPNP_PK_STRUCT)
+  if (!typ || typ->kind != CAPNP_PK_STRUCT)
     return;
-  w = capnp_get_u16(&typ, 0, 0xffff);
+  w = capnp_get_u16(typ, 0, 0xffff);
   switch (w) {
   case TY_BOOL:
     *bits = 1;
@@ -866,11 +1665,11 @@ static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
 
 /* fieldBits * (offset + 1) and the pointer form. schema-loader.c++ uses a
  * uint64 product so an offset near 2^32 cannot wrap into range. */
-static int slot_offset_oob(const dyn_struct_t *st, const capnp_ptr_t *field,
+static int slot_offset_oob(const dyn_struct_t *st, const capnp_ptr_t *typ,
                            uint32_t offset) {
   uint32_t bits32 = 0, is_ptr32 = 0;
   uint64_t bits, is_ptr, next;
-  slot_width(field, &bits32, &is_ptr32);
+  slot_width(typ, &bits32, &is_ptr32);
   bits = bits32;
   is_ptr = is_ptr32;
   next = (uint64_t)offset + 1u;
@@ -895,13 +1694,35 @@ static struct capnp_load_st *load_ids(const capnp_dyn_t *d) {
   return (struct capnp_load_st *)&d->load;
 }
 
+static void note_pending(capnp_dyn_t *d) {
+  struct capnp_load_st *ld = load_ids(d);
+  if (ld && ld->early < UINT32_MAX)
+    ld->early++;
+}
+
+/* 1 when no struct row has scope id. 0 when some row may have it or the
+ * set is unavailable. Rows popped since the last sync stay in the set. */
+static int no_scope_row(const capnp_dyn_t *d, uint64_t id) {
+  walk_ix_t *ix = walk_ix_for(d);
+  if (!ix || ix->scopes_off || (!ix->nscopes && d->nstructs < IX_MIN))
+    return 0;
+  if (ix->nscopes > d->nstructs)
+    ix->nscopes = d->nstructs;
+  for (; ix->nscopes < d->nstructs; ix->nscopes++) {
+    if (id_map_put(&ix->scopes, d->structs[ix->nscopes].scope_id, 1)) {
+      id_map_free(&ix->scopes);
+      ix->scopes_off = 1;
+      return 0;
+    }
+  }
+  return id_map_get(&ix->scopes, id) == NULL;
+}
+
 static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
                                 uint16_t pw) {
-  struct capnp_load_st *ld = load_ids(d);
   dyn_struct_t *sc = find_struct_id(d, id);
   if (!sc) {
-    if (ld && ld->early < UINT32_MAX)
-      ld->early++;
+    note_pending(d);
     return;
   }
   /* A group shares its enclosing scope's storage. The requested size is
@@ -916,8 +1737,7 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
       return;
     up = find_struct_id(d, sc->scope_id);
     if (!up) {
-      if (ld && ld->early < UINT32_MAX)
-        ld->early++;
+      note_pending(d);
       return;
     }
     sc = up;
@@ -927,7 +1747,7 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
 static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
   struct capnp_load_st *ld = load_ids(d);
   uint32_t i;
-  if (!d || !st || !ld || ld->early == 0)
+  if (!d || !st || !ld || ld->early == 0 || no_scope_row(d, st->id))
     return;
   for (i = 0; i < d->nstructs; i++) {
     dyn_struct_t *g = &d->structs[i];
@@ -957,6 +1777,11 @@ static int ref_has(const capnp_dyn_t *d, uint64_t id) {
 
 static void clear_load_ids(capnp_dyn_t *d) {
   struct capnp_load_st *ld = load_ids(d);
+  walk_ix_t *ix = walk_ix_for(d);
+  if (ix) {
+    id_map_free(&ix->ph);
+    ix->nph = 0;
+  }
   if (!ld)
     return;
   free(ld->ph);
@@ -964,7 +1789,28 @@ static void clear_load_ids(capnp_dyn_t *d) {
   ld->early = ld->nph = ld->phcap = 0;
 }
 
-static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
+/* A validator read is not charged: 1.6.1 validates its unchecked copy.
+ * The counter, the pending amplification and the fault record are put
+ * back afterward. */
+typedef struct {
+  uint64_t left;
+  struct capnp_load_st load;
+} free_read_t;
+
+static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
+  r->left = d->msg.traversal_left;
+  r->load = *load_ids(d);
+  d->msg.traversal_left = UINT64_MAX;
+}
+
+static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
+  d->msg.traversal_left = r->left;
+  *load_ids(d) = r->load;
+}
+
+/* The name is error text. 1.6.1 prints it from the schema it loaded, so
+ * the read is not charged. */
+static int prior_decl(capnp_dyn_t *d, uint64_t id, uint16_t *kind,
                       const char **name) {
   uint32_t i, n;
   if (!d || d->nodes_list.kind != CAPNP_PK_LIST)
@@ -975,14 +1821,26 @@ static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
     if (ld && ld->load_i < n)
       n = ld->load_i;
   }
-  for (i = 0; i < n; i++) {
+  if (node_first(d, id, &i)) {
+    if (i == IX_NONE || i >= n)
+      return 0;
+    n = i + 1u;
+  } else {
+    i = 0;
+  }
+  for (; i < n; i++) {
     capnp_ptr_t node;
-    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK)
       continue;
     if (capnp_get_u64(&node, 0, 0) != id)
       continue;
     *kind = capnp_get_u16(&node, 12, 0xffff);
-    *name = node_text(&node, 0);
+    {
+      free_read_t fr;
+      free_read_begin(d, &fr);
+      *name = node_text(&node, 0);
+      free_read_end(d, &fr);
+    }
     return 1;
   }
   return 0;
@@ -990,9 +1848,24 @@ static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
 
 static int is_ph(const capnp_dyn_t *d, uint64_t id) {
   struct capnp_load_st *ld = load_ids(d);
+  walk_ix_t *ix = walk_ix_for(d);
   uint32_t i;
   if (!ld)
     return 0;
+  if (ix && !ix->ph_off && (ix->nph || ld->nph >= IX_MIN)) {
+    if (ld->nph < ix->nph) {
+      id_map_free(&ix->ph);
+      ix->nph = 0;
+    }
+    for (; ix->nph < ld->nph; ix->nph++) {
+      if (id_map_put(&ix->ph, ld->ph[ix->nph], 1))
+        break;
+    }
+    if (ix->nph == ld->nph)
+      return id_map_get(&ix->ph, id) != NULL;
+    id_map_free(&ix->ph);
+    ix->ph_off = 1;
+  }
   for (i = 0; i < ld->nph; i++)
     if (ld->ph[i] == id)
       return 1;
@@ -1007,8 +1880,10 @@ static void add_ph(capnp_dyn_t *d, uint64_t id) {
   if (ld->nph == ld->phcap) {
     uint32_t ncap = ld->phcap ? ld->phcap * 2u : 4u;
     p = (uint64_t *)realloc(ld->ph, (size_t)ncap * sizeof(*p));
-    if (!p)
+    if (!p) {
+      load_oom = 1;
       return;
+    }
     ld->ph = p;
     ld->phcap = ncap;
   }
@@ -1073,9 +1948,30 @@ static int finish_load(capnp_dyn_t *d, dyn_struct_t *st) {
 }
 
 static dyn_gscope_t *find_gscope(const capnp_dyn_t *d, uint64_t group_id) {
+  walk_ix_t *ix = walk_ix_for(d);
   dyn_gscope_t *g;
   if (!d)
     return NULL;
+  if (ix && !ix->gs_off && !ix->gs_on) {
+    uint32_t k = 0;
+    for (g = d->gscopes; g && k < IX_MIN; g = g->next)
+      k++;
+    ix->gs_on = k == IX_MIN;
+  }
+  if (ix && !ix->gs_off && ix->gs_on) {
+    uint64_t *v;
+    for (g = d->gscopes; g && g != ix->gs_head; g = g->next) {
+      if (id_map_put(&ix->gs, g->group_id, (uint64_t)(uintptr_t)g))
+        break;
+    }
+    if (g == ix->gs_head) {
+      ix->gs_head = d->gscopes;
+      v = id_map_get(&ix->gs, group_id);
+      return v ? (dyn_gscope_t *)(uintptr_t)*v : NULL;
+    }
+    id_map_free(&ix->gs);
+    ix->gs_off = 1;
+  }
   for (g = d->gscopes; g; g = g->next)
     if (g->group_id == group_id)
       return g;
@@ -1128,6 +2024,21 @@ static int record_gscope(capnp_dyn_t *d, uint64_t group_id, uint64_t parent_id) 
 
 static void free_u64s(void *p) { free(*(uint64_t **)p); }
 
+static void note_group_ref(capnp_dyn_t *d, const dyn_struct_t *st,
+                           uint64_t group_id) {
+  char msg[384];
+  snprintf(msg, sizeof(msg),
+           "no schema node loaded; expected "
+           "loader.isGroupReferenceValid(groupId, nodeId); group "
+           "field's type is not a group scoped to this struct; "
+           "groupId = %llu",
+           (unsigned long long)group_id);
+  note_reject(d, st->name, st->id, msg);
+}
+
+static int member_name_bad(capnp_dyn_t *d, const capnp_ptr_t *m, char *msg,
+                           size_t n);
+
 static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_struct_t *st;
   capnp_ptr_t fields, params;
@@ -1140,9 +2051,12 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->node_ptr = *node;
   st->id = capnp_get_u64(node, 0, 0);
   st->scope_id = capnp_get_u64(node, 16, 0);
-  if (store_type_names(node, &st->name, &st->short_name)) {
+  rc = store_type_names(node, &st->name, &st->short_name);
+  if (rc) {
+    if (rc > 0)
+      note_fault_reject(d, st->name, st->id);
     drop_last_struct(d);
-    return CAPNP_ERR_ALLOC;
+    return rc > 0 ? CAPNP_OK : CAPNP_ERR_ALLOC;
   }
   /* Validator checks this before the struct body. getParameters is a
    * struct list, so a bit list or a struct pointer fails here. */
@@ -1163,21 +2077,16 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->pwords = capnp_get_u16(node, 24, 0);
   apply_pending_groups(d, st);
   st->disc_count = capnp_get_u16(node, 30, 0);
-  {
-    /* (discriminantOffset + 1) * 16. The product is 64-bit so a large
-     * offset cannot wrap into the data section. */
-    uint64_t disc_off = capnp_get_u32(node, 32, 0);
-    uint64_t data_bits = (uint64_t)st->dwords * 64u;
-    if (st->disc_count == 1 ||
-        (st->disc_count > 0 && (disc_off + 1u) * 16u > data_bits)) {
-      drop_last_struct(d);
-      return CAPNP_OK;
-    }
-    st->disc_byte = (uint32_t)(disc_off * 2u);
-  }
+  st->disc_byte = (uint32_t)(capnp_get_u32(node, 32, 0) * 2u);
   st->is_group = capnp_get_bool(node, 224, 0);
-  if (load_struct_annotations(node, st))
-    return CAPNP_ERR_ALLOC;
+  {
+    free_read_t fr;
+    free_read_begin(d, &fr);
+    rc = struct_annotations(d, node, st);
+    free_read_end(d, &fr);
+    if (rc)
+      return CAPNP_ERR_ALLOC;
+  }
 
   if (params.kind == CAPNP_PK_LIST) {
     uint32_t np = capnp_list_len(&params);
@@ -1188,9 +2097,15 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       st->nparams = np;
       for (i = 0; i < np; i++) {
         capnp_ptr_t p;
-        if (capnp_list_getp(&params, i, &p) != CAPNP_OK)
+        const char *pname;
+        if (capnp_list_get_struct(&params, i, &p) != CAPNP_OK)
           continue;
-        st->params[i] = name_dup(node_text(&p, 0));
+        if (kept_text(&p, 0, &pname)) {
+          note_fault_reject(d, st->name, st->id);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        st->params[i] = name_dup(pname);
         if (!st->params[i])
           return CAPNP_ERR_ALLOC;
       }
@@ -1202,6 +2117,38 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     drop_last_struct(d);
     return CAPNP_OK;
   }
+  n = fields.kind == CAPNP_PK_LIST ? capnp_list_len(&fields) : 0;
+  if (st->disc_count > 0) {
+    /* (discriminantOffset + 1) * 16. The product is 64-bit so a large
+     * offset cannot wrap into the data section. */
+    uint64_t disc_off = capnp_get_u32(node, 32, 0);
+    unsigned data_bits = (unsigned)st->dwords * 64u;
+    char msg[384];
+    msg[0] = 0;
+    if (st->disc_count == 1)
+      snprintf(msg, sizeof(msg),
+               "no schema node loaded; expected "
+               "structNode.getDiscriminantCount() != 1 [1 != 1]; union must "
+               "have at least two members");
+    else if (st->disc_count > n)
+      snprintf(msg, sizeof(msg),
+               "no schema node loaded; expected "
+               "structNode.getDiscriminantCount() <= fields.size() [%u <= "
+               "%u]; struct can't have more union fields than total fields",
+               (unsigned)st->disc_count, (unsigned)n);
+    else if ((disc_off + 1u) * 16u > data_bits)
+      snprintf(msg, sizeof(msg),
+               "no schema node loaded; expected "
+               "(static_cast<uint64_t>(structNode.getDiscriminantOffset()) + "
+               "1) * 16 <= dataSizeInBits [%llu <= %u]; union discriminant "
+               "is out-of-bounds",
+               (unsigned long long)((disc_off + 1u) * 16u), data_bits);
+    if (msg[0]) {
+      note_reject(d, st->name, st->id, msg);
+      drop_last_struct(d);
+      return CAPNP_OK;
+    }
+  }
   if (fields.kind != CAPNP_PK_LIST) {
     if (st->is_group && st->scope_id == 0) {
       note_reject(d, st->name, st->id,
@@ -1212,11 +2159,12 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     }
     return finish_load(d, st);
   }
-  n = capnp_list_len(&fields);
   {
     uint8_t *saw = NULL;
     uint8_t *saw_disc = NULL;
+    name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
     uint32_t next_ord = 0;
+    uint32_t non_disc = st->disc_count;
     if (n > 0) {
       saw = (uint8_t *)calloc((size_t)n, 1);
       if (!saw)
@@ -1229,16 +2177,46 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         return CAPNP_ERR_ALLOC;
       }
     }
+    if (name_set_init(&names, n)) {
+      free(saw);
+      free(saw_disc);
+      return CAPNP_ERR_ALLOC;
+    }
     for (i = 0; i < n; i++) {
       capnp_ptr_t f, typ;
       dyn_field_t *df;
       uint16_t fwhich;
       const char *fname;
-      if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
-        continue;
-      fname = node_text(&f, 0);
+      if (capnp_list_get_struct(&fields, i, &f) != CAPNP_OK) {
+        note_fault_reject(d, st->name, st->id);
+        free(saw);
+        free(saw_disc);
+        drop_last_struct(d);
+        return CAPNP_OK;
+      }
       /* validateMemberName, then codeOrder, then the slot span. */
-      if (prior_member_name(&fields, i, fname)) {
+      {
+        char msg[384];
+        if (member_name_bad(d, &f, msg, sizeof(msg))) {
+          note_reject(d, st->name, st->id, msg);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+      }
+      if (kept_text(&f, 0, &fname)) {
+        note_fault_reject(d, st->name, st->id);
+        free(saw);
+        free(saw_disc);
+        drop_last_struct(d);
+        return CAPNP_OK;
+      }
+      if (name_set_seen(&names, fname)) {
+        char msg[384];
+        snprintf(msg, sizeof(msg),
+                 "no schema node loaded; duplicate name; name = %s", fname);
+        note_reject(d, st->name, st->id, msg);
         free(saw);
         free(saw_disc);
         drop_last_struct(d);
@@ -1260,6 +2238,10 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       df->code_order = capnp_get_u16(&f, 0, 0);
       if ((uint32_t)df->code_order >= n || saw[df->code_order]) {
+        note_reject(d, st->name, st->id,
+                    "no schema node loaded; expected field.getCodeOrder() < "
+                    "sawCodeOrder.size() && "
+                    "!sawCodeOrder[field.getCodeOrder()]; invalid codeOrder");
         free(saw);
         free(saw_disc);
         drop_last_struct(d);
@@ -1303,11 +2285,34 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       if (df->disc != 0xffffu && saw_disc)
         saw_disc[df->disc] = 1;
+      if (df->disc == 0xffffu) {
+        if (non_disc >= n) {
+          char msg[384];
+          snprintf(msg, sizeof(msg),
+                   "no schema node loaded; expected nonDiscriminantPos < "
+                   "fields.size() [%u < %u]; discriminantCount did not match "
+                   "fields",
+                   (unsigned)non_disc, (unsigned)n);
+          note_reject(d, st->name, st->id, msg);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        non_disc++;
+      }
       fwhich = capnp_get_u16(&f, 8, 0);
-      if (load_field_annotations(&f, df)) {
-        free(saw);
-        free(saw_disc);
-        return CAPNP_ERR_ALLOC;
+      {
+        free_read_t fr;
+        int ar;
+        free_read_begin(d, &fr);
+        ar = field_annotations(d, &f, df);
+        free_read_end(d, &fr);
+        if (ar) {
+          free(saw);
+          free(saw_disc);
+          return CAPNP_ERR_ALLOC;
+        }
       }
       if (fwhich == 1) {
         uint16_t kind = 0;
@@ -1320,6 +2325,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           free(saw);
           free(saw_disc);
           if (ref_has(d, st->id)) {
+            note_group_ref(d, st, df->group_id);
             release_fields(st);
             st->disc_count = 0;
             st->dwords = 0;
@@ -1327,12 +2333,12 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
             return CAPNP_OK;
           }
           note_unloaded(d, st->name, st->id);
+          note_group_ref(d, st, df->group_id);
           drop_last_struct(d);
           return CAPNP_OK;
         }
         if (!group_ref_ok(d, df->group_id, st->id)) {
-          note_reject(d, st->name, st->id,
-                      "group field's type is not a group scoped to this struct");
+          note_group_ref(d, st, df->group_id);
           free(saw);
           free(saw_disc);
           drop_last_struct(d);
@@ -1353,13 +2359,22 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         pend[np++] = df->group_id;
         continue;
       }
+      df->offset = capnp_get_u32(&f, 4, 0);
       if (fwhich == 0) {
         capnp_ptr_t val;
         uint16_t tw = 0, vw = 0;
-        if (capnp_getp(&f, 2, &typ) == CAPNP_OK && typ.kind == CAPNP_PK_STRUCT)
+        if (capnp_get_struct_ptr(&f, 2, &typ) != CAPNP_OK ||
+            capnp_get_struct_ptr(&f, 3, &val) != CAPNP_OK) {
+          note_fault_reject(d, st->name, st->id);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        if (typ.kind == CAPNP_PK_STRUCT)
           tw = capnp_get_u16(&typ, 0, 0);
         if (tw <= TY_ANY) {
-          if (capnp_getp(&f, 3, &val) == CAPNP_OK && val.kind == CAPNP_PK_STRUCT)
+          if (val.kind == CAPNP_PK_STRUCT)
             vw = capnp_get_u16(&val, 0, 0);
           if (vw != tw) {
             char msg[384];
@@ -1376,19 +2391,27 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
             return CAPNP_OK;
           }
         }
+        if (slot_offset_oob(st, &typ, df->offset)) {
+          char msg[384];
+          snprintf(msg, sizeof(msg),
+                   "no schema node loaded; expected fieldBits * (offset + 1) <= "
+                   "dataSizeInBits && fieldIsPointer * (offset + 1) <= "
+                   "pointerCount; field offset out-of-bounds; offset = %u; "
+                   "dataSizeInBits = %u; pointerCount = %u",
+                   (unsigned)df->offset, (unsigned)st->dwords * 64u,
+                   (unsigned)st->pwords);
+          note_reject(d, st->name, st->id, msg);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        if (typ.kind == CAPNP_PK_STRUCT) {
+          df->type_proto = typ;
+          df->has_type_proto = 1;
+        }
+        load_default(&val, df);
       }
-      df->offset = capnp_get_u32(&f, 4, 0);
-      if (slot_offset_oob(st, &f, df->offset)) {
-        free(saw);
-        free(saw_disc);
-        drop_last_struct(d);
-        return CAPNP_OK;
-      }
-      if (capnp_getp(&f, 2, &typ) == CAPNP_OK && typ.kind == CAPNP_PK_STRUCT) {
-        df->type_proto = typ;
-        df->has_type_proto = 1;
-      }
-      load_default(&f, df);
     }
     free(saw);
     free(saw_disc);
@@ -1421,6 +2444,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_enum_t *en;
   capnp_ptr_t enumerants, params;
   uint32_t i, n;
+  int rc;
   if (d->nenums == d->ecap) {
     uint32_t ncap = d->ecap ? d->ecap * 2u : 8u;
     dyn_enum_t *p =
@@ -1434,13 +2458,16 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   memset(en, 0, sizeof(*en));
   en->id = capnp_get_u64(node, 0, 0);
   en->scope_id = capnp_get_u64(node, 16, 0);
-  if (store_type_names(node, &en->name, &en->short_name)) {
+  rc = store_type_names(node, &en->name, &en->short_name);
+  if (rc) {
+    if (rc > 0)
+      note_fault_reject(d, en->name, en->id);
     free(en->name);
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
-    return CAPNP_ERR_ALLOC;
+    pop_enum(d);
+    return rc > 0 ? CAPNP_OK : CAPNP_ERR_ALLOC;
   }
   if (capnp_get_struct_list(node, 5, &params)) {
     note_fault_reject(d, en->name, en->id);
@@ -1448,7 +2475,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_OK;
   }
   if (params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0 &&
@@ -1460,7 +2487,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_OK;
   }
   if (capnp_get_struct_list(node, 3, &enumerants)) {
@@ -1469,7 +2496,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
-    d->nenums--;
+    pop_enum(d);
     return CAPNP_OK;
   }
   if (enumerants.kind != CAPNP_PK_LIST)
@@ -1477,8 +2504,9 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   n = capnp_list_len(&enumerants);
   if (n > 0) {
     uint8_t *saw = (uint8_t *)calloc((size_t)n, 1);
+    name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
     en->vals = (dyn_enum_val_t *)calloc(n, sizeof(dyn_enum_val_t));
-    if (!en->vals || !saw) {
+    if (!en->vals || !saw || name_set_init(&names, n)) {
       free(en->vals);
       en->vals = NULL;
       free(saw);
@@ -1486,18 +2514,58 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     }
     en->nvals = n;
     for (i = 0; i < n; i++) {
-      capnp_ptr_t ev, anns;
+      capnp_ptr_t ev;
       uint16_t co;
-      if (capnp_list_getp(&enumerants, i, &ev) != CAPNP_OK)
-        continue;
-      if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
+      const char *ename;
+      if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK) {
+        note_fault_reject(d, en->name, en->id);
         free(saw);
         free_enum_vals(en);
         free(en->name);
         free(en->short_name);
         en->name = NULL;
         en->short_name = NULL;
-        d->nenums--;
+        pop_enum(d);
+        return CAPNP_OK;
+      }
+      {
+        char msg[384];
+        if (member_name_bad(d, &ev, msg, sizeof(msg))) {
+          note_reject(d, en->name, en->id, msg);
+          free(saw);
+          free_enum_vals(en);
+          free(en->name);
+          free(en->short_name);
+          en->name = NULL;
+          en->short_name = NULL;
+          pop_enum(d);
+          return CAPNP_OK;
+        }
+      }
+      if (kept_text(&ev, 0, &ename)) {
+        note_fault_reject(d, en->name, en->id);
+        free(saw);
+        free_enum_vals(en);
+        free(en->name);
+        free(en->short_name);
+        en->name = NULL;
+        en->short_name = NULL;
+        pop_enum(d);
+        return CAPNP_OK;
+      }
+      if (name_set_seen(&names, ename)) {
+        char msg[384];
+        snprintf(msg, sizeof(msg),
+                 "no schema node loaded; duplicate name; name = %s",
+                 ename);
+        note_reject(d, en->name, en->id, msg);
+        free(saw);
+        free_enum_vals(en);
+        free(en->name);
+        free(en->short_name);
+        en->name = NULL;
+        en->short_name = NULL;
+        pop_enum(d);
         return CAPNP_OK;
       }
       co = capnp_get_u16(&ev, 0, 0);
@@ -1507,7 +2575,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
                  "no schema node loaded; expected enumerant.getCodeOrder() < "
                  "enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; "
                  "invalid codeOrder; enumerant.getName() = %s",
-                 node_text(&ev, 0));
+                 ename);
         note_reject(d, en->name, en->id, msg);
         free(saw);
         free_enum_vals(en);
@@ -1515,11 +2583,11 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         free(en->short_name);
         en->name = NULL;
         en->short_name = NULL;
-        d->nenums--;
+        pop_enum(d);
         return CAPNP_OK;
       }
       saw[co] = 1;
-      en->vals[i].name = name_dup(node_text(&ev, 0));
+      en->vals[i].name = name_dup(ename);
       en->vals[i].json_name =
           en->vals[i].name ? name_dup(en->vals[i].name) : NULL;
       if (!en->vals[i].name || !en->vals[i].json_name) {
@@ -1527,23 +2595,15 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         return CAPNP_ERR_ALLOC;
       }
       en->vals[i].code_order = co;
-      if (capnp_getp(&ev, 1, &anns) == CAPNP_OK &&
-          anns.kind == CAPNP_PK_LIST) {
-        uint32_t j, na = capnp_list_len(&anns);
-        for (j = 0; j < na; j++) {
-          capnp_ptr_t ann, val;
-          if (capnp_list_getp(&anns, j, &ann) == CAPNP_OK &&
-              capnp_get_u64(&ann, 0, 0) == JSON_NAME_ANN_ID &&
-              capnp_getp(&ann, 0, &val) == CAPNP_OK &&
-              val.kind == CAPNP_PK_STRUCT) {
-            char *jn = name_dup(node_text(&val, 0));
-            if (!jn) {
-              free(saw);
-              return CAPNP_ERR_ALLOC;
-            }
-            free(en->vals[i].json_name);
-            en->vals[i].json_name = jn;
-          }
+      {
+        free_read_t fr;
+        int ar;
+        free_read_begin(d, &fr);
+        ar = enumerant_annotations(d, &ev, &en->vals[i]);
+        free_read_end(d, &fr);
+        if (ar) {
+          free(saw);
+          return CAPNP_ERR_ALLOC;
         }
       }
     }
@@ -1616,6 +2676,7 @@ static void free_enum_vals(dyn_enum_t *en) {
   for (i = 0; i < en->nvals; i++) {
     free(en->vals[i].name);
     free(en->vals[i].json_name);
+    free(en->vals[i].json_err);
   }
   free(en->vals);
   en->vals = NULL;
@@ -1626,7 +2687,8 @@ static void drop_last_enum(capnp_dyn_t *d) {
   dyn_enum_t *en;
   if (!d->nenums)
     return;
-  en = &d->enums[--d->nenums];
+  pop_enum(d);
+  en = &d->enums[d->nenums];
   free_enum_vals(en);
   free(en->name);
   free(en->short_name);
@@ -1634,7 +2696,22 @@ static void drop_last_enum(capnp_dyn_t *d) {
 }
 
 static aux_id_t *aux_find(const schema_walk_t *w, uint64_t id) {
+  walk_ix_t *ix = walk_ix_for(w->d);
   uint32_t i;
+  if (ix && !ix->aux_off && ix->aux_w == w &&
+      (ix->naux || w->naux >= IX_MIN)) {
+    uint64_t *v;
+    for (; ix->naux < w->naux; ix->naux++) {
+      if (id_map_put(&ix->aux, w->aux[ix->naux].id, ix->naux))
+        break;
+    }
+    if (ix->naux == w->naux) {
+      v = id_map_get(&ix->aux, id);
+      return v ? &w->aux[*v] : NULL;
+    }
+    id_map_free(&ix->aux);
+    ix->aux_off = 1;
+  }
   for (i = 0; i < w->naux; i++) {
     if (w->aux[i].id == id)
       return &w->aux[i];
@@ -1689,27 +2766,18 @@ static int aux_add(schema_walk_t *w, uint64_t id, uint16_t which,
  * enum table. That keeps a long run of structs linear. */
 static int prior_kind(const schema_walk_t *w, uint64_t id, uint16_t self,
                       uint16_t *which) {
-  uint32_t i;
   aux_id_t *ex = aux_find(w, id);
   if (ex) {
     *which = ex->which;
     return 1;
   }
-  if (self != ND_STRUCT) {
-    for (i = 0; i < w->d->nstructs; i++) {
-      if (w->d->structs[i].id == id) {
-        *which = ND_STRUCT;
-        return 1;
-      }
-    }
+  if (self != ND_STRUCT && find_struct_id(w->d, id)) {
+    *which = ND_STRUCT;
+    return 1;
   }
-  if (self != ND_ENUM) {
-    for (i = 0; i < w->d->nenums; i++) {
-      if (w->d->enums[i].id == id) {
-        *which = ND_ENUM;
-        return 1;
-      }
-    }
+  if (self != ND_ENUM && find_enum_id(w->d, id)) {
+    *which = ND_ENUM;
+    return 1;
   }
   return 0;
 }
@@ -1719,8 +2787,12 @@ static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
   capnp_ptr_t node;
   const char *nm = "";
   if (src != 0xffffffffu &&
-      capnp_list_getp(&w->d->nodes_list, src, &node) == CAPNP_OK)
+      capnp_list_get_struct(&w->d->nodes_list, src, &node) == CAPNP_OK) {
+    free_read_t fr;
+    free_read_begin(w->d, &fr);
     nm = node_text(&node, 0);
+    free_read_end(w->d, &fr);
+  }
   if (placeholder)
     snprintf(buf, n, "(unknown type used by %s)", nm ? nm : "");
   else
@@ -1731,9 +2803,11 @@ static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
  * validateTypeId prints for a loaded node. */
 static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
   uint32_t i, n = capnp_list_len(&w->d->nodes_list);
+  if (node_first(w->d, id, &i))
+    return i;
   for (i = 0; i < n; i++) {
     capnp_ptr_t node;
-    if (capnp_list_getp(&w->d->nodes_list, i, &node) != CAPNP_OK)
+    if (capnp_list_get_struct(&w->d->nodes_list, i, &node) != CAPNP_OK)
       continue;
     if (capnp_get_u64(&node, 0, 0) == id)
       return i;
@@ -1744,23 +2818,32 @@ static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
 /* Struct table, then enum table, then the walk's aux list. */
 static int id_info(const schema_walk_t *w, uint64_t id, uint16_t *which,
                    int *placeholder, uint32_t *src) {
-  uint32_t i;
+  uint32_t i, last;
   aux_id_t *ex;
-  for (i = 0; i < w->d->nstructs; i++) {
-    if (w->d->structs[i].id == id) {
-      *which = ND_STRUCT;
-      *placeholder = 0;
-      *src = node_src_for_id(w, id);
-      return 1;
-    }
+  int hit = 0;
+  if (struct_rows(w->d, id, &i, &last))
+    hit = i != IX_NONE;
+  else {
+    for (i = 0; i < w->d->nstructs && !hit; i++)
+      hit = w->d->structs[i].id == id;
   }
-  for (i = 0; i < w->d->nenums; i++) {
-    if (w->d->enums[i].id == id) {
-      *which = ND_ENUM;
-      *placeholder = 0;
-      *src = node_src_for_id(w, id);
-      return 1;
-    }
+  if (hit) {
+    *which = ND_STRUCT;
+    *placeholder = 0;
+    *src = node_src_for_id(w, id);
+    return 1;
+  }
+  if (enum_rows(w->d, id, &i))
+    hit = i != IX_NONE;
+  else {
+    for (i = 0; i < w->d->nenums && !hit; i++)
+      hit = w->d->enums[i].id == id;
+  }
+  if (hit) {
+    *which = ND_ENUM;
+    *placeholder = 0;
+    *src = node_src_for_id(w, id);
+    return 1;
   }
   ex = aux_find(w, id);
   if (!ex)
@@ -1825,6 +2908,57 @@ static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
   return capnp_get_u16(s, off, 0);
 }
 
+static int schema_deep(const capnp_dyn_t *d);
+
+/* validate(Type) for the type ids it names. A list is followed to its
+ * element type at the nesting the size walk read it with. Brand
+ * bindings are not checked here. */
+static int validate_type_kind(schema_walk_t *w, capnp_ptr_t typ) {
+  int deep = schema_deep(w->d);
+  if (typ.depth_left < deep)
+    typ.depth_left = deep;
+  for (;;) {
+    uint16_t tw, expect;
+    if (typ.kind != CAPNP_PK_STRUCT)
+      return 0;
+    tw = schema_u16(&typ, 0);
+    if (tw == TY_LIST) {
+      free_read_t fr;
+      int rc;
+      free_read_begin(w->d, &fr);
+      rc = capnp_get_struct_ptr(&typ, 0, &typ);
+      if (rc != CAPNP_OK)
+        fault_text(w);
+      free_read_end(w->d, &fr);
+      if (rc != CAPNP_OK)
+        return 1;
+      continue;
+    }
+    if (tw == TY_STRUCT)
+      expect = ND_STRUCT;
+    else if (tw == TY_ENUM)
+      expect = ND_ENUM;
+    else if (tw == TY_IFACE)
+      expect = ND_IFACE;
+    else
+      return 0;
+    return validate_type_id(w, capnp_get_u64(&typ, 8, 0), expect);
+  }
+}
+
+static int validate_field_kinds(schema_walk_t *w, const dyn_struct_t *st) {
+  uint32_t i;
+  int rc;
+  for (i = 0; i < st->nfields; i++) {
+    if (st->fields[i].is_group || !st->fields[i].has_type_proto)
+      continue;
+    rc = validate_type_kind(w, st->fields[i].type_proto);
+    if (rc)
+      return rc;
+  }
+  return 0;
+}
+
 
 struct brand_sib {
   capnp_ptr_t scopes;
@@ -1850,8 +2984,7 @@ static int brand_flush(schema_walk_t *w, uint16_t *checks, int *nc, int mark) {
 }
 
 /* totalSize reads a composite element's pointers at the list nesting.
- * getStructElement stores one less. Those 2 levels per application stop
- * a brand while SchemaLoader still loads the node. */
+ * getStructElement stores one less. */
 static int walk_list_struct(const capnp_ptr_t *list, uint32_t index,
                             capnp_ptr_t *out) {
   int rc = capnp_list_get_struct(list, index, out);
@@ -1860,15 +2993,36 @@ static int walk_list_struct(const capnp_ptr_t *list, uint32_t index,
   return rc;
 }
 
+static void free_checks(uint16_t **p) { free(*p); }
+
+/* A pointer path that does not repeat a word nests 1 level per pointer
+ * word, so a type or a brand nests at most 1 level for each pointer word
+ * of the request. A SchemaLoader over a request read with no nesting
+ * limit loads any finite nest. Data and Text bodies add no depth. */
+static int schema_deep(const capnp_dyn_t *d) {
+  uint64_t n = d->ptr_words;
+  if (n < 512u)
+    return 512;
+  return n > (uint64_t)INT_MAX ? INT_MAX : (int)n;
+}
+
 /* One loop for a type and the brand it names. A single nested child
- * replaces the current object; a later sibling is saved and resumed. */
+ * replaces the current object; a later sibling is saved and resumed.
+ * Both stacks start at 66 entries and grow to schema_deep. Returns 0,
+ * 1 (schema), or -1 (alloc). */
 static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
   capnp_ptr_t scopes, binds, scope, binding, inner;
   uint32_t si = 0, bi = 0, n = 0, nb = 0;
-  int sp = 0, nc = 0, phase = 0, rc;
-  uint16_t checks[66];
+  int sp = 0, nc = 0, phase = 0, rc, scap = 0, ccap = 66;
+  int deep = schema_deep(w->d);
+  uint16_t local[66];
+  uint16_t *grown __attribute__((cleanup(free_checks))) = NULL;
+  uint16_t *checks = local;
   /* Only a brand with a later sibling needs this. A chain does not. */
   struct brand_sib *heap __attribute__((cleanup(free_sibs))) = NULL;
+
+  if (cur.depth_left < deep)
+    cur.depth_left = deep;
 
   for (;;) {
     if (phase == 9) {
@@ -1896,7 +3050,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         phase = 9;
         continue;
       }
-      if (depth > 64) {
+      if (depth > deep) {
         capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
         fault_text(w);
         return 1;
@@ -1933,7 +3087,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         continue;
       }
       if (tw == TY_LIST) {
-        rc = capnp_getp(&cur, 0, &inner);
+        rc = capnp_get_struct_ptr(&cur, 0, &inner);
         if (rc) {
           fault_text(w);
           return 1;
@@ -1952,7 +3106,7 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         phase = 9;
         continue;
       }
-      if (depth > 64) {
+      if (depth > deep) {
         capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
         fault_text(w);
         return 1;
@@ -2051,20 +3205,32 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
       }
       if (!more && si + 1 < n)
         more = 1;
-      if (nc >= 66 || (more && sp >= 66)) {
+      if (nc >= deep || (more && sp >= deep)) {
         capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
         fault_text(w);
         return 1;
       }
+      if (nc == ccap) {
+        int ncap = ccap > deep / 2 ? deep : ccap * 2;
+        uint16_t *nk = (uint16_t *)realloc(grown, (size_t)ncap * sizeof(*nk));
+        if (!nk)
+          return -1;
+        if (!grown)
+          memcpy(nk, local, sizeof(local));
+        grown = nk;
+        checks = nk;
+        ccap = ncap;
+      }
       if (more) {
         struct brand_sib *s;
-        if (!heap) {
-          heap = malloc(66 * sizeof *heap);
-          if (!heap) {
-            capnp_load_set(&w->d->msg, CAPNP_FAULT_DEPTH, 0, 0, 0);
-            fault_text(w);
-            return 1;
-          }
+        if (sp == scap) {
+          int ncap = !scap ? 66 : (scap > deep / 2 ? deep : scap * 2);
+          struct brand_sib *nh =
+              (struct brand_sib *)realloc(heap, (size_t)ncap * sizeof(*nh));
+          if (!nh)
+            return -1;
+          heap = nh;
+          scap = ncap;
         }
         s = &heap[sp++];
         s->scopes = scopes;
@@ -2200,8 +3366,28 @@ __attribute__((noinline)) static void note_fault_reject(capnp_dyn_t *d,
   note_reject(d, name, id, msg);
 }
 
+static int ann_fault(capnp_dyn_t *d, char **slot) {
+  static const char pre[] = "no schema node loaded; ";
+  schema_walk_t walk;
+  char msg[512];
+  const char *text = msg;
+  if (*slot)
+    return 0;
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = sizeof(msg);
+  fault_text(&walk);
+  if (strncmp(text, pre, sizeof(pre) - 1) == 0)
+    text += sizeof(pre) - 1;
+  *slot = name_dup(text);
+  return *slot ? 0 : -1;
+}
+
 __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   capnp_ptr_t prefix, supers, methods, params, sc, brand;
+  uint8_t *saw __attribute__((cleanup(free_u8p))) = NULL;
+  name_set_t names __attribute__((cleanup(name_set_free))) = {NULL, 0};
   uint32_t i, n;
   int rc;
   /* Pointers are charged in slot order, the order a copy walks them.
@@ -2261,11 +3447,6 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
       }
       if (brand.kind == CAPNP_PK_NULL)
         continue;
-      /* totalSize starts at the node's nesting. The brand pointer is
-       * already 3 follows below that. SchemaLoader accepts the node
-       * when that size walk does. */
-      if (w->node && brand.depth_left < w->node->depth_left)
-        brand.depth_left = w->node->depth_left;
       rc = validate_brand(w, &brand, 0);
       if (rc)
         return rc;
@@ -2274,34 +3455,128 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   if (methods.kind != CAPNP_PK_LIST)
     return 0;
   n = capnp_list_len(&methods);
+  if (n == 0)
+    return 0;
+  saw = (uint8_t *)calloc((size_t)n, 1);
+  if (!saw || name_set_init(&names, n))
+    return -1;
   for (i = 0; i < n; i++) {
     capnp_ptr_t m;
     uint16_t co;
-    uint32_t j;
-    if (capnp_list_getp(&methods, i, &m) != CAPNP_OK ||
-        m.kind != CAPNP_PK_STRUCT)
-      continue;
+    const char *mname;
+    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK) {
+      fault_text(w);
+      return 1;
+    }
+    if (member_name_bad(w->d, &m, w->err, w->errn))
+      return 1;
+    if (kept_text(&m, 0, &mname)) {
+      fault_text(w);
+      return 1;
+    }
+    if (name_set_seen(&names, mname)) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; duplicate name; name = %s",
+               mname);
+      return 1;
+    }
     co = capnp_get_u16(&m, 0, 0);
-    if ((uint32_t)co >= n) {
+    if ((uint32_t)co >= n || saw[co]) {
       snprintf(w->err, w->errn,
                "no schema node loaded; expected method.getCodeOrder() < "
                "methods.size() && !sawCodeOrder[method.getCodeOrder()]; "
                "invalid codeOrder");
       return 1;
     }
-    for (j = 0; j < i; j++) {
-      capnp_ptr_t prev;
-      if (capnp_list_getp(&methods, j, &prev) == CAPNP_OK &&
-          capnp_get_u16(&prev, 0, 0) == co) {
-        snprintf(w->err, w->errn,
-                 "no schema node loaded; expected method.getCodeOrder() < "
-                 "methods.size() && !sawCodeOrder[method.getCodeOrder()]; "
-                 "invalid codeOrder");
-        return 1;
-      }
-    }
+    saw[co] = 1;
+    rc = validate_type_id(w, capnp_get_u64(&m, 8, 0), ND_STRUCT);
+    if (!rc)
+      rc = validate_type_id(w, capnp_get_u64(&m, 16, 0), ND_STRUCT);
+    if (rc)
+      return rc;
   }
   return 0;
+}
+
+/* Text::Reader checks on a name the validator reads from its copy of the
+ * node. The copy is unchecked, so these reads are not charged. */
+static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
+  capnp_ptr_t list;
+  const char *t;
+  size_t n;
+  if (capnp_get_text(s, idx, &t, &n) == CAPNP_OK)
+    return 0;
+  if (capnp_getp(s, idx, &list) != CAPNP_OK) {
+    fault_text(w);
+    return 1;
+  }
+  if (list.kind != CAPNP_PK_LIST)
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected ref->kind() == "
+             "WirePointer::LIST [%d == 1]; Schema mismatch: Message contains "
+             "non-list pointer where text was expected.",
+             list.kind == CAPNP_PK_STRUCT ? CAPNP_WK_STRUCT : CAPNP_WK_CAP);
+  else if (list.esize != CAPNP_SZ_BYTE)
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected ref->listRef.elementSize() == "
+             "ElementSize::BYTE [%d == 2]; Schema mismatch: Message contains "
+             "list pointer of non-bytes where text was expected.",
+             (int)list.esize);
+  else if (list.count == 0)
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected size > ZERO * BYTES [0 > 0]; "
+             "Message contains text that is not NUL-terminated.");
+  else
+    /* KJ prints the byte, then the NUL it expected, which ends the text. */
+    snprintf(w->err, w->errn,
+             "no schema node loaded; expected cptr[unboundedSize] == '\\0' "
+             "[%c == ",
+             ((const char *)(list.msg->segs[list.seg].data +
+                             list.word * CAPNP_WORD_BYTES))[list.count - 1]);
+  return 1;
+}
+
+static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                          char **slot) {
+  static const char pre[] = "no schema node loaded; ";
+  schema_walk_t walk;
+  char msg[512];
+  if (*slot)
+    return 0;
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = sizeof(msg);
+  text_bad(&walk, s, idx);
+  *slot = name_dup(strncmp(msg, pre, sizeof(pre) - 1) == 0 ? msg + sizeof(pre) - 1
+                                                          : msg);
+  return *slot ? 0 : -1;
+}
+
+/* The display name. Each member name is read where validateMemberName
+ * reads it, after the struct checks and the earlier members. */
+static int display_name_bad(schema_walk_t *w) {
+  free_read_t fr;
+  int bad;
+  free_read_begin(w->d, &fr);
+  bad = text_bad(w, w->node, 0);
+  free_read_end(w->d, &fr);
+  return bad;
+}
+
+static int member_name_bad(capnp_dyn_t *d, const capnp_ptr_t *m, char *msg,
+                           size_t n) {
+  schema_walk_t walk;
+  free_read_t fr;
+  int bad;
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = n;
+  free_read_begin(d, &fr);
+  bad = text_bad(&walk, m, 0);
+  free_read_end(d, &fr);
+  return bad;
 }
 
 /* 0 = the node is in the schema map, 1 = rejected, -1 = alloc. */
@@ -2321,11 +3596,40 @@ static int consider_other(schema_walk_t *w, uint16_t which) {
     return 1;
   }
   /* Const type and value are structs. Annotation values stay unread. */
-  if (which == ND_CONST &&
-      (capnp_get_struct_ptr(w->node, 3, &slot) ||
-       capnp_get_struct_ptr(w->node, 4, &slot))) {
-    fault_text(w);
-    return 1;
+  if (which == ND_CONST) {
+    capnp_ptr_t val;
+    uint16_t tw, vw;
+    int rc;
+    if (capnp_get_struct_ptr(w->node, 3, &slot) ||
+        capnp_get_struct_ptr(w->node, 4, &val)) {
+      fault_text(w);
+      return 1;
+    }
+    rc = validate_type_kind(w, slot);
+    if (rc)
+      return rc;
+    tw = slot.kind == CAPNP_PK_STRUCT ? schema_u16(&slot, 0) : 0;
+    vw = val.kind == CAPNP_PK_STRUCT ? schema_u16(&val, 0) : 0;
+    if (tw <= TY_ANY && vw != tw) {
+      snprintf(w->err, w->errn,
+               "no schema node loaded; expected value.which() == "
+               "expectedValueType [%u == %u]; Value did not match type.; "
+               "(uint)value.which() = %u; (uint)expectedValueType = %u",
+               (unsigned)vw, (unsigned)tw, (unsigned)vw, (unsigned)tw);
+      return 1;
+    }
+  }
+  if (which == ND_ANN) {
+    free_read_t fr;
+    int rc;
+    free_read_begin(w->d, &fr);
+    rc = capnp_get_struct_ptr(w->node, 3, &slot);
+    if (rc)
+      fault_text(w);
+    free_read_end(w->d, &fr);
+    if (rc)
+      return 1;
+    return validate_type_kind(w, slot);
   }
   return 0;
 }
@@ -2337,58 +3641,16 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
-/* Field indexes that carry $Json.flatten, in list order.
- * The nested type itself is not read. 0 is ok, -1 is alloc. */
-static int collect_flat_fields(const capnp_ptr_t *node, uint32_t **out,
-                               uint32_t *nflat) {
-  capnp_ptr_t fields, f, anns, ann;
-  uint32_t i, n, j, na, cap = 0;
-  *out = NULL;
-  *nflat = 0;
-  if (!node || capnp_get_struct_list(node, 3, &fields) ||
-      fields.kind != CAPNP_PK_LIST)
-    return 0;
-  n = capnp_list_len(&fields);
-  for (i = 0; i < n; i++) {
-    int hit = 0;
-    uint32_t ncap;
-    uint32_t *p;
-    if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
-      continue;
-    if (capnp_getp(&f, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-      continue;
-    na = capnp_list_len(&anns);
-    for (j = 0; j < na; j++) {
-      if (capnp_list_getp(&anns, j, &ann) != CAPNP_OK)
-        continue;
-      if (capnp_get_u64(&ann, 0, 0) == JSON_FLATTEN_ANN_ID) {
-        hit = 1;
-        break;
-      }
-    }
-    if (!hit)
-      continue;
-    if (*nflat == cap) {
-      ncap = cap ? cap * 2u : 4u;
-      if (ncap < cap) {
-        free(*out);
-        *out = NULL;
-        *nflat = 0;
-        return -1;
-      }
-      p = (uint32_t *)realloc(*out, (size_t)ncap * sizeof(*p));
-      if (!p) {
-        free(*out);
-        *out = NULL;
-        *nflat = 0;
-        return -1;
-      }
-      *out = p;
-      cap = ncap;
-    }
-    (*out)[(*nflat)++] = i;
-  }
-  return 0;
+/* A rejection under the short name of the node. */
+static void note_node_reject(capnp_dyn_t *d, const capnp_ptr_t *node,
+                             uint64_t id, const char *msg) {
+  free_read_t fr;
+  const char *dname, *colon;
+  free_read_begin(d, &fr);
+  dname = node_text(node, 0);
+  colon = strrchr(dname, ':');
+  note_reject(d, colon ? colon + 1 : dname, id, msg);
+  free_read_end(d, &fr);
 }
 
 /* The name check is not part of the size walk, so that read is given back.
@@ -2407,13 +3669,23 @@ __attribute__((noinline)) static int schema_named(capnp_dyn_t *d, const capnp_pt
   return named;
 }
 
+/* The load exception text. A reject recorded for a later use starts with
+ * the SchemaLoader::get prefix, which load itself does not print. */
+static void load_fail_text(char *out, size_t outn, const char *msg) {
+  static const char pre[] = "no schema node loaded; ";
+  if (strncmp(msg, pre, sizeof(pre) - 1) == 0)
+    msg += sizeof(pre) - 1;
+  snprintf(out, outn, "%s", msg);
+}
+
 __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
                         size_t outn) {
   schema_walk_t w;
   /* Per call, on the stack. 512 bytes holds a bounds sentence. */
   char err[512];
   aux_id_t scratch[16];
-  uint32_t i, n;
+  walk_ix_t ix, *outer_ix = walk_ix;
+  uint32_t i, n, nrej = d->nrejects;
   int rc = 0;
   if (out && outn)
     out[0] = 0;
@@ -2428,72 +3700,86 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
   w.caux = 16;
   w.err = err;
   w.errn = sizeof(err);
+  memset(&ix, 0, sizeof(ix));
+  ix.d = d;
+  ix.aux_w = &w;
+  walk_ix = &ix;
   n = capnp_list_len(&d->nodes_list);
-  for (i = 0; i < n; i++) {
+  err[0] = 0;
+  load_oom = 0;
+  for (i = 0;; i++) {
     capnp_ptr_t node;
     uint16_t which, prev = 0;
     uint64_t id;
     uint64_t name_budget;
     int bad = 0, rejected = 0;
+    if (load_oom) {
+      rc = -1;
+      goto done;
+    }
+    /* SchemaLoader::load throws on the first node it rejects. A node's
+     * last note is the load text; earlier ones are the text on use. */
+    if (live && out && (err[0] || d->nrejects > nrej)) {
+      load_fail_text(out, outn,
+                     err[0] ? err : d->rejects[d->nrejects - 1].msg);
+      rc = 1;
+      goto done;
+    }
+    if (i >= n)
+      break;
+    nrej = d->nrejects;
     err[0] = 0;
     capnp_amp_clear(&d->msg);
-    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK) {
+      fault_text(&w);
       continue;
+    }
     which = schema_u16(&node, 12);
     id = capnp_get_u64(&node, 0, 0);
-    /* A placeholder that is not a struct is the schema-group kind change.
-     * Record it and leave the node out before the size walk. */
     {
       struct capnp_load_st *ld = load_ids(d);
       if (ld)
         ld->load_i = i;
     }
-    if (!group_node_consistent(d, &node)) {
-      const char *dname = node_text(&node, 0);
-      const char *colon = strrchr(dname, ':');
-      note_reject(d, colon ? colon + 1 : dname, id,
-                  "group node does not belong to the struct that references it");
+    w.node = &node;
+    name_budget = d->msg.traversal_left;
+    if (node.kind == CAPNP_PK_STRUCT) {
+      /* Every Type and Brand is walked to a depth of 1 for each word of the
+       * message, as a SchemaLoader over a request read with no nesting limit
+       * loads it. A value keeps the reader limit of 64. */
+      capnp_amp_clear(&d->msg);
+      capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
+      if (capnp_struct_pads_node(&node, schema_deep(d)) ||
+          capnp_amp_over(node.msg)) {
+        fault_text(&w);
+        rejected = 1;
+      } else
+        capnp_load_held(node.msg, 1);
+    }
+    /* 1.6.1 copies the node before these checks, so a copy past the
+     * limit fails first. The copy was charged, so the name is free. */
+    if (!rejected && !group_node_consistent(d, &node)) {
+      note_node_reject(d, &node, id,
+                       "group node does not belong to the struct that "
+                       "references it");
+      if (out)
+        snprintf(err, sizeof(err),
+                 "expected loader.isGroupScopeConsistent(node); group node "
+                 "does not belong to the struct that references it");
       continue;
     }
-    if (is_ph(d, id) && which != ND_STRUCT) {
-      const char *dname = node_text(&node, 0);
-      const char *colon = strrchr(dname, ':');
+    if (!rejected && is_ph(d, id) && which != ND_STRUCT) {
       char msg[384];
       snprintf(msg, sizeof(msg),
                "expected node.which() == replacement.which() [%u == %u]; "
                "kind of declaration changed",
                (unsigned)ND_STRUCT, (unsigned)which);
-      note_reject(d, colon ? colon + 1 : dname, id, msg);
+      note_node_reject(d, &node, id, msg);
       continue;
     }
-    w.node = &node;
-    name_budget = d->msg.traversal_left;
-    if (node.kind == CAPNP_PK_STRUCT) {
-      uint64_t budget = d->msg.traversal_left;
-      uint32_t *flat_idx = NULL;
-      uint32_t nflat = 0;
-      int flat_rc = 0;
-      /* The size walk starts from the counter saved before the annotation read.
-       * Field.type of a $Json.flatten field is walked at 512.
-       * A type nest on another field keeps the depth fault. */
-      if (which == ND_STRUCT)
-        flat_rc = collect_flat_fields(&node, &flat_idx, &nflat);
-      d->msg.traversal_left = budget;
-      capnp_amp_clear(&d->msg);
-      capnp_load_set(&d->msg, CAPNP_FAULT_NONE, 0, 0, 0);
-      if (flat_rc) {
-        free(flat_idx);
-        rc = -1;
-        goto done;
-      }
-      if (capnp_struct_pads_boost(&node, flat_idx, nflat, SCHEMA_DEPTH_LIMIT)) {
-        fault_text(&w);
-        rejected = 1;
-      } else
-        capnp_load_held(node.msg, 1);
-      free(flat_idx);
-    }
     w.node_i = i;
+    if (!rejected && node.kind == CAPNP_PK_STRUCT && display_name_bad(&w))
+      rejected = 1;
     if (which == ND_STRUCT || which == ND_ENUM) {
       int kept = 0;
       if (rejected) {
@@ -2542,6 +3828,21 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
           kept = 0;
         }
       }
+      if (kept && which == ND_STRUCT) {
+        dyn_struct_t *ks = find_struct_id(d, id);
+        int kr = ks ? validate_field_kinds(&w, ks) : 0;
+        if (kr < 0) {
+          rc = -1;
+          goto done;
+        }
+        if (kr) {
+          if (live) {
+            note_reject(d, ks->name, id, err);
+            drop_last_struct(d);
+          }
+          kept = 0;
+        }
+      }
       if (kept && (which == ND_STRUCT || which == ND_ENUM)) {
         aux_id_t *ex = aux_find(&w, id);
         if (ex && ex->which == which && ex->placeholder) {
@@ -2580,6 +3881,8 @@ copy_err:
   snprintf(out, outn, "%s", err);
 done:
   capnp_amp_clear(&d->msg);
+  walk_ix = outer_ix;
+  walk_ix_free(&ix);
   if (w.heap_aux)
     free(w.aux);
   return rc;
@@ -2587,21 +3890,25 @@ done:
 
 /* copy_on is the copy's second charge of a composite list. Zero leaves
  * that charge out, so a body at the traversal limit stays loaded. */
-int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
-                        int copy_on) {
+static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                    int copy_on, int strict, char *err, size_t errn) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
   uint32_t i;
   int rc;
+  char why[512];
+  if (err && errn)
+    err[0] = 0;
   if (!out || !request)
     return CAPNP_ERR_ARG;
   *out = NULL;
   d = (capnp_dyn_t *)calloc(1, sizeof(*d));
   if (!d)
     return CAPNP_ERR_ALLOC;
-  if (capnp_message_from_flat(&d->msg, request, len) != CAPNP_OK) {
+  rc = capnp_message_from_flat(&d->msg, request, len);
+  if (rc != CAPNP_OK) {
     capnp_dyn_free(d);
-    return CAPNP_ERR_FRAMING;
+    return rc == CAPNP_ERR_ALLOC ? rc : CAPNP_ERR_FRAMING;
   }
   d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
@@ -2612,10 +3919,22 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
   /* getNodes is a struct list. A bit list or a struct pointer is the
    * load error. A null pointer is still a framing error. */
   if (capnp_get_struct_list(&root, 0, &nodes)) {
+    load_oom = 0;
     note_fault_reject(d, "", ~(uint64_t)0);
+    if (load_oom) {
+      capnp_dyn_free(d);
+      return CAPNP_ERR_ALLOC;
+    }
+    if (strict) {
+      if (err && errn)
+        load_fail_text(err, errn, d->nrejects ? d->rejects[0].msg : "");
+      capnp_dyn_free(d);
+      return CAPNP_ERR_SCHEMA;
+    }
     memset(&nodes, 0, sizeof(nodes));
     d->nodes_list = nodes;
     clear_load_ids(d);
+    d->call_budget = d->msg.traversal_left;
     *out = d;
     return CAPNP_OK;
   }
@@ -2624,10 +3943,17 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
     return CAPNP_ERR_FRAMING;
   }
   d->nodes_list = nodes;
-  rc = walk_schemas(d, 1, NULL, NULL, 0);
-  if (rc) {
+  d->ptr_words = capnp_msg_ptr_words(&d->msg);
+  if (!d->ptr_words) {
     capnp_dyn_free(d);
     return CAPNP_ERR_ALLOC;
+  }
+  rc = walk_schemas(d, 1, NULL, strict ? why : NULL, sizeof(why));
+  if (rc) {
+    if (rc > 0 && err && errn)
+      snprintf(err, errn, "%s", why);
+    capnp_dyn_free(d);
+    return rc > 0 ? CAPNP_ERR_SCHEMA : CAPNP_ERR_ALLOC;
   }
   for (i = 0; i < d->nstructs; i++) {
     uint32_t j;
@@ -2667,13 +3993,31 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
     }
   }
   clear_load_ids(d);
+  d->call_budget = d->msg.traversal_left;
   *out = d;
   return CAPNP_OK;
 }
 
+/* Each node is loaded as if by its own SchemaLoader::load call whose
+ * exception the caller catches. A rejected node is left out, and a use
+ * of it reports the description. Tests read every node's check this way. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on) {
+  return dyn_init(out, request, len, copy_on, 0, NULL, 0);
+}
+
+static void dyn_call_begin(const capnp_dyn_t *d) {
+  ((capnp_dyn_t *)d)->msg.traversal_left = d->call_budget;
+}
+
 __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
                                        size_t len) {
-  return capnp_dyn_init_copy(out, request, len, 1);
+  return dyn_init(out, request, len, 1, 1, NULL, 0);
+}
+
+int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                      char *err, size_t err_len) {
+  return dyn_init(out, request, len, 1, 1, err, err_len);
 }
 
 static void dyn_set_err(capnp_dyn_t *d, const char *msg) {
@@ -2726,6 +4070,10 @@ void capnp_dyn_set_max_depth(int depth) {
   dyn_max_depth = depth < 1 ? 1 : depth;
 }
 
+int capnp_dyn_value_nest_limit(void) {
+  return JSON_MAX_DEPTH > TEXT_LEX_DEPTH ? JSON_MAX_DEPTH : TEXT_LEX_DEPTH;
+}
+
 void capnp_dyn_free(capnp_dyn_t *d) {
   uint32_t i;
   if (!d)
@@ -2734,6 +4082,7 @@ void capnp_dyn_free(capnp_dyn_t *d) {
     release_fields(&d->structs[i]);
     free(d->structs[i].disc_opts.name);
     free(d->structs[i].disc_opts.value_name);
+    free(d->structs[i].json_err);
     free_param_names(&d->structs[i]);
     free(d->structs[i].name);
     free(d->structs[i].short_name);
@@ -2821,160 +4170,242 @@ static int ensure_brand_scope(brand_env_t *out, uint64_t sid,
   return 0;
 }
 
-/* The brand is the scopes named on this type.
- * A parent scope is copied only when this brand says inherit.
- * Other parent scopes stay off the key.
- * A lap around a cycle meets the same struct id and the same brand. */
-static int merge_brand_proto(const capnp_dyn_t *d, const capnp_ptr_t *brand,
-                             const brand_env_t *parent_env, brand_env_t *out,
-                             int depth) {
-  capnp_ptr_t scopes;
-  uint32_t i, ns;
-  memset(out, 0, sizeof(*out));
-  if (!brand || brand->kind != CAPNP_PK_STRUCT)
-    return 0;
-  if (capnp_getp(brand, 0, &scopes) != CAPNP_OK ||
-      scopes.kind != CAPNP_PK_LIST)
-    return 0;
-  ns = capnp_list_len(&scopes);
-  for (i = 0; i < ns; i++) {
-    capnp_ptr_t sc, binds;
-    uint64_t sid;
-    uint16_t swhich;
-    uint32_t j, nb;
-    brand_scope_t *target = NULL;
-    if (capnp_list_getp(&scopes, i, &sc) != CAPNP_OK)
-      continue;
-    sid = capnp_get_u64(&sc, 0, 0);
-    swhich = schema_u16(&sc, 8);
-    if (ensure_brand_scope(out, sid, &target)) {
-      free_brand_env(out);
-      return -1;
-    }
-    if (swhich == 1) { /* inherit */
-      int found = 0;
-      if (parent_env) {
-        for (j = 0; j < parent_env->nscopes; j++) {
-          if (parent_env->scopes[j].scope_id != sid)
-            continue;
-          for (nb = 0; nb < target->nbinds; nb++)
-            free_rtype(&target->binds[nb]);
-          free(target->binds);
-          target->binds = NULL;
-          target->nbinds = 0;
-          if (copy_scope_binds(&parent_env->scopes[j], target)) {
-            free_brand_env(out);
-            return -1;
-          }
-          found = 1;
-          break;
-        }
-      }
-      if (!found) {
-        for (j = 0; j < target->nbinds; j++)
-          free_rtype(&target->binds[j]);
-        free(target->binds);
-        target->binds = NULL;
-        target->nbinds = 0;
-      }
-      continue;
-    }
-    if (capnp_getp(&sc, 0, &binds) != CAPNP_OK || binds.kind != CAPNP_PK_LIST)
-      continue;
-    nb = capnp_list_len(&binds);
-    for (j = 0; j < target->nbinds; j++)
-      free_rtype(&target->binds[j]);
-    free(target->binds);
-    target->binds = NULL;
-    target->nbinds = 0;
-    if (nb > 0) {
-      target->binds = (rtype_t *)calloc(nb, sizeof(rtype_t));
-      if (!target->binds) {
-        free_brand_env(out);
-        return -1;
-      }
-      for (j = 0; j < nb; j++) {
-        capnp_ptr_t bnd, btype;
-        target->binds[j].which = TY_ANY;
-        target->nbinds = j + 1;
-        if (capnp_list_getp(&binds, j, &bnd) != CAPNP_OK)
-          continue;
-        if (schema_u16(&bnd, 0) == 1 &&
-            capnp_getp(&bnd, 0, &btype) == CAPNP_OK &&
-            btype.kind == CAPNP_PK_STRUCT) {
-          if (resolve_type_proto(d, &btype, parent_env, &target->binds[j],
-                                 depth + 1)) {
-            free_brand_env(out);
-            return -1;
-          }
-        }
-      }
-    }
-  }
-  sort_brand_scopes(out);
-  return 0;
+static void clear_scope_binds(brand_scope_t *target) {
+  uint32_t j;
+  for (j = 0; j < target->nbinds; j++)
+    free_rtype(&target->binds[j]);
+  free(target->binds);
+  target->binds = NULL;
+  target->nbinds = 0;
 }
 
-static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
-                              const brand_env_t *env, rtype_t *out, int depth) {
+/* 1 type whose brand is still being read. dest is inside the brand of the
+ * frame below, or the caller's result for the first frame. */
+typedef struct {
+  capnp_ptr_t scopes;
+  capnp_ptr_t binds;
+  rtype_t *dest;
+  brand_env_t bld;
+  uint32_t ns, si, nb, bj, ti;
+} rs_frame_t;
+
+/* 1 brand level reads a type, a brand, a scope list and a binding list,
+ * at least 4 pointer words when no word repeats. */
+static uint32_t rs_frame_max(const capnp_dyn_t *d) {
+  uint64_t n = d->ptr_words / 4u;
+  if (n < 512u)
+    return 512u;
+  return n > UINT32_MAX / 2u ? UINT32_MAX / 2u : (uint32_t)n;
+}
+
+/* Reads the list levels and the kind of 1 type. 0 is a finished dest,
+ * 1 is a brand left for frame f, -1 is a failure. Each type read spends
+ * 1 from bind_copies. */
+static int rs_start(const capnp_ptr_t *typ, const brand_env_t *env,
+                    rtype_t *dest, rs_frame_t *f) {
+  capnp_ptr_t held = *typ, br, scopes;
+  uint32_t lists = 0;
   uint16_t w;
-  capnp_ptr_t held;
-  memset(out, 0, sizeof(*out));
-  if (depth > TYPE_MAX_DEPTH || !typ || typ->kind != CAPNP_PK_STRUCT)
-    return -1;
-  /* The field type sits under the schema node, so its saved depth_left
-   * is the remainder at that field. A chain of 10 flattened Wrap structs
-   * reads the brand again and that remainder is 0. The binding stays
-   * AnyPointer. flat_names_build then reports that only struct types can
-   * be flattened. This copy starts with 1 reader budget. The stored
-   * pointer is unchanged. TYPE_MAX_DEPTH still bounds the walk. */
-  held = *typ;
-  if (held.depth_left < CAPNP_DEFAULT_DEPTH_LIMIT)
-    held.depth_left = CAPNP_DEFAULT_DEPTH_LIMIT;
-  typ = &held;
-  w = schema_u16(typ, 0);
-  if (w == TY_LIST) {
-    capnp_ptr_t el;
-    if (capnp_getp(typ, 0, &el) != CAPNP_OK || el.kind != CAPNP_PK_STRUCT)
+  memset(dest, 0, sizeof(*dest));
+  for (;;) {
+    if (bind_copies != UINT32_MAX) {
+      if (bind_copies == 0)
+        return -1;
+      bind_copies--;
+    }
+    if (held.kind != CAPNP_PK_STRUCT)
       return -1;
-    if (resolve_type_proto(d, &el, env, out, depth + 1))
+    /* The field type sits under the schema node, so its saved depth_left
+     * is the remainder at that field. A chain of 10 flattened Wrap structs
+     * reads the brand again and that remainder is 0. The binding would
+     * stay AnyPointer, and flat_names_build would report that only struct
+     * types can be flattened. Each type read starts with 1 reader budget.
+     * The stored pointer is unchanged. */
+    if (held.depth_left < CAPNP_DEFAULT_DEPTH_LIMIT)
+      held.depth_left = CAPNP_DEFAULT_DEPTH_LIMIT;
+    w = schema_u16(&held, 0);
+    if (w != TY_LIST)
+      break;
+    if (++lists > TYPE_MAX_DEPTH)
       return -1;
-    out->list_depth++;
-    return 0;
+    if (capnp_getp(&held, 0, &br) != CAPNP_OK || br.kind != CAPNP_PK_STRUCT)
+      return -1;
+    held = br;
   }
   if (w == TY_ANY) {
-    uint16_t aw = schema_u16(typ, 8);
+    uint16_t aw = schema_u16(&held, 8);
     if (aw == 1) { /* parameter */
-      uint64_t sid = capnp_get_u64(typ, 16, 0);
-      uint16_t pidx = capnp_get_u16(typ, 10, 0);
+      uint64_t sid = capnp_get_u64(&held, 16, 0);
+      uint16_t pidx = capnp_get_u16(&held, 10, 0);
       if (env) {
         uint32_t i;
         for (i = 0; i < env->nscopes; i++) {
           if (env->scopes[i].scope_id == sid) {
-            if (pidx < env->scopes[i].nbinds)
-              return clone_rtype(&env->scopes[i].binds[pidx], out);
+            if (pidx < env->scopes[i].nbinds) {
+              /* Only the JSON walk nests bindings this deep, so the
+               * overflow reports as its spent budget. */
+              if (lists > (uint32_t)UINT16_MAX -
+                              env->scopes[i].binds[pidx].list_depth) {
+                if (bind_copies != UINT32_MAX)
+                  bind_copies = 0;
+                return -1;
+              }
+              if (clone_rtype(&env->scopes[i].binds[pidx], dest))
+                return -1;
+              dest->list_depth = (uint16_t)(dest->list_depth + lists);
+              return 0;
+            }
             break;
           }
         }
       }
-      out->which = TY_ANY;
+      dest->which = TY_ANY;
+      dest->list_depth = (uint16_t)lists;
       return 0;
     }
-    out->which = TY_ANY;
-    out->any_kind = capnp_get_u16(typ, 10, 0);
+    dest->which = TY_ANY;
+    dest->any_kind = capnp_get_u16(&held, 10, 0);
+    dest->list_depth = (uint16_t)lists;
     return 0;
   }
-  out->which = w;
-  if (w == TY_STRUCT || w == TY_ENUM || w == TY_IFACE) {
-    capnp_ptr_t br;
-    out->type_id = capnp_get_u64(typ, 8, 0);
-    /* An absent brand is empty. Parent scopes are not copied onto it. */
-    if (capnp_getp(typ, 0, &br) == CAPNP_OK && br.kind == CAPNP_PK_STRUCT) {
-      if (merge_brand_proto(d, &br, env, &out->brand, depth + 1))
-        return -1;
-    }
+  dest->which = w;
+  dest->list_depth = (uint16_t)lists;
+  if (w != TY_STRUCT && w != TY_ENUM && w != TY_IFACE)
+    return 0;
+  dest->type_id = capnp_get_u64(&held, 8, 0);
+  /* An absent brand is empty. Parent scopes are not copied onto it. */
+  if (capnp_getp(&held, 0, &br) != CAPNP_OK || br.kind != CAPNP_PK_STRUCT)
+    return 0;
+  if (capnp_getp(&br, 0, &scopes) != CAPNP_OK || scopes.kind != CAPNP_PK_LIST)
+    return 0;
+  memset(f, 0, sizeof(*f));
+  f->scopes = scopes;
+  f->ns = capnp_list_len(&scopes);
+  f->dest = dest;
+  return 1;
+}
+
+/* The brand is the scopes named on this type.
+ * A parent scope is copied only when this brand says inherit.
+ * Other parent scopes stay off the key.
+ * A lap around a cycle meets the same struct id and the same brand.
+ * Bindings resolve against env, the brand of the struct that holds the
+ * type. The frames live on the heap, so a nest of 1 brand per level of
+ * the message needs no C stack. */
+static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
+                              const brand_env_t *env, rtype_t *out, int depth) {
+  rs_frame_t local[8];
+  rs_frame_t *fr = local;
+  uint32_t sp = 0, cap = 8, max;
+  int r;
+  (void)depth;
+  memset(out, 0, sizeof(*out));
+  if (!typ || typ->kind != CAPNP_PK_STRUCT)
+    return -1;
+  r = rs_start(typ, env, out, &fr[0]);
+  if (r <= 0) {
+    if (r < 0)
+      free_rtype(out);
+    return r;
   }
+  sp = 1;
+  max = rs_frame_max(d);
+  while (sp) {
+    rs_frame_t *f = &fr[sp - 1];
+    if (f->bj < f->nb) {
+      capnp_ptr_t bnd, btype;
+      uint32_t j = f->bj++;
+      brand_scope_t *target = &f->bld.scopes[f->ti];
+      rtype_t *slot = &target->binds[j];
+      slot->which = TY_ANY;
+      target->nbinds = j + 1;
+      if (capnp_list_get_struct(&f->binds, j, &bnd) != CAPNP_OK)
+        continue;
+      if (schema_u16(&bnd, 0) != 1 || capnp_getp(&bnd, 0, &btype) != CAPNP_OK ||
+          btype.kind != CAPNP_PK_STRUCT)
+        continue;
+      if (sp == cap) {
+        uint32_t ncap = cap * 2u;
+        rs_frame_t *nf;
+        if (sp >= max)
+          goto fail;
+        if (ncap > max)
+          ncap = max;
+        nf = (rs_frame_t *)malloc((size_t)ncap * sizeof(*nf));
+        if (!nf)
+          goto fail;
+        memcpy(nf, fr, (size_t)sp * sizeof(*nf));
+        if (fr != local)
+          free(fr);
+        fr = nf;
+        cap = ncap;
+      }
+      r = rs_start(&btype, env, slot, &fr[sp]);
+      if (r < 0)
+        goto fail;
+      if (r > 0)
+        sp++;
+      continue;
+    }
+    if (f->si < f->ns) {
+      capnp_ptr_t sc, binds;
+      uint64_t sid;
+      uint16_t swhich;
+      uint32_t j, nb;
+      brand_scope_t *target = NULL;
+      if (capnp_list_get_struct(&f->scopes, f->si++, &sc) != CAPNP_OK)
+        continue;
+      sid = capnp_get_u64(&sc, 0, 0);
+      swhich = schema_u16(&sc, 8);
+      if (ensure_brand_scope(&f->bld, sid, &target))
+        goto fail;
+      f->ti = (uint32_t)(target - f->bld.scopes);
+      if (swhich == 1) { /* inherit */
+        clear_scope_binds(target);
+        if (env) {
+          for (j = 0; j < env->nscopes; j++) {
+            if (env->scopes[j].scope_id != sid)
+              continue;
+            if (copy_scope_binds(&env->scopes[j], target))
+              goto fail;
+            break;
+          }
+        }
+        continue;
+      }
+      if (capnp_getp(&sc, 0, &binds) != CAPNP_OK || binds.kind != CAPNP_PK_LIST)
+        continue;
+      nb = capnp_list_len(&binds);
+      clear_scope_binds(target);
+      if (nb > 0) {
+        target->binds = (rtype_t *)calloc(nb, sizeof(rtype_t));
+        if (!target->binds)
+          goto fail;
+      }
+      f->binds = binds;
+      f->nb = nb;
+      f->bj = 0;
+      continue;
+    }
+    if (brand_seal(&f->bld))
+      goto fail;
+    f->dest->brand = f->bld;
+    memset(&f->bld, 0, sizeof(f->bld));
+    sp--;
+  }
+  if (fr != local)
+    free(fr);
   return 0;
+fail:
+  while (sp) {
+    free_brand_build(&fr[sp - 1].bld);
+    sp--;
+  }
+  if (fr != local)
+    free(fr);
+  free_rtype(out);
+  memset(out, 0, sizeof(*out));
+  return -1;
 }
 
 static int resolve_field_type(const capnp_dyn_t *d, const dyn_field_t *f,
@@ -3000,6 +4431,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
   char *name __attribute__((cleanup(free_charp))) = NULL;
   const char *start;
   size_t nlen;
+  int r;
   memset(out, 0, sizeof(*out));
   if (depth > TYPE_MAX_DEPTH)
     return -1;
@@ -3014,7 +4446,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     return -1;
   name = (char *)malloc(nlen + 1u);
   if (!name)
-    return -1;
+    return -2;
   memcpy(name, start, nlen);
   name[nlen] = 0;
   skip_spaces(pp);
@@ -3098,8 +4530,9 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     if (**pp != '(')
       return -1;
     (*pp)++;
-    if (parse_type_expr(d, pp, out, depth + 1))
-      return -1;
+    r = parse_type_expr(d, pp, out, depth + 1);
+    if (r)
+      return r;
     skip_spaces(pp);
     if (**pp != ')') {
       free_rtype(out);
@@ -3122,19 +4555,21 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     out->which = TY_STRUCT;
     out->type_id = st->id;
     if (**pp == '(') {
+      brand_env_t bld;
       brand_scope_t *sc;
       uint32_t cap = 4, nb = 0;
       (*pp)++;
-      out->brand.scopes = (brand_scope_t *)calloc(1, sizeof(brand_scope_t));
-      if (!out->brand.scopes)
-        return -1;
-      out->brand.nscopes = 1;
-      sc = &out->brand.scopes[0];
+      memset(&bld, 0, sizeof(bld));
+      bld.scopes = (brand_scope_t *)calloc(1, sizeof(brand_scope_t));
+      if (!bld.scopes)
+        return -2;
+      bld.nscopes = 1;
+      sc = &bld.scopes[0];
       sc->scope_id = st->id;
       sc->binds = (rtype_t *)calloc(cap, sizeof(rtype_t));
       if (!sc->binds) {
-        free_rtype(out);
-        return -1;
+        free_brand_build(&bld);
+        return -2;
       }
       skip_spaces(pp);
       while (**pp && **pp != ')') {
@@ -3143,17 +4578,18 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
               (rtype_t *)realloc(sc->binds, (cap * 2) * sizeof(rtype_t));
           if (!nb_arr) {
             sc->nbinds = nb;
-            free_rtype(out);
-            return -1;
+            free_brand_build(&bld);
+            return -2;
           }
           memset(nb_arr + cap, 0, cap * sizeof(rtype_t));
           sc->binds = nb_arr;
           cap *= 2;
         }
-        if (parse_type_expr(d, pp, &sc->binds[nb], depth + 1)) {
+        r = parse_type_expr(d, pp, &sc->binds[nb], depth + 1);
+        if (r) {
           sc->nbinds = nb;
-          free_rtype(out);
-          return -1;
+          free_brand_build(&bld);
+          return r;
         }
         nb++;
         skip_spaces(pp);
@@ -3162,16 +4598,19 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
           skip_spaces(pp);
         } else if (**pp != ')') {
           sc->nbinds = nb;
-          free_rtype(out);
+          free_brand_build(&bld);
           return -1;
         }
       }
       sc->nbinds = nb;
       if (**pp != ')') {
-        free_rtype(out);
+        free_brand_build(&bld);
         return -1;
       }
       (*pp)++;
+      if (brand_seal(&bld))
+        return -2;
+      out->brand = bld;
     }
     return 0;
   }
@@ -3181,8 +4620,12 @@ static int resolve_root_type_name(const capnp_dyn_t *d, const char *type_name,
                                   rtype_t *out, dyn_struct_t **st_out) {
   const char *p = type_name;
   dyn_struct_t *st;
-  if (!type_name || parse_type_expr(d, &p, out, 0))
+  int r;
+  if (!type_name)
     return CAPNP_ERR_KIND;
+  r = parse_type_expr(d, &p, out, 0);
+  if (r)
+    return r == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
   skip_spaces(&p);
   if (*p != 0 || out->list_depth != 0 || out->which != TY_STRUCT) {
     free_rtype(out);
@@ -3270,10 +4713,12 @@ static int lookup_active(const capnp_dyn_t *d, const capnp_ptr_t *s,
                          dyn_struct_t **st, dyn_field_t **f, rtype_t *ft) {
   rtype_t rt;
   uint16_t active = 0xffff;
+  int rc;
   if (!type_name || !field)
     return CAPNP_ERR_ARG;
-  if (resolve_root_type_name(d, type_name, &rt, st) != CAPNP_OK)
-    return CAPNP_ERR_KIND;
+  rc = resolve_root_type_name(d, type_name, &rt, st);
+  if (rc != CAPNP_OK)
+    return rc;
   *f = find_field(*st, field);
   if (!*f) {
     free_rtype(&rt);
@@ -3300,10 +4745,13 @@ int capnp_dyn_which(const capnp_dyn_t *d, const capnp_ptr_t *s,
   dyn_struct_t *st;
   uint16_t active = 0xffff;
   uint32_t i;
+  int rc;
   if (!d || !s || !type_name || !out)
     return CAPNP_ERR_ARG;
-  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK)
-    return CAPNP_ERR_KIND;
+  dyn_call_begin(d);
+  rc = resolve_root_type_name(d, type_name, &rt, &st);
+  if (rc != CAPNP_OK)
+    return rc;
   free_rtype(&rt);
   if (!st->disc_count)
     return CAPNP_ERR_KIND;
@@ -3326,6 +4774,7 @@ int capnp_dyn_get_bool(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -3350,6 +4799,7 @@ int capnp_dyn_get_i64(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -3376,6 +4826,7 @@ int capnp_dyn_get_u64(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -3403,6 +4854,7 @@ int capnp_dyn_get_f64(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -3479,6 +4931,7 @@ int capnp_dyn_get_text(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -3512,6 +4965,7 @@ int capnp_dyn_get_ptr(const capnp_dyn_t *d, const capnp_ptr_t *s,
   int rc;
   if (!d || !s || !out)
     return CAPNP_ERR_ARG;
+  dyn_call_begin(d);
   rc = lookup_active(d, s, type_name, field, &st, &f, &ft);
   if (rc)
     return rc;
@@ -3774,122 +5228,153 @@ static int encode_hex(buf_t *b, const uint8_t *data, size_t len) {
 
 enum { TMODE_BARE = 0, TMODE_PREFIXED = 1 };
 
+/* Pieces of a struct or list, written straight into the output buffer.
+ * prettyPrint puts them on 1 line when each is at most 24 bytes without
+ * a newline (and a record's total is at most 64), else 1 per line. Until
+ * that is known, each piece follows a gap the size of its multi-line
+ * separator, so the separators fill the gaps in place, or the short
+ * pieces move left over them. A piece is never copied once it is known
+ * to be long, so encoding is linear in the output size. */
+enum { TLAY_UNDECIDED = 0, TLAY_INLINE = 1, TLAY_MULTI = 2 };
+
 typedef struct {
-  char **items;
+  size_t *offs;
   size_t *lens;
   uint32_t count;
   uint32_t cap;
-} piece_list_t;
+  size_t cur;
+  size_t total;
+  int state;
+  int indent;
+  int mode;
+  int is_record;
+} tlay_t;
 
-static void free_pieces(piece_list_t *pl) {
-  uint32_t i;
-  for (i = 0; i < pl->count; i++)
-    free(pl->items[i]);
-  free(pl->items);
-  free(pl->lens);
-  memset(pl, 0, sizeof(*pl));
+static void tlay_init(tlay_t *t, int indent, int mode, int is_record) {
+  memset(t, 0, sizeof(*t));
+  t->state = indent == 0 ? TLAY_INLINE : TLAY_UNDECIDED;
+  t->indent = indent;
+  t->mode = mode;
+  t->is_record = is_record;
 }
 
-/* Set when a list growth malloc fails, so the public encoder can
- * report allocation failure instead of a type error. One slot per
- * thread: two encoders must not share it. */
-static _Thread_local int encode_oom;
+static void tlay_free(tlay_t *t) {
+  free(t->offs);
+  free(t->lens);
+  memset(t, 0, sizeof(*t));
+}
 
-static int add_piece(piece_list_t *pl, char *s, size_t len) {
-  if (pl->count == pl->cap) {
-    uint32_t ncap;
-    char **ni;
-    size_t *nl;
-    if (pl->cap > UINT32_MAX / 2u)
-      return -1;
-    ncap = pl->cap ? pl->cap * 2u : 8u;
-#if SIZE_MAX <= UINT32_MAX
-    if ((size_t)ncap > SIZE_MAX / sizeof(char *) ||
-        (size_t)ncap > SIZE_MAX / sizeof(size_t))
-      return -1;
-#endif
-    ni = (char **)malloc((size_t)ncap * sizeof(char *));
-    nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-    if (!ni || !nl) {
-      free(ni);
-      free(nl);
-      encode_oom = 1;
-      return -1;
-    }
-    if (pl->count) {
-      memcpy(ni, pl->items, (size_t)pl->count * sizeof(char *));
-      memcpy(nl, pl->lens, (size_t)pl->count * sizeof(size_t));
-    }
-    free(pl->items);
-    free(pl->lens);
-    pl->items = ni;
-    pl->lens = nl;
-    pl->cap = ncap;
+static size_t tlay_sep_len(const tlay_t *t, uint32_t i) {
+  size_t ind = (size_t)t->indent * 2u;
+  if (i > 0)
+    return 2u + ind;
+  return t->mode == TMODE_BARE ? 1u : 1u + ind;
+}
+
+static void tlay_write_sep(const tlay_t *t, uint32_t i, char *at) {
+  size_t ind = (size_t)t->indent * 2u;
+  if (i > 0) {
+    at[0] = ',';
+    at[1] = '\n';
+    memset(at + 2, ' ', ind);
+  } else if (t->mode == TMODE_BARE) {
+    at[0] = ' ';
+  } else {
+    at[0] = '\n';
+    memset(at + 1, ' ', ind);
   }
-  pl->items[pl->count] = s;
-  pl->lens[pl->count] = len;
-  pl->count++;
+}
+
+static int buf_room(buf_t *b, size_t n) {
+  size_t i;
+  for (i = 0; i < n; i++) {
+    if (buf_ch(b, ' '))
+      return -1;
+  }
   return 0;
 }
 
-static int delimit_text(buf_t *b, const piece_list_t *pl, int indent, int mode,
-                        int is_record) {
+static int tlay_open(buf_t *b, tlay_t *t) {
+  if (t->state == TLAY_INLINE) {
+    if (t->count > 0 && buf_str(b, ", "))
+      return -1;
+  } else if (buf_room(b, tlay_sep_len(t, t->count))) {
+    return -1;
+  } else if (t->state == TLAY_MULTI) {
+    tlay_write_sep(t, t->count, b->data + b->n - tlay_sep_len(t, t->count));
+  }
+  t->cur = b->n;
+  return 0;
+}
+
+static int tlay_close(buf_t *b, tlay_t *t) {
+  size_t len = b->n - t->cur;
   uint32_t i;
-  int inline_ok = (indent == 0);
-  if (!inline_ok) {
-    size_t total = 0;
-    inline_ok = 1;
-    for (i = 0; i < pl->count; i++) {
-      if (pl->lens[i] > 24 || memchr(pl->items[i], '\n', pl->lens[i]) != NULL) {
-        inline_ok = 0;
-        break;
+  if (t->state == TLAY_UNDECIDED) {
+    if (t->count == t->cap) {
+      uint32_t ncap;
+      size_t *no, *nl;
+      if (t->cap > UINT32_MAX / 2u)
+        return -1;
+      ncap = t->cap ? t->cap * 2u : 8u;
+#if SIZE_MAX <= UINT32_MAX
+      if ((size_t)ncap > SIZE_MAX / sizeof(size_t))
+        return -1;
+#endif
+      no = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      if (!no || !nl) {
+        free(no);
+        free(nl);
+        encode_oom = 1;
+        return -1;
       }
-      if (is_record) {
-        total += pl->lens[i];
-        if (total > 64) {
-          inline_ok = 0;
-          break;
-        }
+      if (t->count) {
+        memcpy(no, t->offs, (size_t)t->count * sizeof(size_t));
+        memcpy(nl, t->lens, (size_t)t->count * sizeof(size_t));
       }
+      free(t->offs);
+      free(t->lens);
+      t->offs = no;
+      t->lens = nl;
+      t->cap = ncap;
+    }
+    t->offs[t->count] = t->cur;
+    t->lens[t->count] = len;
+    t->total += len;
+    if (len > 24 || memchr(b->data + t->cur, '\n', len) != NULL ||
+        (t->is_record && t->total > 64)) {
+      for (i = 0; i <= t->count; i++)
+        tlay_write_sep(t, i, b->data + t->offs[i] - tlay_sep_len(t, i));
+      t->state = TLAY_MULTI;
     }
   }
-  if (pl->count == 0)
+  t->count++;
+  return 0;
+}
+
+static int tlay_finish(buf_t *b, tlay_t *t) {
+  size_t w;
+  uint32_t i;
+  if (t->count == 0)
     return 0;
-  if (inline_ok) {
-    for (i = 0; i < pl->count; i++) {
-      if (i > 0 && buf_str(b, ", "))
-        return -1;
-      if (buf_add(b, pl->items[i], pl->lens[i]))
-        return -1;
-    }
+  if (t->state == TLAY_MULTI)
+    return buf_ch(b, ' ');
+  if (t->state == TLAY_INLINE)
     return 0;
-  }
-  if (mode == TMODE_BARE) {
-    if (buf_ch(b, ' '))
-      return -1;
-  } else {
-    int sp;
-    if (buf_ch(b, '\n'))
-      return -1;
-    for (sp = 0; sp < indent * 2; sp++) {
-      if (buf_ch(b, ' '))
-        return -1;
-    }
-  }
-  for (i = 0; i < pl->count; i++) {
+  w = t->offs[0] - tlay_sep_len(t, 0);
+  for (i = 0; i < t->count; i++) {
     if (i > 0) {
-      int sp;
-      if (buf_str(b, ",\n"))
-        return -1;
-      for (sp = 0; sp < indent * 2; sp++) {
-        if (buf_ch(b, ' '))
-          return -1;
-      }
+      memcpy(b->data + w, ", ", 2);
+      w += 2;
     }
-    if (buf_add(b, pl->items[i], pl->lens[i]))
-      return -1;
+    memmove(b->data + w, b->data + t->offs[i], t->lens[i]);
+    COUNT_COPIED(t->lens[i]);
+    w += t->lens[i];
   }
-  return buf_ch(b, ' ');
+  b->n = w;
+  b->data[w] = 0;
+  return 0;
 }
 
 /* First reader error met while encoding. A corrupt pointer reads as
@@ -3903,6 +5388,11 @@ static _Thread_local int encode_io_err;
  * reading any capability fails there and ends the conversion. */
 static _Thread_local int encode_no_caps;
 static _Thread_local int encode_cap_err;
+#define NO_CAP_CONTEXT_ERR                                                   \
+  "capnp/layout.c++:2226: failed: expected brokenCapFactory != nullptr [0 " \
+  "!= nullptr]; Trying to read capabilities without ever having created a " \
+  "capability context.  To read capabilities from a message, you must "     \
+  "imbue it with CapReaderContext, or use the Cap'n Proto RPC system."
 
 static void note_wire(int rc) {
   if (rc == CAPNP_ERR_IO)
@@ -4251,7 +5741,7 @@ static int encode_text_enum(buf_t *b, capnp_dyn_t *d, uint64_t enum_id,
 static int encode_text_list(buf_t *b, capnp_dyn_t *d,
                             const rtype_t *elem_rt, const capnp_ptr_t *list,
                             int indent, int mode, int depth) {
-  piece_list_t pl;
+  tlay_t pl;
   uint32_t i, n;
   int next_ind = indent ? indent + 1 : 0;
   if (depth > value_depth)
@@ -4260,101 +5750,91 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
     return -1;
   if (!list || list->kind != CAPNP_PK_LIST)
     return buf_ch(b, ']');
-  memset(&pl, 0, sizeof(pl));
+  tlay_init(&pl, indent, mode, 0);
   n = capnp_list_len(list);
   for (i = 0; i < n; i++) {
-    buf_t eb;
-    memset(&eb, 0, sizeof(eb));
+    if (tlay_open(b, &pl)) {
+      tlay_free(&pl);
+      return -1;
+    }
     if (elem_rt->list_depth > 0) {
       capnp_ptr_t sub;
       rtype_t inner = *elem_rt;
       inner.list_depth--;
       enc_list_ptr(list, i, &sub);
       enc_expect_list(&sub, &inner);
-      if (encode_text_list(&eb, d, &inner, &sub, next_ind, TMODE_BARE,
+      if (encode_text_list(b, d, &inner, &sub, next_ind, TMODE_BARE,
                            depth + 1)) {
-        free(eb.data);
-        free_pieces(&pl);
+        tlay_free(&pl);
         return -1;
       }
     } else {
       switch (elem_rt->which) {
       case TY_VOID:
-        if (buf_str(&eb, "void")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, "void")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_BOOL:
-        if (buf_str(&eb, capnp_list_get_bool(list, i, 0) ? "true" : "false")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, capnp_list_get_bool(list, i, 0) ? "true" : "false")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I8:
-        if (buf_fmt_i(&eb, (int8_t)capnp_list_get_u8(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int8_t)capnp_list_get_u8(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U8:
-        if (buf_fmt_u(&eb, capnp_list_get_u8(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u8(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I16:
-        if (buf_fmt_i(&eb, (int16_t)capnp_list_get_u16(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int16_t)capnp_list_get_u16(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U16:
-        if (buf_fmt_u(&eb, capnp_list_get_u16(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u16(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I32:
-        if (buf_fmt_i(&eb, (int32_t)capnp_list_get_u32(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int32_t)capnp_list_get_u32(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U32:
-        if (buf_fmt_u(&eb, capnp_list_get_u32(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u32(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_I64:
-        if (buf_fmt_i(&eb, (int64_t)capnp_list_get_u64(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_i(b, (int64_t)capnp_list_get_u64(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_U64:
-        if (buf_fmt_u(&eb, capnp_list_get_u64(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_fmt_u(b, capnp_list_get_u64(list, i, 0))) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       case TY_F32: {
         char tmp[64];
         fmt_f32(capnp_list_get_f32(list, i, 0), tmp, sizeof(tmp));
-        if (buf_str(&eb, tmp)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, tmp)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -4362,18 +5842,16 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
       case TY_F64: {
         char tmp[64];
         fmt_f64(capnp_list_get_f64(list, i, 0), tmp, sizeof(tmp));
-        if (buf_str(&eb, tmp)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, tmp)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       }
       case TY_ENUM:
-        if (encode_text_enum(&eb, d, elem_rt->type_id,
+        if (encode_text_enum(b, d, elem_rt->type_id,
                              capnp_list_get_u16(list, i, 0))) {
-          free(eb.data);
-          free_pieces(&pl);
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -4381,9 +5859,8 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         const char *t = "";
         size_t tn = 0;
         enc_list_text(list, i, &t, &tn);
-        if (quote_text_capnp(&eb, (const uint8_t *)t, tn, 0)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (quote_text_capnp(b, (const uint8_t *)t, tn, 0)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -4392,9 +5869,8 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         const uint8_t *p = NULL;
         size_t pn = 0;
         enc_list_data(list, i, &p, &pn);
-        if (quote_text_capnp(&eb, p, pn, 1)) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (quote_text_capnp(b, p, pn, 1)) {
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -4404,10 +5880,9 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         dyn_struct_t *es = find_struct_id(d, elem_rt->type_id);
         if (es)
           enc_list_struct(list, i, &el);
-        if (!es || encode_text_struct(&eb, d, es, &elem_rt->brand, &el,
+        if (!es || encode_text_struct(b, d, es, &elem_rt->brand, &el,
                                       next_ind, TMODE_BARE, depth + 1)) {
-          free(eb.data);
-          free_pieces(&pl);
+          tlay_free(&pl);
           return -1;
         }
         break;
@@ -4416,39 +5891,33 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
         capnp_ptr_t c;
         enc_list_ptr(list, i, &c);
         enc_expect_cap(&c);
-        if (buf_str(&eb, "<external capability>")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, "<external capability>")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       }
       case TY_ANY:
-        if (buf_str(&eb, "<opaque pointer>")) {
-          free(eb.data);
-          free_pieces(&pl);
+        if (buf_str(b, "<opaque pointer>")) {
+          tlay_free(&pl);
           return -1;
         }
         break;
       default:
-        free(eb.data);
-        free_pieces(&pl);
+        tlay_free(&pl);
         return -1;
       }
     }
-    if (!eb.data)
-      eb.data = (char *)calloc(1, 1);
-    if (!eb.data || add_piece(&pl, eb.data, eb.n)) {
-      free(eb.data);
-      free_pieces(&pl);
+    if (tlay_close(b, &pl)) {
+      tlay_free(&pl);
       return -1;
     }
   }
-  if (delimit_text(b, &pl, indent, mode, 0)) {
-    free_pieces(&pl);
+  if (tlay_finish(b, &pl)) {
+    tlay_free(&pl);
     return -1;
   }
-  free_pieces(&pl);
+  tlay_free(&pl);
   return buf_ch(b, ']');
 }
 
@@ -4589,7 +6058,7 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
                               const dyn_struct_t *st, const brand_env_t *env,
                               const capnp_ptr_t *s, int indent, int mode,
                               int depth) {
-  piece_list_t pl;
+  tlay_t pl;
   uint32_t i;
   uint16_t which = 0xffff;
   int next_ind = indent ? indent + 1 : 0;
@@ -4599,11 +6068,10 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
   s = as_struct(s, &empty);
   if (buf_ch(b, '('))
     return -1;
-  memset(&pl, 0, sizeof(pl));
+  tlay_init(&pl, indent, mode, 1);
   struct_which(s, st, &which);
   for (i = 0; i < st->nfields; i++) {
     const dyn_field_t *f = &st->fields[i];
-    buf_t fb;
     /* stringify.c++ asks `has` only of non-union fields and of an active
      * member with discriminant 0. */
     if (f->disc != 0xffff && st->disc_count) {
@@ -4614,146 +6082,153 @@ static int encode_text_struct(buf_t *b, capnp_dyn_t *d,
     } else if (!field_has_wire(d, s, f, env, 1)) {
       continue;
     }
-    memset(&fb, 0, sizeof(fb));
-    if (buf_str(&fb, f->name) || buf_str(&fb, " = ") ||
-        encode_text_field_value(&fb, d, f, env, s, next_ind, depth)) {
-      free(fb.data);
-      free_pieces(&pl);
-      return -1;
-    }
-    if (add_piece(&pl, fb.data, fb.n)) {
-      free(fb.data);
-      free_pieces(&pl);
+    if (tlay_open(b, &pl) || buf_str(b, f->name) || buf_str(b, " = ") ||
+        encode_text_field_value(b, d, f, env, s, next_ind, depth) ||
+        tlay_close(b, &pl)) {
+      tlay_free(&pl);
       return -1;
     }
   }
-  if (delimit_text(b, &pl, indent, mode, 1)) {
-    free_pieces(&pl);
+  if (tlay_finish(b, &pl)) {
+    tlay_free(&pl);
     return -1;
   }
-  free_pieces(&pl);
+  tlay_free(&pl);
   return buf_ch(b, ')');
 }
 /* --- JSON encoder (JsonCodec + AnnotatedHandler + JsonValueHandler) --- */
 
+/* Items of a JSON array, object or call, written straight into the
+ * output buffer as the text encoder writes its pieces. JsonCodec puts
+ * more than 1 item on separate lines when any item is multi-line or
+ * longer than 50 bytes. The item count is known before the first item,
+ * so only a list of more than 1 item leaves gaps for its separators. */
 typedef struct {
-  char **items;
+  size_t *offs;
   size_t *lens;
-  int *multiline;
   uint32_t count;
   uint32_t cap;
-} json_list_t;
+  size_t cur;
+  int state;
+  int indent;
+  int has_prefix;
+  int pretty;
+} jlay_t;
 
-static void free_json_list(json_list_t *jl) {
-  uint32_t i;
-  for (i = 0; i < jl->count; i++)
-    free(jl->items[i]);
-  free(jl->items);
-  free(jl->lens);
-  free(jl->multiline);
-  memset(jl, 0, sizeof(*jl));
+static void jlay_init(jlay_t *t, size_t n, int indent, int has_prefix,
+                      int pretty) {
+  memset(t, 0, sizeof(*t));
+  t->state = pretty && n > 1 ? TLAY_UNDECIDED : TLAY_INLINE;
+  t->indent = indent;
+  t->has_prefix = has_prefix;
+  t->pretty = pretty;
 }
 
-static int add_json_item(json_list_t *jl, char *s, size_t len, int multi) {
-  if (jl->count == jl->cap) {
-    uint32_t ncap;
-    char **ni;
-    size_t *nl;
-    int *nm;
-    if (jl->cap > UINT32_MAX / 2u)
-      return -1;
-    ncap = jl->cap ? jl->cap * 2u : 8u;
-#if SIZE_MAX <= UINT32_MAX
-    if ((size_t)ncap > SIZE_MAX / sizeof(char *) ||
-        (size_t)ncap > SIZE_MAX / sizeof(size_t) ||
-        (size_t)ncap > SIZE_MAX / sizeof(int))
-      return -1;
-#endif
-    ni = (char **)malloc((size_t)ncap * sizeof(char *));
-    nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
-    nm = (int *)malloc((size_t)ncap * sizeof(int));
-    if (!ni || !nl || !nm) {
-      free(ni);
-      free(nl);
-      free(nm);
-      encode_oom = 1;
-      return -1;
-    }
-    if (jl->count) {
-      memcpy(ni, jl->items, (size_t)jl->count * sizeof(char *));
-      memcpy(nl, jl->lens, (size_t)jl->count * sizeof(size_t));
-      memcpy(nm, jl->multiline, (size_t)jl->count * sizeof(int));
-    }
-    free(jl->items);
-    free(jl->lens);
-    free(jl->multiline);
-    jl->items = ni;
-    jl->lens = nl;
-    jl->multiline = nm;
-    jl->cap = ncap;
+static void jlay_free(jlay_t *t) {
+  free(t->offs);
+  free(t->lens);
+  memset(t, 0, sizeof(*t));
+}
+
+static size_t jlay_sep_len(const jlay_t *t, uint32_t i) {
+  size_t ind = ((size_t)t->indent + 1u) * 2u;
+  if (i > 0)
+    return 2u + ind;
+  return t->has_prefix ? 1u + ind : 1u;
+}
+
+static void jlay_write_sep(const jlay_t *t, uint32_t i, char *at) {
+  size_t ind = ((size_t)t->indent + 1u) * 2u;
+  if (i > 0) {
+    at[0] = ',';
+    at[1] = '\n';
+    memset(at + 2, ' ', ind);
+  } else if (t->has_prefix) {
+    at[0] = '\n';
+    memset(at + 1, ' ', ind);
+  } else {
+    at[0] = ' ';
   }
-  jl->items[jl->count] = s;
-  jl->lens[jl->count] = len;
-  jl->multiline[jl->count] = multi;
-  jl->count++;
+}
+
+static int jlay_open(buf_t *b, jlay_t *t) {
+  if (t->state == TLAY_INLINE) {
+    if (t->count > 0 && buf_str(b, t->pretty ? ", " : ","))
+      return -1;
+  } else if (buf_room(b, jlay_sep_len(t, t->count))) {
+    return -1;
+  } else if (t->state == TLAY_MULTI) {
+    jlay_write_sep(t, t->count, b->data + b->n - jlay_sep_len(t, t->count));
+  }
+  t->cur = b->n;
   return 0;
 }
 
-static int join_json_list(buf_t *b, const json_list_t *jl, int indent,
-                          int *multiline, int has_prefix, int pretty) {
-  size_t max_child = 0;
-  int has_multi = 0;
+static int jlay_close(buf_t *b, jlay_t *t, int multi) {
+  size_t len = b->n - t->cur;
   uint32_t i;
-  for (i = 0; i < jl->count; i++) {
-    if (jl->lens[i] > max_child)
-      max_child = jl->lens[i];
-    if (jl->multiline[i])
-      has_multi = 1;
-  }
-  if (jl->count == 0)
-    return 0;
-  if (!pretty) {
-    for (i = 0; i < jl->count; i++) {
-      if (i > 0 && buf_ch(b, ','))
+  if (t->state == TLAY_UNDECIDED) {
+    if (t->count == t->cap) {
+      uint32_t ncap;
+      size_t *no, *nl;
+      if (t->cap > UINT32_MAX / 2u)
         return -1;
-      if (buf_add(b, jl->items[i], jl->lens[i]))
+      ncap = t->cap ? t->cap * 2u : 8u;
+#if SIZE_MAX <= UINT32_MAX
+      if ((size_t)ncap > SIZE_MAX / sizeof(size_t))
         return -1;
+#endif
+      no = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      nl = (size_t *)malloc((size_t)ncap * sizeof(size_t));
+      if (!no || !nl) {
+        free(no);
+        free(nl);
+        encode_oom = 1;
+        return -1;
+      }
+      if (t->count) {
+        memcpy(no, t->offs, (size_t)t->count * sizeof(size_t));
+        memcpy(nl, t->lens, (size_t)t->count * sizeof(size_t));
+      }
+      free(t->offs);
+      free(t->lens);
+      t->offs = no;
+      t->lens = nl;
+      t->cap = ncap;
     }
-    return 0;
+    t->offs[t->count] = t->cur;
+    t->lens[t->count] = len;
+    if (multi || len > 50) {
+      for (i = 0; i <= t->count; i++)
+        jlay_write_sep(t, i, b->data + t->offs[i] - jlay_sep_len(t, i));
+      t->state = TLAY_MULTI;
+    }
   }
-  if (jl->count > 1 && (has_multi || max_child > 50)) {
-    int sp;
+  t->count++;
+  return 0;
+}
+
+static int jlay_finish(buf_t *b, jlay_t *t, int *multiline) {
+  size_t w;
+  uint32_t i;
+  if (t->count == 0 || t->state == TLAY_INLINE)
+    return 0;
+  if (t->state == TLAY_MULTI) {
     *multiline = 1;
-    if (has_prefix) {
-      if (buf_ch(b, '\n'))
-        return -1;
-      for (sp = 0; sp < (indent + 1) * 2; sp++) {
-        if (buf_ch(b, ' '))
-          return -1;
-      }
-    } else if (buf_ch(b, ' ')) {
-      return -1;
-    }
-    for (i = 0; i < jl->count; i++) {
-      if (i > 0) {
-        if (buf_str(b, ",\n"))
-          return -1;
-        for (sp = 0; sp < (indent + 1) * 2; sp++) {
-          if (buf_ch(b, ' '))
-            return -1;
-        }
-      }
-      if (buf_add(b, jl->items[i], jl->lens[i]))
-        return -1;
-    }
     return buf_ch(b, ' ');
   }
-  for (i = 0; i < jl->count; i++) {
-    if (i > 0 && buf_str(b, ", "))
-      return -1;
-    if (buf_add(b, jl->items[i], jl->lens[i]))
-      return -1;
+  w = t->offs[0] - jlay_sep_len(t, 0);
+  for (i = 0; i < t->count; i++) {
+    if (i > 0) {
+      memcpy(b->data + w, ", ", 2);
+      w += 2;
+    }
+    memmove(b->data + w, b->data + t->offs[i], t->lens[i]);
+    COUNT_COPIED(t->lens[i]);
+    w += t->lens[i];
   }
+  b->n = w;
+  b->data[w] = 0;
   return 0;
 }
 
@@ -4784,7 +6259,8 @@ static void free_flat_json_list(flat_json_list_t *fl) {
   memset(fl, 0, sizeof(*fl));
 }
 
-static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
+static int push_flat_json_item(flat_json_list_t *fl,
+                               const flat_json_field_t *item) {
   char *namecopy = NULL;
   char *tagcopy = NULL;
   if (fl->count == fl->cap) {
@@ -4828,6 +6304,14 @@ static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
   return 0;
 }
 
+static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
+  if (push_flat_json_item(fl, item)) {
+    encode_oom = 1;
+    return -1;
+  }
+  return 0;
+}
+
 static const char *json_out_name(const dyn_field_t *f) {
   if (!drop_json_ann && f->json_name)
     return f->json_name;
@@ -4860,11 +6344,11 @@ static char *gather_prefix(const char *prefix, const char *leaf) {
   size_t np = prefix ? strlen(prefix) : 0;
   size_t nl = leaf ? strlen(leaf) : 0;
   char *p;
-  if (np > SIZE_MAX - nl - 1u)
+  if (np > SIZE_MAX - nl - 1u ||
+      !(p = (char *)malloc(np + nl + 1u))) {
+    encode_oom = 1;
     return NULL;
-  p = (char *)malloc(np + nl + 1u);
-  if (!p)
-    return NULL;
+  }
   if (np)
     memcpy(p, prefix, np);
   if (nl)
@@ -4876,12 +6360,12 @@ static char *gather_prefix(const char *prefix, const char *leaf) {
 static int gather_grow(gather_fr_t **frs, uint32_t *cap) {
   uint32_t ncap;
   gather_fr_t *p;
-  if (*cap > UINT32_MAX / 2u)
-    return -1;
   ncap = *cap ? *cap * 2u : 8u;
-  p = (gather_fr_t *)realloc(*frs, (size_t)ncap * sizeof(*p));
-  if (!p)
+  if (*cap > UINT32_MAX / 2u ||
+      !(p = (gather_fr_t *)realloc(*frs, (size_t)ncap * sizeof(*p)))) {
+    encode_oom = 1;
     return -1;
+  }
   memset(p + *cap, 0, (size_t)(ncap - *cap) * sizeof(*p));
   *frs = p;
   *cap = ncap;
@@ -4900,15 +6384,15 @@ static void gather_pop(gather_fr_t *frs, uint32_t *nfr) {
   }
 }
 
-/* 1 when an ancestor frame has this struct id and this brand. */
-static int gather_on_path(const gather_fr_t *frs, uint32_t n, uint64_t id,
-                          const brand_env_t *brand) {
-  uint32_t i;
-  for (i = 0; i < n; i++) {
-    if (frs[i].st && frs[i].st->id == id && brand_same(&frs[i].brand, brand))
-      return 1;
-  }
-  return 0;
+/* Frames past state 0 are in ps, so 1 walk stays linear in its depth. */
+static void gather_leave(gather_fr_t *frs, uint32_t *nfr, path_set_t *ps) {
+  const gather_fr_t *fr;
+  if (!nfr || *nfr == 0)
+    return;
+  fr = &frs[*nfr - 1];
+  if (fr->state != 0 && fr->st)
+    path_del(ps, fr->st->id, &fr->brand);
+  gather_pop(frs, nfr);
 }
 
 static const char *gather_tag_name(const gather_fr_t *fr) {
@@ -4944,8 +6428,10 @@ static int gather_push(gather_fr_t **frs, uint32_t *nfr, uint32_t *cap,
   c = &(*frs)[*nfr];
   memset(c, 0, sizeof(*c));
   c->st = st;
-  if (clone_brand_env(env ? &env_copy : NULL, &c->brand))
+  if (clone_brand_env(env ? &env_copy : NULL, &c->brand)) {
+    encode_oom = 1;
     return -1;
+  }
   c->has_brand = 1;
   if (has_body)
     c->s = body_copy;
@@ -4968,6 +6454,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
                               flat_json_list_t *out, int depth) {
   gather_fr_t *frs;
   uint32_t cap, nfr, fi;
+  path_set_t ps;
   int rc;
 
   if (depth > value_depth)
@@ -4978,10 +6465,13 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
   else if (d && d->nstructs == UINT32_MAX)
     cap = d->nstructs;
   frs = (gather_fr_t *)calloc(cap, sizeof(*frs));
-  if (!frs)
+  if (!frs) {
+    encode_oom = 1;
     return -1;
+  }
   nfr = 0;
   rc = 0;
+  memset(&ps, 0, sizeof(ps));
   if (gather_push(&frs, &nfr, &cap, st, env, s, disc_override, union_decl_name,
                   prefix)) {
     free(frs);
@@ -4993,7 +6483,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
 
     if (fr->state == 2 || fr->state == 4) {
       if (fr->state == 4) {
-        gather_pop(frs, &nfr);
+        gather_leave(frs, &nfr, &ps);
         continue;
       }
       fr->i++;
@@ -5006,9 +6496,14 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         rc = -1;
         break;
       }
-      if (gather_on_path(frs, nfr - 1, fr->st->id, &fr->brand)) {
+      if (path_has(&ps, fr->st->id, &fr->brand)) {
         gather_pop(frs, &nfr);
         continue;
+      }
+      if (path_add(&ps, fr->st->id, &fr->brand)) {
+        encode_oom = 1;
+        rc = -1;
+        break;
       }
       /* A null root is a zeroed pointer, which is 1 empty struct. */
       sp = as_struct(&fr->s, &empty);
@@ -5205,12 +6700,13 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
           }
         }
       }
-      gather_pop(frs, &nfr);
+      gather_leave(frs, &nfr, &ps);
     }
   }
   while (nfr > 0)
     gather_pop(frs, &nfr);
   free(frs);
+  path_free(&ps);
   return rc;
 }
 static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
@@ -5242,32 +6738,58 @@ static int encode_json_float(buf_t *b, double v) {
   return buf_str(b, tmp);
 }
 
-static int encode_json_data_bytes(buf_t *b, const uint8_t *data, size_t len,
-                                  int mode, int indent, int *multiline,
-                                  int has_prefix, int pretty) {
-  json_list_t jl;
+/* JsonCodec::encode builds a JsonValue message first, and a JsonValue
+ * array element takes 3 words. initStructListPointer fails when the
+ * elements need more words than 1 segment holds. When the elements and
+ * the list tag fill a segment exactly, allocate fails instead, because
+ * the new segment also needs a landing pad word. */
+#define JSON_ARRAY_MAX_ELEMS (((1u << 29) - 3u) / 3u)
+#define JSON_ARRAY_FILLS_SEGMENT (((1u << 29) - 2u) / 3u)
+#define JSON_ARRAY_NO_LANDING_PAD                                              \
+  "capnp/layout.c++:505: failed: requested object size exceeds maximum "      \
+  "segment size"
+#define JSON_ARRAY_TOO_BIG                                                     \
+  "capnp/layout.c++:1234: failed: total size of struct list is larger than "  \
+  "max segment size"
+
+static int json_array_fits(capnp_dyn_t *d, size_t n) {
+  if (n <= JSON_ARRAY_MAX_ELEMS)
+    return 1;
+  dyn_set_err(d, n <= JSON_ARRAY_FILLS_SEGMENT ? JSON_ARRAY_NO_LANDING_PAD
+                                               : JSON_ARRAY_TOO_BIG);
+  return 0;
+}
+
+static int encode_json_data_bytes(buf_t *b, capnp_dyn_t *d,
+                                  const uint8_t *data, size_t len, int mode,
+                                  int indent, int *multiline, int has_prefix,
+                                  int pretty) {
+  jlay_t jl;
   size_t i;
   if (mode == 1)
     return encode_base64(b, data, len);
   if (mode == 2)
     return encode_hex(b, data, len);
+  if (!json_array_fits(d, len))
+    return -1;
   if (buf_ch(b, '['))
     return -1;
-  memset(&jl, 0, sizeof(jl));
+  jlay_init(&jl, len, indent, has_prefix, pretty);
   for (i = 0; i < len; i++) {
-    buf_t eb;
-    memset(&eb, 0, sizeof(eb));
-    if (buf_fmt_u(&eb, data[i]) || add_json_item(&jl, eb.data, eb.n, 0)) {
-      free(eb.data);
-      free_json_list(&jl);
+    if (jlay_open(b, &jl)) {
+      jlay_free(&jl);
+      return -1;
+    }
+    if (buf_fmt_u(b, data[i]) || jlay_close(b, &jl, 0)) {
+      jlay_free(&jl);
       return -1;
     }
   }
-  if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-    free_json_list(&jl);
+  if (jlay_finish(b, &jl, multiline)) {
+    jlay_free(&jl);
     return -1;
   }
-  free_json_list(&jl);
+  jlay_free(&jl);
   return buf_ch(b, ']');
 }
 
@@ -5378,7 +6900,7 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
   }
   case 4: { /* array @0 :List(Value) */
     capnp_ptr_t arr;
-    json_list_t jl;
+    jlay_t jl;
     uint32_t i, n = 0;
     int sub_indent;
     if (buf_ch(b, '['))
@@ -5388,32 +6910,33 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
     if (arr.kind == CAPNP_PK_LIST)
       n = capnp_list_len(&arr);
     sub_indent = indent + (n > 1 ? 1 : 0);
-    memset(&jl, 0, sizeof(jl));
+    jlay_init(&jl, n, indent, has_prefix, pretty);
     for (i = 0; i < n; i++) {
       capnp_ptr_t el;
-      buf_t eb;
       int cm = 0;
-      memset(&eb, 0, sizeof(eb));
+      if (jlay_open(b, &jl)) {
+        jlay_free(&jl);
+        return -1;
+      }
       if (list_elem_at_list_depth(&arr, i, &el) != CAPNP_OK)
         note_wire(CAPNP_ERR_DEPTH);
-      if (encode_json_value_struct(&eb, &el, sub_indent, &cm, 0, pretty,
+      if (encode_json_value_struct(b, &el, sub_indent, &cm, 0, pretty,
                                    depth + 1) ||
-          add_json_item(&jl, eb.data, eb.n, cm)) {
-        free(eb.data);
-        free_json_list(&jl);
+          jlay_close(b, &jl, cm)) {
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-      free_json_list(&jl);
+    if (jlay_finish(b, &jl, multiline)) {
+      jlay_free(&jl);
       return -1;
     }
-    free_json_list(&jl);
+    jlay_free(&jl);
     return buf_ch(b, ']');
   }
   case 5: { /* object @0 :List(Field) */
     capnp_ptr_t obj;
-    json_list_t jl;
+    jlay_t jl;
     uint32_t i, n = 0;
     int sub_indent;
     if (buf_ch(b, '{'))
@@ -5423,41 +6946,42 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
     if (obj.kind == CAPNP_PK_LIST)
       n = capnp_list_len(&obj);
     sub_indent = indent + (n > 1 ? 1 : 0);
-    memset(&jl, 0, sizeof(jl));
+    jlay_init(&jl, n, indent, has_prefix, pretty);
     for (i = 0; i < n; i++) {
       capnp_ptr_t fld, fval;
       const char *fn = "";
       size_t fn_len = 0;
-      buf_t eb;
       int cm = 0;
-      memset(&eb, 0, sizeof(eb));
+      if (jlay_open(b, &jl)) {
+        jlay_free(&jl);
+        return -1;
+      }
       if (list_elem_at_list_depth(&obj, i, &fld) != CAPNP_OK)
         note_wire(CAPNP_ERR_DEPTH);
       enc_get_text(&fld, 0, &fn, &fn_len);
       enc_getp(&fld, 1, &fval);
       enc_expect_struct(&fval);
-      if (quote_json_string(&eb, fn, fn_len) ||
-          buf_str(&eb, pretty ? ": " : ":") ||
-          encode_json_value_struct(&eb, &fval, sub_indent, &cm, 1, pretty,
+      if (quote_json_string(b, fn, fn_len) ||
+          buf_str(b, pretty ? ": " : ":") ||
+          encode_json_value_struct(b, &fval, sub_indent, &cm, 1, pretty,
                                    depth + 1) ||
-          add_json_item(&jl, eb.data, eb.n, cm)) {
-        free(eb.data);
-        free_json_list(&jl);
+          jlay_close(b, &jl, cm)) {
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-      free_json_list(&jl);
+    if (jlay_finish(b, &jl, multiline)) {
+      jlay_free(&jl);
       return -1;
     }
-    free_json_list(&jl);
+    jlay_free(&jl);
     return buf_ch(b, '}');
   }
   case 6: { /* call @0 :Call (function @0 :Text, params @1 :List(Value)) */
     capnp_ptr_t call, params;
     const char *fn = "";
     size_t fn_len = 0;
-    json_list_t jl;
+    jlay_t jl;
     uint32_t i, n = 0;
     int sub_indent;
     enc_getp(s, 0, &call);
@@ -5470,27 +6994,28 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
     if (params.kind == CAPNP_PK_LIST)
       n = capnp_list_len(&params);
     sub_indent = indent + (n > 1 ? 1 : 0);
-    memset(&jl, 0, sizeof(jl));
+    jlay_init(&jl, n, indent, 1, pretty);
     for (i = 0; i < n; i++) {
       capnp_ptr_t el;
-      buf_t eb;
       int cm = 0;
-      memset(&eb, 0, sizeof(eb));
+      if (jlay_open(b, &jl)) {
+        jlay_free(&jl);
+        return -1;
+      }
       if (list_elem_at_list_depth(&params, i, &el) != CAPNP_OK)
         note_wire(CAPNP_ERR_DEPTH);
-      if (encode_json_value_struct(&eb, &el, sub_indent, &cm, 1, pretty,
+      if (encode_json_value_struct(b, &el, sub_indent, &cm, 1, pretty,
                                    depth + 1) ||
-          add_json_item(&jl, eb.data, eb.n, cm)) {
-        free(eb.data);
-        free_json_list(&jl);
+          jlay_close(b, &jl, cm)) {
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (join_json_list(b, &jl, indent, multiline, 1, pretty)) {
-      free_json_list(&jl);
+    if (jlay_finish(b, &jl, multiline)) {
+      jlay_free(&jl);
       return -1;
     }
-    free_json_list(&jl);
+    jlay_free(&jl);
     return buf_ch(b, ')');
   }
   case 7: { /* raw @0 :Text */
@@ -5504,11 +7029,23 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
   }
 }
 
+/* JsonCodec::encode has no default for an AnyPointer (json.c++). A
+ * capability fails earlier, when `capnp convert` reads it with no
+ * capability context (layout.c++). */
+static void json_note_opaque(capnp_dyn_t *d, int which) {
+  if (which == TY_ANY)
+    dyn_set_err(d, "capnp/compat/json.c++:363: failed: don't know how to "
+                   "JSON-encode AnyPointer; please register a "
+                   "JsonCodec::Handler for this");
+  else if (which == TY_IFACE)
+    dyn_set_err(d, NO_CAP_CONTEXT_ERR);
+}
+
 static int encode_json_list(buf_t *b, capnp_dyn_t *d,
                             const rtype_t *elem_rt, const capnp_ptr_t *list,
                             int indent, int *multiline, int has_prefix,
                             int pretty, int depth) {
-  json_list_t jl;
+  jlay_t jl;
   uint32_t i, n;
   int sub_indent;
   if (depth > value_depth)
@@ -5518,82 +7055,86 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
   if (!list || list->kind != CAPNP_PK_LIST)
     return buf_ch(b, ']');
   n = capnp_list_len(list);
+  if (!json_array_fits(d, n))
+    return -1;
   sub_indent = indent + (n > 1 ? 1 : 0);
-  memset(&jl, 0, sizeof(jl));
+  jlay_init(&jl, n, indent, has_prefix, pretty);
   for (i = 0; i < n; i++) {
-    buf_t eb;
     int cm = 0;
     int rc = 0;
-    memset(&eb, 0, sizeof(eb));
+    if (jlay_open(b, &jl)) {
+      jlay_free(&jl);
+      return -1;
+    }
     if (elem_rt->list_depth > 0) {
       capnp_ptr_t sub;
       rtype_t inner = *elem_rt;
       inner.list_depth--;
       enc_list_ptr(list, i, &sub);
       enc_expect_list(&sub, &inner);
-      if (encode_json_list(&eb, d, &inner, &sub, sub_indent, &cm, 0, pretty,
+      if (encode_json_list(b, d, &inner, &sub, sub_indent, &cm, 0, pretty,
                            depth + 1)) {
-        free(eb.data);
-        free_json_list(&jl);
+        jlay_free(&jl);
         return -1;
       }
     } else {
       switch (elem_rt->which) {
       case TY_VOID:
-        rc = buf_str(&eb, "null");
+        rc = buf_str(b, "null");
         break;
       case TY_BOOL:
-        rc = buf_str(&eb, capnp_list_get_bool(list, i, 0) ? "true" : "false");
+        rc = buf_str(b, capnp_list_get_bool(list, i, 0) ? "true" : "false");
         break;
       case TY_I8:
-        rc = buf_fmt_i(&eb, (int8_t)capnp_list_get_u8(list, i, 0));
+        rc = buf_fmt_i(b, (int8_t)capnp_list_get_u8(list, i, 0));
         break;
       case TY_U8:
-        rc = buf_fmt_u(&eb, capnp_list_get_u8(list, i, 0));
+        rc = buf_fmt_u(b, capnp_list_get_u8(list, i, 0));
         break;
       case TY_I16:
-        rc = buf_fmt_i(&eb, (int16_t)capnp_list_get_u16(list, i, 0));
+        rc = buf_fmt_i(b, (int16_t)capnp_list_get_u16(list, i, 0));
         break;
       case TY_U16:
-        rc = buf_fmt_u(&eb, capnp_list_get_u16(list, i, 0));
+        rc = buf_fmt_u(b, capnp_list_get_u16(list, i, 0));
         break;
       case TY_I32:
-        rc = buf_fmt_i(&eb, (int32_t)capnp_list_get_u32(list, i, 0));
+        rc = buf_fmt_i(b, (int32_t)capnp_list_get_u32(list, i, 0));
         break;
       case TY_U32:
-        rc = buf_fmt_u(&eb, capnp_list_get_u32(list, i, 0));
+        rc = buf_fmt_u(b, capnp_list_get_u32(list, i, 0));
         break;
       case TY_I64:
-        rc = buf_ch(&eb, '"') ||
-             buf_fmt_i(&eb, (int64_t)capnp_list_get_u64(list, i, 0)) ||
-             buf_ch(&eb, '"');
+        rc = buf_ch(b, '"') ||
+             buf_fmt_i(b, (int64_t)capnp_list_get_u64(list, i, 0)) ||
+             buf_ch(b, '"');
         break;
       case TY_U64:
-        rc = buf_ch(&eb, '"') ||
-             buf_fmt_u(&eb, capnp_list_get_u64(list, i, 0)) || buf_ch(&eb, '"');
+        rc = buf_ch(b, '"') ||
+             buf_fmt_u(b, capnp_list_get_u64(list, i, 0)) || buf_ch(b, '"');
         break;
       case TY_F32:
-        rc = encode_json_float(&eb, (double)capnp_list_get_f32(list, i, 0));
+        rc = encode_json_float(b, (double)capnp_list_get_f32(list, i, 0));
         break;
       case TY_F64:
-        rc = encode_json_float(&eb, capnp_list_get_f64(list, i, 0));
+        rc = encode_json_float(b, capnp_list_get_f64(list, i, 0));
         break;
       case TY_ENUM:
-        rc = encode_json_enum(&eb, d, elem_rt->type_id,
+        rc = encode_json_enum(b, d, elem_rt->type_id,
                               capnp_list_get_u16(list, i, 0));
         break;
       case TY_TEXT: {
         const char *t = "";
         size_t tn = 0;
         enc_list_text(list, i, &t, &tn);
-        rc = quote_json_string(&eb, t, tn);
+        rc = quote_json_string(b, t, tn);
         break;
       }
       case TY_DATA: {
         const uint8_t *p = NULL;
         size_t pn = 0;
         enc_list_data(list, i, &p, &pn);
-        rc = encode_json_data_bytes(&eb, p, pn, 0, sub_indent, &cm, 0, pretty);
+        rc = encode_json_data_bytes(b, d, p, pn, 0, sub_indent, &cm, 0,
+                                    pretty);
         break;
       }
       case TY_STRUCT: {
@@ -5604,36 +7145,33 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
         if (!es)
           rc = -1;
         else if (es->id == JSON_VALUE_TYPE_ID)
-          rc = encode_json_value_top(&eb, &el, sub_indent, &cm, 0, pretty,
+          rc = encode_json_value_top(b, &el, sub_indent, &cm, 0, pretty,
                                      depth + 1);
         else
-          rc = encode_json_struct(&eb, d, es, &elem_rt->brand, &el, NULL, NULL,
+          rc = encode_json_struct(b, d, es, &elem_rt->brand, &el, NULL, NULL,
                                   sub_indent, &cm, 0, pretty, depth + 1);
         break;
       }
       default:
+        json_note_opaque(d, elem_rt->which);
         rc = -1;
         break;
       }
       if (rc) {
-        free(eb.data);
-        free_json_list(&jl);
+        jlay_free(&jl);
         return -1;
       }
     }
-    if (!eb.data)
-      eb.data = (char *)calloc(1, 1);
-    if (!eb.data || add_json_item(&jl, eb.data, eb.n, cm)) {
-      free(eb.data);
-      free_json_list(&jl);
+    if (jlay_close(b, &jl, cm)) {
+      jlay_free(&jl);
       return -1;
     }
   }
-  if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-    free_json_list(&jl);
+  if (jlay_finish(b, &jl, multiline)) {
+    jlay_free(&jl);
     return -1;
   }
-  free_json_list(&jl);
+  jlay_free(&jl);
   return buf_ch(b, ']');
 }
 
@@ -5746,7 +7284,7 @@ static int encode_json_field_item(buf_t *b, capnp_dyn_t *d,
     const uint8_t *p = NULL;
     size_t pn = 0;
     enc_field_blob(s, f, TY_DATA, (const void **)&p, &pn);
-    rc = encode_json_data_bytes(b, p, pn,
+    rc = encode_json_data_bytes(b, d, p, pn,
                                 drop_json_ann ? 0 : f->json_data_mode, indent,
                                 multiline, 1, pretty);
     break;
@@ -5772,6 +7310,7 @@ static int encode_json_field_item(buf_t *b, capnp_dyn_t *d,
     break;
   }
   default:
+    json_note_opaque(d, ft.which);
     rc = -1;
     break;
   }
@@ -5787,7 +7326,7 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
                               int *multiline, int has_prefix, int pretty,
                               int depth) {
   flat_json_list_t fl;
-  json_list_t jl;
+  jlay_t jl;
   uint32_t i;
   int sub_indent;
   capnp_ptr_t empty;
@@ -5809,28 +7348,30 @@ static int encode_json_struct(buf_t *b, capnp_dyn_t *d,
     return -1;
   }
   sub_indent = indent + (fl.count > 1 ? 1 : 0);
-  memset(&jl, 0, sizeof(jl));
+  jlay_init(&jl, fl.count, indent, has_prefix, pretty);
   for (i = 0; i < fl.count; i++) {
-    buf_t eb;
     int cm = 0;
-    memset(&eb, 0, sizeof(eb));
-    if (quote_json_string(&eb, fl.items[i].name, strlen(fl.items[i].name)) ||
-        buf_str(&eb, pretty ? ": " : ":") ||
-        encode_json_field_item(&eb, d, &fl.items[i], sub_indent, &cm, pretty,
+    if (jlay_open(b, &jl)) {
+      jlay_free(&jl);
+      free_flat_json_list(&fl);
+      return -1;
+    }
+    if (quote_json_string(b, fl.items[i].name, strlen(fl.items[i].name)) ||
+        buf_str(b, pretty ? ": " : ":") ||
+        encode_json_field_item(b, d, &fl.items[i], sub_indent, &cm, pretty,
                                depth) ||
-        add_json_item(&jl, eb.data, eb.n, cm)) {
-      free(eb.data);
-      free_json_list(&jl);
+        jlay_close(b, &jl, cm)) {
+      jlay_free(&jl);
       free_flat_json_list(&fl);
       return -1;
     }
   }
   free_flat_json_list(&fl);
-  if (join_json_list(b, &jl, indent, multiline, has_prefix, pretty)) {
-    free_json_list(&jl);
+  if (jlay_finish(b, &jl, multiline)) {
+    jlay_free(&jl);
     return -1;
   }
-  free_json_list(&jl);
+  jlay_free(&jl);
   return buf_ch(b, '}');
 }
 /* JsonCodec::loadAnnotatedHandler stores a null handler, then reads fields.
@@ -5852,6 +7393,18 @@ struct flat_nm {
 };
 typedef struct flat_nm flat_nm_t;
 
+/* idx holds 1 more than the item index, and 0 for an empty slot.
+ * idx has at least 2 slots for each item once n passes FLAT_NM_SMALL, and
+ * a shorter list is searched in order. */
+#define FLAT_NM_SMALL 16u
+typedef struct flat_nms {
+  flat_nm_t *items;
+  uint32_t n;
+  uint32_t cap;
+  uint32_t *idx;
+  uint32_t icap;
+} flat_nms_t;
+
 typedef struct flat_cyc_node {
   dyn_struct_t *st;
   brand_env_t brand;
@@ -5861,18 +7414,14 @@ typedef struct flat_cyc_node {
   int state;
   /* Names recorded for this handler before it is stored.
    * Field i is recorded before field i + 1 is read. */
-  flat_nm_t *names;
-  uint32_t nnames;
-  uint32_t namecap;
+  flat_nms_t names;
   int names_ready;
   /* Discriminant values are a second table.
    * unionTagValues rejects a repeated value. */
-  flat_nm_t *tags;
-  uint32_t ntags;
-  uint32_t tagcap;
+  flat_nms_t tags;
 } flat_cyc_node_t;
 
-static void flat_nm_free(flat_nm_t *items, uint32_t n);
+static void flat_nms_free(flat_nms_t *s);
 
 static int cyc_grow(flat_cyc_node_t **arr, uint32_t *cap, uint32_t need) {
   uint32_t ncap;
@@ -5894,23 +7443,15 @@ static int cyc_grow(flat_cyc_node_t **arr, uint32_t *cap, uint32_t need) {
   return 0;
 }
 
-static int cyc_has(const flat_cyc_node_t *arr, uint32_t n, dyn_struct_t *st,
-                   const brand_env_t *brand) {
-  uint32_t i;
-  if (!st)
-    return 0;
-  for (i = 0; i < n; i++) {
-    if (arr[i].st && arr[i].st->id == st->id && brand_same(&arr[i].brand, brand))
-      return 1;
-  }
-  return 0;
-}
-
-/* Subtracts 1 for each type binding in the brand and for each list level.
- * A struct with no brand spends 0.
+/* Subtracts 1 for the handler, and 1 for each type binding in the brand
+ * and for each list level of that binding. A binding's own brand is
+ * interned and was spent when it was read.
  * 0 is ok, -1 is a spent budget. */
 static int brand_spend(const brand_env_t *env, uint32_t *left) {
   uint32_t i, j;
+  if (!*left)
+    return -1;
+  (*left)--;
   if (!env || !env->scopes)
     return 0;
   for (i = 0; i < env->nscopes; i++) {
@@ -5920,8 +7461,6 @@ static int brand_spend(const brand_env_t *env, uint32_t *left) {
       if (n > *left)
         return -1;
       *left -= n;
-      if (brand_spend(&b->brand, left))
-        return -1;
     }
   }
   return 0;
@@ -5933,16 +7472,12 @@ static void cyc_free_nodes(flat_cyc_node_t *arr, uint32_t n) {
     return;
   for (i = 0; i < n; i++) {
     free_brand_env(&arr[i].brand);
-    flat_nm_free(arr[i].names, arr[i].nnames);
-    flat_nm_free(arr[i].tags, arr[i].ntags);
-    arr[i].names = NULL;
-    arr[i].nnames = 0;
-    arr[i].tags = NULL;
-    arr[i].ntags = 0;
+    flat_nms_free(&arr[i].names);
+    flat_nms_free(&arr[i].tags);
   }
 }
 
-/* 0 on no edge, -1 on allocation failure, -3 on a brand past JSON_BIND_LIMIT.
+/* 0 on no edge, -1 on allocation failure, -3 on a brand past the walk budget.
  * immediate is 1 for a group or a flattened struct.
  * depend is 1 for a struct read after the handler is stored.
  * A flattened Json.Value is 1 annotated handler.
@@ -5971,10 +7506,8 @@ static int flat_take_edge(capnp_dyn_t *d, const dyn_field_t *f,
   }
   if (!f->has_type_proto)
     return 0;
-  bind_copies = JSON_BIND_LIMIT;
   bad = resolve_field_type(d, f, env, &ft);
   spent = bind_copies == 0;
-  bind_copies = UINT32_MAX;
   if (bad)
     return spent ? -3 : -1;
   lists = ft.list_depth;
@@ -6054,14 +7587,15 @@ static const char *struct_display_name(const dyn_struct_t *st) {
 typedef struct flat_name_set {
   const dyn_struct_t *st;
   brand_env_t brand;
-  flat_nm_t *items;
-  uint32_t n;
+  flat_nms_t names;
 } flat_name_set_t;
 
 typedef struct flat_name_cache {
   flat_name_set_t *items;
   uint32_t n;
   uint32_t cap;
+  /* count is 1 more than the item index. */
+  path_set_t idx;
 } flat_name_cache_t;
 
 typedef struct name_frame {
@@ -6070,11 +7604,13 @@ typedef struct name_frame {
   struct name_frame *prev;
 } name_frame_t;
 
-static void flat_nm_free(flat_nm_t *items, uint32_t n) {
+static void flat_nms_free(flat_nms_t *s) {
   uint32_t i;
-  for (i = 0; i < n; i++)
-    free(items[i].name);
-  free(items);
+  for (i = 0; i < s->n; i++)
+    free(s->items[i].name);
+  free(s->items);
+  free(s->idx);
+  memset(s, 0, sizeof(*s));
 }
 
 static void flat_name_cache_free(flat_name_cache_t *c) {
@@ -6083,60 +7619,93 @@ static void flat_name_cache_free(flat_name_cache_t *c) {
     return;
   for (i = 0; i < c->n; i++) {
     free_brand_env(&c->items[i].brand);
-    flat_nm_free(c->items[i].items, c->items[i].n);
+    flat_nms_free(&c->items[i].names);
   }
   free(c->items);
   c->items = NULL;
   c->n = 0;
   c->cap = 0;
+  path_free(&c->idx);
 }
 
 static flat_name_set_t *flat_name_find(const flat_name_cache_t *c,
                                        const dyn_struct_t *st,
                                        const brand_env_t *brand) {
-  uint32_t i;
+  const path_slot_t *sl;
   if (!c || !st)
     return NULL;
-  for (i = 0; i < c->n; i++) {
-    if (c->items[i].st && c->items[i].st->id == st->id &&
-        brand_same(&c->items[i].brand, brand))
-      return (flat_name_set_t *)&c->items[i];
-  }
-  return NULL;
+  sl = path_find(&c->idx, st->id, path_key(brand));
+  if (!sl || !sl->count)
+    return NULL;
+  return (flat_name_set_t *)&c->items[sl->count - 1u];
 }
 
-static int flat_nm_find(const flat_nm_t *items, uint32_t n, const char *name) {
+
+static int flat_nm_find(const flat_nms_t *s, const char *name) {
   uint32_t i;
-  for (i = 0; i < n; i++) {
-    if (strcmp(items[i].name, name) == 0)
-      return (int)i;
+  if (!s->icap) {
+    for (i = 0; i < s->n; i++) {
+      if (strcmp(s->items[i].name, name) == 0)
+        return (int)i;
+    }
+    return -1;
+  }
+  for (i = name_hash(name) & (s->icap - 1u); s->idx[i];
+       i = (i + 1u) & (s->icap - 1u)) {
+    if (strcmp(s->items[s->idx[i] - 1u].name, name) == 0)
+      return (int)(s->idx[i] - 1u);
   }
   return -1;
 }
 
-static int flat_nm_push(flat_nm_t **items, uint32_t *n, uint32_t *cap,
-                        const char *name, int kind) {
+static void flat_nm_slot(flat_nms_t *s, uint32_t item) {
+  uint32_t i;
+  for (i = name_hash(s->items[item].name) & (s->icap - 1u); s->idx[i];
+       i = (i + 1u) & (s->icap - 1u))
+    ;
+  s->idx[i] = item + 1u;
+}
+
+static int flat_nm_push(flat_nms_t *s, const char *name, int kind) {
   size_t nb;
   char *copy;
-  if (*n == *cap) {
-    uint32_t ncap = *cap ? *cap * 2u : 8u;
+  if (s->n >= INT_MAX)
+    return -2;
+  if (s->n == s->cap) {
+    uint32_t ncap = s->cap ? s->cap * 2u : 8u;
     flat_nm_t *ni;
-    if (*cap > UINT32_MAX / 2u)
+    if (s->cap > UINT32_MAX / 2u)
       return -2;
-    ni = (flat_nm_t *)realloc(*items, (size_t)ncap * sizeof(*ni));
+    ni = (flat_nm_t *)realloc(s->items, (size_t)ncap * sizeof(*ni));
     if (!ni)
       return -2;
-    *items = ni;
-    *cap = ncap;
+    s->items = ni;
+    s->cap = ncap;
+  }
+  if (s->n >= FLAT_NM_SMALL && (s->n + 1u) * 2u > s->icap) {
+    uint32_t ncap = s->icap ? s->icap * 2u : FLAT_NM_SMALL * 4u, j;
+    uint32_t *ni;
+    if (s->icap > UINT32_MAX / 4u)
+      return -2;
+    ni = (uint32_t *)calloc(ncap, sizeof(*ni));
+    if (!ni)
+      return -2;
+    free(s->idx);
+    s->idx = ni;
+    s->icap = ncap;
+    for (j = 0; j < s->n; j++)
+      flat_nm_slot(s, j);
   }
   nb = strlen(name);
   copy = (char *)malloc(nb + 1u);
   if (!copy)
     return -2;
   memcpy(copy, name, nb + 1u);
-  (*items)[*n].name = copy;
-  (*items)[*n].kind = kind;
-  (*n)++;
+  s->items[s->n].name = copy;
+  s->items[s->n].kind = kind;
+  if (s->icap)
+    flat_nm_slot(s, s->n);
+  s->n++;
   return 0;
 }
 
@@ -6189,6 +7758,16 @@ static void flat_err_set(capnp_dyn_t *d, const char *fmt, const char *a,
 
 static void flat_type_err(capnp_dyn_t *d, const dyn_field_t *f,
                           const dyn_struct_t *st) {
+  /* The last pointer read names a type read that ran out of the
+   * request's 8 Mi word traversal limit, not a type that is not a struct. */
+  if (capnp_load_fault(&d->msg).what == CAPNP_FAULT_TRAVERSAL) {
+    flat_err_set(d,
+                 "Exceeded message traversal limit.  See capnp::ReaderOptions.; "
+                 "fieldName = %s; typeName = %s",
+                 f && f->name && f->name[0] ? f->name : "",
+                 struct_display_name(st), "Exceeded message traversal limit");
+    return;
+  }
   flat_err_set(d,
                "expected type.isStruct(); only struct types can be flattened; "
                "fieldName = %s; typeName = %s",
@@ -6208,7 +7787,10 @@ static void flat_clash_err(capnp_dyn_t *d) {
                  "exclusive");
 }
 
+static _Thread_local int bind_reported;
+
 static void flat_bind_err(capnp_dyn_t *d, const dyn_struct_t *st) {
+  bind_reported = 1;
   flat_err_set(d, "too many generic type bindings for JSON; typeName = %s%s",
                struct_display_name(st), "",
                "too many generic type bindings for JSON");
@@ -6226,34 +7808,33 @@ static void flat_cycle_err(capnp_dyn_t *d, const dyn_struct_t *st) {
 
 /* 0 inserted. -1 the name is already present. -2 allocation failed.
  * An empty name is a name. */
-static int flat_nm_insert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
-                          uint32_t *cap, const char *name) {
+static int flat_nm_insert(capnp_dyn_t *d, flat_nms_t *s, const char *name) {
   if (!name)
     return 0;
-  if (flat_nm_find(*items, *n, name) >= 0) {
+  if (flat_nm_find(s, name) >= 0) {
     flat_row_err(d);
     return -1;
   }
-  return flat_nm_push(items, n, cap, name, 0);
+  return flat_nm_push(s, name, 0);
 }
 
 /* 0 upserted.
  * -1 reports a repeated name.
  * 2 union arms may share 1 name.
  * -2 reports allocation failure. */
-static int flat_nm_upsert(capnp_dyn_t *d, flat_nm_t **items, uint32_t *n,
-                          uint32_t *cap, const char *name, int kind) {
+static int flat_nm_upsert(capnp_dyn_t *d, flat_nms_t *s, const char *name,
+                          int kind) {
   int i;
   if (!name)
     return 0;
-  i = flat_nm_find(*items, *n, name);
+  i = flat_nm_find(s, name);
   if (i >= 0) {
-    if ((*items)[i].kind == 2 && kind == 2)
+    if (s->items[i].kind == 2 && kind == 2)
       return 0;
     flat_clash_err(d);
     return -1;
   }
-  return flat_nm_push(items, n, cap, name, kind);
+  return flat_nm_push(s, name, kind);
 }
 
 /* One dependency list. The next list sits above its caller. */
@@ -6289,16 +7870,22 @@ static int span_push(dep_span_t **spans, uint32_t *n, uint32_t *cap,
  * -2 reports allocation failure.
  * AnnotatedEnumHandler inserts 1 name per enumerant. */
 static int flat_enum_names(capnp_dyn_t *d, const dyn_enum_t *en) {
-  flat_nm_t *items = NULL;
-  uint32_t n = 0, cap = 0, i;
+  flat_nms_t items;
+  uint32_t i;
   int rc = 0;
   if (!en)
     return 0;
+  memset(&items, 0, sizeof(items));
   for (i = 0; rc == 0 && i < en->nvals; i++) {
     const char *nm = en->vals[i].json_name ? en->vals[i].json_name : "";
-    rc = flat_nm_insert(d, &items, &n, &cap, nm);
+    if (en->vals[i].json_err) {
+      dyn_set_err(d, en->vals[i].json_err);
+      rc = -1;
+      break;
+    }
+    rc = flat_nm_insert(d, &items, nm);
   }
-  flat_nm_free(items, n);
+  flat_nms_free(&items);
   return rc;
 }
 
@@ -6350,18 +7937,18 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
  * JsonCodec inserts the tag and the value name before the fields.
  * An empty name is a name. */
 static int flat_open_names(capnp_dyn_t *d, const dyn_struct_t *st,
-                           flat_nm_t **items, uint32_t *n, uint32_t *cap) {
+                           flat_nms_t *items) {
   int rc;
   if (!st || !st->disc_opts.present)
     return 0;
   if (st->disc_opts.has_name) {
-    rc = flat_nm_insert(d, items, n, cap,
+    rc = flat_nm_insert(d, items,
                         st->disc_opts.name ? st->disc_opts.name : "");
     if (rc)
       return rc;
   }
   if (st->disc_opts.has_value_name) {
-    rc = flat_nm_insert(d, items, n, cap,
+    rc = flat_nm_insert(d, items,
                         st->disc_opts.value_name ? st->disc_opts.value_name
                                                  : "");
     if (rc)
@@ -6376,16 +7963,16 @@ static int flat_open_names(capnp_dyn_t *d, const dyn_struct_t *st,
  * The value table is separate from the field names.
  * A union arm records its value after its field names. */
 static int flat_note_disc(capnp_dyn_t *d, const dyn_field_t *f, int is_u,
-                          flat_nm_t **tags, uint32_t *nt, uint32_t *tc) {
+                          flat_nms_t *tags) {
   const char *dn;
   if (!is_u)
     return 0;
   dn = f && f->disc_name ? f->disc_name : "";
-  if (flat_nm_find(*tags, *nt, dn) >= 0) {
+  if (flat_nm_find(tags, dn) >= 0) {
     flat_row_err(d);
     return -1;
   }
-  return flat_nm_push(tags, nt, tc, dn, 0);
+  return flat_nm_push(tags, dn, 0);
 }
 
 /* 0 when this field is recorded.
@@ -6398,8 +7985,7 @@ static int flat_note_disc(capnp_dyn_t *d, const dyn_field_t *f, int is_u,
 static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
                           const brand_env_t *brand, flat_name_cache_t *cache,
                           name_frame_t *stack, const dyn_field_t *f,
-                          flat_nm_t **items, uint32_t *n, uint32_t *cap,
-                          flat_nm_t **tags, uint32_t *ntags, uint32_t *tagcap) {
+                          flat_nms_t *items, flat_nms_t *tags) {
   int is_u;
   if (!f)
     return 0;
@@ -6454,14 +8040,14 @@ static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
       free_brand_env(&child_brand);
       return -2;
     }
-    for (k = 0; k < got->n; k++) {
-      char *full = flat_prefixed(f->flatten_prefix, got->items[k].name);
+    for (k = 0; k < got->names.n; k++) {
+      char *full = flat_prefixed(f->flatten_prefix, got->names.items[k].name);
       int ur;
       if (!full) {
         free_brand_env(&child_brand);
         return -2;
       }
-      ur = flat_nm_upsert(d, items, n, cap, full, kind);
+      ur = flat_nm_upsert(d, items, full, kind);
       free(full);
       if (ur) {
         free_brand_env(&child_brand);
@@ -6469,21 +8055,20 @@ static int flat_add_field(capnp_dyn_t *d, const dyn_struct_t *st,
       }
     }
     free_brand_env(&child_brand);
-    return flat_note_disc(d, f, is_u, tags, ntags, tagcap);
+    return flat_note_disc(d, f, is_u, tags);
   }
   if (!(is_u && st->disc_opts.present && st->disc_opts.has_value_name)) {
-    int ir = flat_nm_insert(d, items, n, cap, json_out_name(f));
+    int ir = flat_nm_insert(d, items, json_out_name(f));
     if (ir)
       return ir;
   }
-  return flat_note_disc(d, f, is_u, tags, ntags, tagcap);
+  return flat_note_disc(d, f, is_u, tags);
 }
 
 /* The finished name list moves into the cache.
  * On failure the caller still owns the list. */
 static int flat_name_store(flat_name_cache_t *cache, const dyn_struct_t *st,
-                           const brand_env_t *brand, flat_nm_t **items,
-                           uint32_t *n) {
+                           const brand_env_t *brand, flat_nms_t *items) {
   flat_name_set_t *slot;
   if (cache->n == cache->cap) {
     uint32_t ncap = cache->cap ? cache->cap * 2u : 8u;
@@ -6501,11 +8086,14 @@ static int flat_name_store(flat_name_cache_t *cache, const dyn_struct_t *st,
   slot->st = st;
   if (clone_brand_env(brand, &slot->brand))
     return -2;
-  slot->items = *items;
-  slot->n = *n;
+  if (path_add(&cache->idx, st->id, brand)) {
+    free_brand_env(&slot->brand);
+    return -2;
+  }
+  path_find(&cache->idx, st->id, path_key(brand))->count = cache->n + 1u;
+  slot->names = *items;
   cache->n++;
-  *items = NULL;
-  *n = 0;
+  memset(items, 0, sizeof(*items));
   return 0;
 }
 
@@ -6527,9 +8115,8 @@ static int flat_struct_require(capnp_dyn_t *d, const dyn_struct_t *st,
 static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
                             const brand_env_t *brand, flat_name_cache_t *cache,
                             name_frame_t *stack) {
-  flat_nm_t *items = NULL;
-  flat_nm_t *tags = NULL;
-  uint32_t n = 0, cap = 0, nt = 0, tc = 0, i;
+  flat_nms_t items, tags;
+  uint32_t i;
   name_frame_t frame;
   name_frame_t *p;
   int rc = 0;
@@ -6545,16 +8132,17 @@ static int flat_names_build(capnp_dyn_t *d, const dyn_struct_t *st,
   frame.st = st;
   frame.brand = brand;
   frame.prev = stack;
+  memset(&items, 0, sizeof(items));
+  memset(&tags, 0, sizeof(tags));
 
-  rc = flat_open_names(d, st, &items, &n, &cap);
+  rc = flat_open_names(d, st, &items);
   for (i = 0; !rc && i < st->nfields; i++)
     rc = flat_add_field(d, st, brand, cache, &frame, &st->fields[i], &items,
-                        &n, &cap, &tags, &nt, &tc);
+                        &tags);
   if (!rc)
-    rc = flat_name_store(cache, st, brand, &items, &n);
-  if (items)
-    flat_nm_free(items, n);
-  flat_nm_free(tags, nt);
+    rc = flat_name_store(cache, st, brand, &items);
+  flat_nms_free(&items);
+  flat_nms_free(&tags);
   return rc;
 }
 
@@ -6569,20 +8157,19 @@ static int flat_note_field(capnp_dyn_t *d, flat_cyc_node_t *fr,
   frame.brand = &fr->brand;
   frame.prev = NULL;
   return flat_add_field(d, fr->st, &fr->brand, cache, &frame,
-                        &fr->st->fields[fr->i], &fr->names, &fr->nnames,
-                        &fr->namecap, &fr->tags, &fr->ntags, &fr->tagcap);
+                        &fr->st->fields[fr->i], &fr->names, &fr->tags);
 }
 
-static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
-                           const brand_env_t *root_brand) {
+static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
+                                const brand_env_t *root_brand) {
   flat_cyc_node_t *stack = NULL, *done = NULL, *queue = NULL;
   dep_span_t *spans = NULL;
   dyn_enum_t **edone = NULL;
   flat_name_cache_t ncache;
+  path_set_t dset, sset;
   uint32_t scap = 0, dcap = 0, qcap = 0, nfr = 0, ndone = 0, nq = 0;
   uint32_t nspan = 0, spancap = 0, nedone = 0, edcap = 0;
   uint32_t child_base = 0;
-  uint32_t binds_left = JSON_BIND_LIMIT;
   dyn_struct_t *hit = NULL;
   int json_value_annotated = 0;
   int walking_dep = 0;
@@ -6590,6 +8177,8 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   int rc = 0;
 
   memset(&ncache, 0, sizeof(ncache));
+  memset(&dset, 0, sizeof(dset));
+  memset(&sset, 0, sizeof(sset));
 
   if (!d || !root)
     return 0;
@@ -6693,7 +8282,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         free_brand_env(&item.brand);
         continue;
       }
-      if (!item.st || cyc_has(done, ndone, item.st, &item.brand)) {
+      if (!item.st || (item.st && path_has(&dset, item.st->id, &item.brand))) {
         free_brand_env(&item.brand);
         continue;
       }
@@ -6706,26 +8295,34 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
     }
     fr = &stack[nfr - 1];
     if (fr->state == 0) {
-      if (!fr->st || cyc_has(done, ndone, fr->st, &fr->brand)) {
+      if (!fr->st || path_has(&dset, fr->st->id, &fr->brand)) {
         free_brand_env(&fr->brand);
         memset(fr, 0, sizeof(*fr));
         nfr--;
         continue;
       }
-      if (nfr > 1 && cyc_has(stack, nfr - 1, fr->st, &fr->brand)) {
+      if (nfr > 1 && path_has(&sset, fr->st->id, &fr->brand)) {
         hit = fr->st;
         break;
       }
-      if (brand_spend(&fr->brand, &binds_left)) {
+      if (path_add(&sset, fr->st->id, &fr->brand)) {
+        rc = -2;
+        break;
+      }
+      if (brand_spend(&fr->brand, &bind_copies)) {
         flat_bind_err(d, fr->st);
+        rc = -1;
+        break;
+      }
+      if (fr->st->json_err) {
+        dyn_set_err(d, fr->st->json_err);
         rc = -1;
         break;
       }
       fr->i = 0;
       fr->state = 1;
       if (!fr->names_ready) {
-        int ar = flat_open_names(d, fr->st, &fr->names, &fr->nnames,
-                                 &fr->namecap);
+        int ar = flat_open_names(d, fr->st, &fr->names);
         fr->names_ready = 1;
         if (ar) {
           rc = ar;
@@ -6751,6 +8348,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
         brand_env_t edge;
         int immediate = 0, depend = 0;
         memset(&edge, 0, sizeof(edge));
+        if (f->json_err) {
+          dyn_set_err(d, f->json_err);
+          rc = -1;
+          break;
+        }
         if (f->json_flatten && !f->is_group) {
           int through = 0;
           dyn_struct_t *raw = flat_field_struct(d, f, &through);
@@ -6779,7 +8381,7 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           /* A struct already in the queue can belong to a later sibling.
            * handleByAnnotation still runs this nested copy first.
            * A finished handler is the only copy that is skipped. */
-          if (!cyc_has(done, ndone, sub, &edge)) {
+          if (!path_has(&dset, sub->id, &edge)) {
             if (cyc_grow(&queue, &qcap, nq + 1u)) {
               free_brand_env(&edge);
               rc = -2;
@@ -6802,12 +8404,12 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
           break;
         }
         if (immediate && sub) {
-          if (cyc_has(stack, nfr, sub, &edge)) {
+          if (path_has(&sset, sub->id, &edge)) {
             free_brand_env(&edge);
             hit = sub;
             break;
           }
-          if (!cyc_has(done, ndone, sub, &edge)) {
+          if (!path_has(&dset, sub->id, &edge)) {
             if (cyc_grow(&stack, &scap, nfr + 1u)) {
               free_brand_env(&edge);
               rc = -2;
@@ -6841,13 +8443,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
       if (pushed)
         continue;
       if (!flat_name_find(&ncache, fr->st, &fr->brand)) {
-        int sr = flat_name_store(&ncache, fr->st, &fr->brand, &fr->names,
-                                 &fr->nnames);
+        int sr = flat_name_store(&ncache, fr->st, &fr->brand, &fr->names);
         if (sr) {
           rc = sr;
           break;
         }
-        fr->namecap = 0;
       }
       {
         int nr = flat_struct_require(d, fr->st, &fr->brand, &ncache);
@@ -6861,10 +8461,12 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
        * The List(Value) dependency then reports the handler conflict. */
       if (fr->st && fr->st->id == JSON_VALUE_TYPE_ID && nfr > 1)
         json_value_annotated = 1;
-      if (cyc_grow(&done, &dcap, ndone + 1u)) {
+      if (cyc_grow(&done, &dcap, ndone + 1u) ||
+          path_add(&dset, fr->st->id, &fr->brand)) {
         rc = -2;
         break;
       }
+      path_del(&sset, fr->st->id, &fr->brand);
       done[ndone] = *fr;
       memset(fr, 0, sizeof(*fr));
       ndone++;
@@ -6873,6 +8475,11 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   }
   if (hit && !rc) {
     flat_cycle_err(d, hit);
+    rc = -1;
+  }
+  /* A type read of the struct on top spent the budget. */
+  if (rc && bind_copies == 0 && !bind_reported && nfr && stack[nfr - 1].st) {
+    flat_bind_err(d, stack[nfr - 1].st);
     rc = -1;
   }
   cyc_free_nodes(stack, nfr);
@@ -6884,6 +8491,32 @@ static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
   free(spans);
   free(edone);
   flat_name_cache_free(&ncache);
+  path_free(&dset);
+  path_free(&sset);
+  return rc;
+}
+
+/* Every type read and every handler of 1 walk spends from a budget of
+ * JSON_BIND_LIMIT plus 1 for each pointer word of the schema request. A type read
+ * that finds the budget spent fails the walk, and is reported against the
+ * root. */
+static int flat_json_cycle(capnp_dyn_t *d, dyn_struct_t *root,
+                           const brand_env_t *root_brand) {
+  uint64_t words;
+  int rc;
+  if (!d || !root)
+    return 0;
+  words = d->ptr_words;
+  if (words > UINT32_MAX - 1u - JSON_BIND_LIMIT)
+    words = UINT32_MAX - 1u - JSON_BIND_LIMIT;
+  bind_copies = JSON_BIND_LIMIT + (uint32_t)words;
+  bind_reported = 0;
+  rc = flat_json_cycle_walk(d, root, root_brand);
+  if (rc && bind_copies == 0 && !bind_reported) {
+    flat_bind_err(d, root);
+    rc = -1;
+  }
+  bind_copies = UINT32_MAX;
   return rc;
 }
 
@@ -6910,6 +8543,7 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   }
   *out = NULL;
   *len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   encode_oom = 0;
   encode_wire_err = CAPNP_OK;
@@ -6921,7 +8555,10 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   value_depth = dyn_max_depth;
   if (s->kind != CAPNP_PK_STRUCT && s->kind != CAPNP_PK_NULL)
     return CAPNP_ERR_KIND;
-  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
+  rc = resolve_root_type_name(d, type_name, &rt, &st);
+  if (rc == CAPNP_ERR_ALLOC)
+    return rc;
+  if (rc != CAPNP_OK) {
     if (!d->err[0]) {
       const char *why = reject_named(d, type_name);
       if (why)
@@ -6952,6 +8589,8 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   encode_no_caps = 0;
   if (encode_io_err || encode_cap_err) {
     free(b.data);
+    if (!encode_io_err)
+      dyn_set_err(d, NO_CAP_CONTEXT_ERR);
     return encode_io_err ? CAPNP_ERR_IO : CAPNP_ERR_KIND;
   }
   if (rc || !b.data || (encode_wire_err && !wire_err)) {
@@ -7308,7 +8947,409 @@ static int strtod_n(const char *s, size_t len, double *out) {
   return rc;
 }
 
-static int soft_error(void);
+/* `capnp convert` goes on after a recoverable kj error in a text or
+ * JSON value, using what kj substitutes or dropping the value, and fails
+ * the run at the end. With dec_recover unset such an error fails the
+ * decode. The first error of a decode keeps the description and the
+ * code location kj gives it, which `capnp` prints under the message. */
+static _Thread_local int dec_recover;
+static _Thread_local int dec_soft;
+static _Thread_local char dec_soft_desc[1024];
+static _Thread_local char dec_soft_loc[64];
+/* The text decode input, which ValueTranslator spans count from. */
+static _Thread_local const char *dec_text;
+
+static int soft_error(void) {
+  if (!dec_recover)
+    return -1;
+  dec_soft = 1;
+  return 0;
+}
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static int soft_fail(const char *loc, const char *fmt, ...) {
+  if (!dec_recover)
+    return -1;
+  if (!dec_soft) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(dec_soft_desc, sizeof(dec_soft_desc), fmt, ap);
+    va_end(ap);
+    snprintf(dec_soft_loc, sizeof(dec_soft_loc), "%s", loc);
+  }
+  dec_soft = 1;
+  return 0;
+}
+
+/* The first error of a decode that kj throws as a fatal exception, which
+ * `capnp convert` prints as "<location>: failed: <description>". */
+static _Thread_local char dec_fatal[1024];
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static void fatal_note(int json_line, const char *fmt, ...) {
+  va_list ap;
+  int n;
+  if (!dec_recover || dec_fatal[0])
+    return;
+  n = snprintf(dec_fatal, sizeof(dec_fatal),
+               "capnp/compat/json.c++:%d: failed: ", json_line);
+  if (n < 0 || (size_t)n >= sizeof(dec_fatal))
+    return;
+  va_start(ap, fmt);
+  vsnprintf(dec_fatal + n, sizeof(dec_fatal) - (size_t)n, fmt, ap);
+  va_end(ap);
+}
+
+/* Parser and Input in compat/json.c++, which read the whole message
+ * before JsonCodec decodes it. Only the checks that throw are kept, so a
+ * message this accepts can still fail in the decoder. */
+typedef struct {
+  const char *s;
+  size_t i, n;
+  size_t depth;
+} cxx_json_t;
+
+#define CXX_JSON_MAX_DEPTH 64
+
+static int cj_exhausted(const cxx_json_t *p) {
+  return p->i >= p->n || p->s[p->i] == '\0';
+}
+
+static int cj_next(cxx_json_t *p, char *c) {
+  if (cj_exhausted(p)) {
+    fatal_note(542, "expected !exhausted(); JSON message ends prematurely.");
+    return -1;
+  }
+  *c = p->s[p->i];
+  return 0;
+}
+
+static void cj_ws(cxx_json_t *p) {
+  while (!cj_exhausted(p) && (p->s[p->i] == ' ' || p->s[p->i] == '\n' ||
+                              p->s[p->i] == '\r' || p->s[p->i] == '\t'))
+    p->i++;
+}
+
+static int cj_consume_char(cxx_json_t *p, char want) {
+  char c;
+  if (cj_next(p, &c))
+    return -1;
+  if (c != want) {
+    fatal_note(566,
+               "expected current == expected [%c == %c]; Unexpected input in "
+               "JSON message.",
+               c, want);
+    return -1;
+  }
+  p->i++;
+  return 0;
+}
+
+static int cj_try(cxx_json_t *p, char want) {
+  if (cj_exhausted(p) || p->s[p->i] != want)
+    return 0;
+  p->i++;
+  return 1;
+}
+
+static int cj_consume_word(cxx_json_t *p, const char *word) {
+  size_t k = strlen(word);
+  if (p->n - p->i < k) {
+    fatal_note(572, "expected wrapped.size() >= expected.size() [%zu >= %zu]",
+               p->n - p->i, k);
+    return -1;
+  }
+  if (memcmp(p->s + p->i, word, k) != 0) {
+    fatal_note(575,
+               "expected prefix == expected [%.*s == %s]; Unexpected input in "
+               "JSON message.",
+               (int)k, p->s + p->i, word);
+    return -1;
+  }
+  p->i += k;
+  return 0;
+}
+
+static int cj_digits(cxx_json_t *p) {
+  while (!cj_exhausted(p) && p->s[p->i] >= '0' && p->s[p->i] <= '9')
+    p->i++;
+  return 0;
+}
+
+static int cj_number(cxx_json_t *p) {
+  cj_try(p, '-');
+  if (!cj_try(p, '0')) {
+    char c;
+    if (cj_next(p, &c))
+      return -1;
+    if (!(c >= '1' && c <= '9')) {
+      fatal_note(590, "expected predicate(current); Unexpected input in JSON "
+                      "message.");
+      return -1;
+    }
+    p->i++;
+    cj_digits(p);
+  }
+  if (cj_try(p, '.'))
+    cj_digits(p);
+  if (cj_try(p, 'e') || cj_try(p, 'E')) {
+    if (!cj_try(p, '+'))
+      cj_try(p, '-');
+    cj_digits(p);
+  }
+  return 0;
+}
+
+static int cj_string(cxx_json_t *p) {
+  char c;
+  if (cj_consume_char(p, '"'))
+    return -1;
+  do {
+    while (!cj_exhausted(p) && p->s[p->i] != '"' && p->s[p->i] != '\\')
+      p->i++;
+    if (cj_next(p, &c))
+      return -1;
+    if (c == '\\') {
+      p->i++;
+      if (cj_next(p, &c))
+        return -1;
+      if (strchr("\"\\/bfnrt", c) && c != '\0') {
+        p->i++;
+      } else if (c == 'u') {
+        size_t k;
+        p->i++;
+        if (p->n - p->i < 4) {
+          fatal_note(547, "expected numBytes <= wrapped.size() [4 <= %zu]; "
+                          "JSON message ends prematurely.",
+                     p->n - p->i);
+          return -1;
+        }
+        for (k = 0; k < 4; k++) {
+          char h = p->s[p->i + k];
+          if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') ||
+                (h >= 'A' && h <= 'F'))) {
+            fatal_note(830, "Invalid hex digit in unicode escape.; c = %c", h);
+            return -1;
+          }
+        }
+        p->i += 4;
+      } else {
+        fatal_note(774, "Invalid escape in JSON string.");
+        return -1;
+      }
+    }
+    if (cj_next(p, &c))
+      return -1;
+  } while (c != '"');
+  p->i++;
+  return 0;
+}
+
+static int cj_value(cxx_json_t *p);
+
+static int cj_container(cxx_json_t *p, char open, char close, int line) {
+  int expect_comma = 0;
+  char c;
+  if (cj_consume_char(p, open))
+    return -1;
+  if (++p->depth > CXX_JSON_MAX_DEPTH) {
+    fatal_note(line,
+               "expected ++nestingDepth <= maxNestingDepth [%zu <= %d]; JSON "
+               "message nested too deeply.",
+               p->depth, CXX_JSON_MAX_DEPTH);
+    return -1;
+  }
+  for (;;) {
+    cj_ws(p);
+    if (cj_next(p, &c))
+      return -1;
+    if (c == close)
+      break;
+    if (expect_comma) {
+      cj_ws(p);
+      if (cj_consume_char(p, ','))
+        return -1;
+      cj_ws(p);
+    }
+    if (open == '{') {
+      if (cj_string(p))
+        return -1;
+      cj_ws(p);
+      if (cj_consume_char(p, ':'))
+        return -1;
+      cj_ws(p);
+    }
+    if (cj_value(p))
+      return -1;
+    expect_comma = 1;
+  }
+  p->depth--;
+  p->i++;
+  return 0;
+}
+
+static int cj_value(cxx_json_t *p) {
+  char c;
+  int rc;
+  cj_ws(p);
+  if (cj_exhausted(p)) {
+    fatal_note(638,
+               "expected !input.exhausted(); JSON message ends prematurely.");
+    return -1;
+  }
+  c = p->s[p->i];
+  switch (c) {
+  case 'n':
+    rc = cj_consume_word(p, "null");
+    break;
+  case 'f':
+    rc = cj_consume_word(p, "false");
+    break;
+  case 't':
+    rc = cj_consume_word(p, "true");
+    break;
+  case '"':
+    rc = cj_string(p);
+    break;
+  case '[':
+    rc = cj_container(p, '[', ']', 671);
+    break;
+  case '{':
+    rc = cj_container(p, '{', '}', 706);
+    break;
+  default:
+    if (c == '-' || (c >= '0' && c <= '9')) {
+      rc = cj_number(p);
+    } else {
+      fatal_note(650, "Unexpected input in JSON message.");
+      rc = -1;
+    }
+    break;
+  }
+  if (rc == 0)
+    cj_ws(p);
+  return rc;
+}
+
+/* JsonCodec::decodeRaw: 0 when Parser accepts the message. */
+static int cxx_json_check(const char *s, size_t n) {
+  cxx_json_t p;
+  p.s = s;
+  p.i = 0;
+  p.n = n;
+  p.depth = 0;
+  if (cj_value(&p))
+    return -1;
+  if (!cj_exhausted(&p)) {
+    fatal_note(857, "expected parser.inputExhausted(); Input remains after "
+                    "parsing JSON.");
+    return -1;
+  }
+  return 0;
+}
+
+/* KJ_REQUIRE(byte(x) == x) in JsonCodec::decode. byte(x) of a double
+ * outside the byte range is undefined in C++; a release x86-64 build
+ * truncates to 32 bits, keeps the low byte, and gives 0 past that range,
+ * which is what the message shows. */
+static void fatal_byte(double x) {
+  char xs[40];
+  unsigned b = 0;
+  if (x > -2147483649.0 && x < 2147483648.0)
+    b = (unsigned)(int32_t)x & 0xffu;
+  fmt_f64(x, xs, sizeof(xs));
+  fatal_note(488,
+             "expected byte(x) == x [%u == %s]; Number in byte array is not "
+             "an integer in [0, 255]",
+             b, xs);
+}
+
+/* Line and columns as ThrowingErrorReporter (serialize-text.c++) counts
+ * them: the line is 1-based and a column counts from the newline before
+ * it, so it is 0-based on the first line only. */
+static void text_span_pos(size_t a, size_t b, unsigned *line, size_t *ca,
+                          size_t *cb) {
+  size_t i, line_start = 0;
+  *line = 1;
+  for (i = 0; dec_text && i < a; i++) {
+    if (dec_text[i] == '\n') {
+      ++*line;
+      line_start = i;
+    }
+  }
+  *ca = a - line_start;
+  *cb = b - line_start;
+}
+
+/* A ValueTranslator error over bytes [a, b) of the text input. */
+static int soft_text(size_t a, size_t b, const char *msg) {
+  char loc[48];
+  unsigned line;
+  size_t ca, cb;
+  if (!dec_recover)
+    return -1;
+  if (dec_soft || !dec_text) {
+    dec_soft = 1;
+    return 0;
+  }
+  text_span_pos(a, b, &line, &ca, &cb);
+  snprintf(loc, sizeof(loc), "(capnp text input):%u", line);
+  return soft_fail(loc, "%zu-%zu: %s", ca, cb, msg);
+}
+
+static int soft_text_node(const vnode_t *v, const char *msg) {
+  if (!dec_recover)
+    return -1;
+  if (!v || !v->src || !dec_text) {
+    dec_soft = 1;
+    return 0;
+  }
+  return soft_text((size_t)(v->src - dec_text),
+                   (size_t)(v->src - dec_text) + v->src_n, msg);
+}
+
+/* NUL-terminated copy of s[0..n), as kj::String holds it. NULL when
+ * memory runs out. */
+static char *kj_cstr(const char *s, size_t n, char *small, size_t cap) {
+  char *buf = small;
+  if (n >= cap) {
+    buf = (char *)malloc(n + 1);
+    if (!buf)
+      return NULL;
+  }
+  if (n)
+    memcpy(buf, s, n);
+  buf[n] = 0;
+  return buf;
+}
+
+/* kj::parseDouble failing on s (kj/string.c++). */
+static int soft_kj_double(const char *s, size_t n) {
+  char small[128];
+  char *buf, *endp = NULL;
+  int rc;
+  if (!dec_recover)
+    return -1;
+  if (n == 0)
+    return soft_fail("kj/string.c++:591",
+                     "expected s != nullptr [ != nullptr]; String does not "
+                     "contain valid number; s = ");
+  buf = kj_cstr(s, n, small, sizeof(small));
+  if (!buf)
+    return soft_error();
+  (void)strtod(buf, &endp);
+  rc = soft_fail("kj/string.c++:595",
+                 "expected endPtr == s.end() [%s == ]; String does not "
+                 "contain valid floating number; s = %s",
+                 endp ? endp : "", buf);
+  if (buf != small)
+    free(buf);
+  return rc;
+}
 
 static vnode_t *parse_json_num(scan_t *sc) {
   size_t start = sc->i;
@@ -7344,7 +9385,7 @@ static vnode_t *parse_json_num(scan_t *sc) {
   /* kj lexes an exponent without digits; `parseAs<double>` then
    * recovers with 0. */
   if (strtod_n(sc->s + start, len, &dv)) {
-    if (soft_error())
+    if (soft_kj_double(sc->s + start, len))
       return NULL;
     dv = 0;
   }
@@ -7570,9 +9611,21 @@ static int op_ends(const scan_t *sc) {
          strchr("!$%&*+-./:<=>?@^|~", sc->s[sc->i]) == NULL;
 }
 
+/* A backtick runs to the end of the line, and the lexer replaces a `\r`
+ * or `\n` line end with `\n`. Adjacent string literals concatenate. */
+static int text_string_start(int c) { return c == '"' || c == '`'; }
+
 static int parse_text_quoted_one(scan_t *sc, buf_t *b) {
   char q;
   tskip(sc);
+  if (sc->i < sc->n && sc->s[sc->i] == '`') {
+    sc->i++;
+    while (sc->i < sc->n && sc->s[sc->i] != '\r' && sc->s[sc->i] != '\n') {
+      if (buf_ch(b, sc->s[sc->i++]))
+        return -1;
+    }
+    return buf_ch(b, '\n') ? -1 : 0;
+  }
   if (sc->i >= sc->n || sc->s[sc->i] != '"')
     return -1;
   q = sc->s[sc->i++];
@@ -7657,6 +9710,40 @@ static int parse_text_quoted_one(scan_t *sc, buf_t *b) {
   return 0;
 }
 
+/* parse_text_quoted_one without the decoded bytes: the same position
+ * and result. A string with an escape takes the full parse. */
+static int text_skip_quoted(scan_t *sc) {
+  size_t i;
+  tskip(sc);
+  i = sc->i;
+  if (i < sc->n && sc->s[i] == '`') {
+    while (++i < sc->n && sc->s[i] != '\r' && sc->s[i] != '\n')
+      ;
+    sc->i = i;
+    return 0;
+  }
+  if (i >= sc->n || sc->s[i] != '"')
+    return -1;
+  for (i++; i < sc->n; i++) {
+    char c = sc->s[i];
+    if (c == '"') {
+      sc->i = i + 1;
+      return 0;
+    }
+    if (c == '\n')
+      return -1;
+    if (c == '\\') {
+      buf_t b;
+      int r;
+      memset(&b, 0, sizeof(b));
+      r = parse_text_quoted_one(sc, &b);
+      free(b.data);
+      return r;
+    }
+  }
+  return -1;
+}
+
 static vnode_t *parse_text_hex_binary(scan_t *sc) {
   buf_t b;
   vnode_t *v;
@@ -7717,6 +9804,13 @@ static vnode_t *parse_text_expr(scan_t *sc);
 
 #define TEXT_OPS "!$%&*+-./:<=>?@^|~"
 
+/* Bytes that tskip or text_item_end acts on. Any other byte only
+ * advances the scan. */
+static const unsigned char text_item_stop[256] = {
+    [' '] = 1, ['\n'] = 1, ['\r'] = 1, ['\t'] = 1, ['\v'] = 1, ['\f'] = 1,
+    [0xef] = 1, ['#'] = 1, ['"'] = 1, ['`'] = 1, ['('] = 1, ['['] = 1,
+    [')'] = 1, [']'] = 1, [','] = 1};
+
 /* Offset of the ',' or closing bracket that ends the list item at
  * sc->i, or sc->n. The input has lexed, so brackets balance and strings
  * end. */
@@ -7729,13 +9823,8 @@ static size_t text_item_end(const scan_t *sc) {
     if (t.i >= t.n)
       return t.n;
     c = (unsigned char)t.s[t.i];
-    if (c == '"') {
-      buf_t b;
-      int r;
-      memset(&b, 0, sizeof(b));
-      r = parse_text_quoted_one(&t, &b);
-      free(b.data);
-      if (r)
+    if (text_string_start(c)) {
+      if (text_skip_quoted(&t))
         return t.n;
       continue;
     }
@@ -7749,6 +9838,8 @@ static size_t text_item_end(const scan_t *sc) {
       return t.i;
     }
     t.i++;
+    while (t.i < t.n && !text_item_stop[(unsigned char)t.s[t.i]])
+      t.i++;
   }
 }
 
@@ -7756,9 +9847,48 @@ static size_t text_item_end(const scan_t *sc) {
  * ParseListItems does (compiler/parser.c++). An item that does not
  * parse, or is empty, becomes an unnamed VK_UNKNOWN after a recoverable
  * error. The lexer drops one trailing empty item. */
+/* Bytes from the first token of the item at sc->i to the end of its
+ * last token, as ParseListItems reports a parse error over them. */
+static void text_item_span(const scan_t *sc, size_t end, size_t *a,
+                           size_t *b) {
+  scan_t t = *sc;
+  t.n = end;
+  tskip(&t);
+  *a = *b = t.i;
+  for (;;) {
+    tskip(&t);
+    if (t.i >= t.n)
+      return;
+    if (text_string_start((unsigned char)t.s[t.i])) {
+      if (text_skip_quoted(&t)) {
+        *b = end;
+        return;
+      }
+    } else {
+      t.i++;
+    }
+    *b = t.i;
+  }
+}
+
+/* Offset just past the bracket that closes the one at @open. */
+static size_t text_group_close(const scan_t *sc, size_t open) {
+  scan_t t = *sc;
+  t.i = open + 1;
+  for (;;) {
+    size_t e = text_item_end(&t);
+    if (e >= t.n)
+      return t.n;
+    if (t.s[e] != ',')
+      return e + 1;
+    t.i = e + 1;
+  }
+}
+
 static vnode_t *parse_text_items(scan_t *sc, int tuple) {
   vnode_t *arr = new_vnode(tuple ? VK_OBJ : VK_LIST);
   int commas = 0;
+  size_t open = sc->i;
   if (!arr)
     return NULL;
   sc->i++; /* consume '(' or '[' */
@@ -7817,17 +9947,25 @@ static vnode_t *parse_text_items(scan_t *sc, int tuple) {
       return NULL;
     }
     if (!val || tpeek(&sub) != 0) {
+      size_t a, b;
+      int bad_rc;
       free_vnode(val);
       key_free(key);
       key = NULL;
-      if (soft_error() || !(val = new_vnode(VK_UNKNOWN))) {
+      text_item_span(sc, end, &a, &b);
+      if (sc->s != dec_text)
+        bad_rc = soft_error();
+      else if (a == b)
+        bad_rc = soft_text(open, text_group_close(sc, open),
+                           "Parse error: Empty list item.");
+      else
+        bad_rc = soft_text(a, b, "Parse error.");
+      if (bad_rc || !(val = new_vnode(VK_UNKNOWN))) {
         free_vnode(arr);
         return NULL;
       }
     }
     val->key = key;
-    if (key)
-      val->src = sc->s;
     if (push_vnode(arr, val)) {
       free_vnode(val);
       free_vnode(arr);
@@ -7939,13 +10077,8 @@ static int text_lexes(const char *s, size_t n) {
       break;
     }
     c = (unsigned char)s[sc.i];
-    if (c == '"') {
-      buf_t b;
-      int r;
-      memset(&b, 0, sizeof(b));
-      r = parse_text_quoted_one(&sc, &b);
-      free(b.data);
-      if (r)
+    if (text_string_start(c)) {
+      if (text_skip_quoted(&sc))
         break;
       continue;
     }
@@ -8047,7 +10180,7 @@ static vnode_t *parse_text_number(scan_t *sc, int neg) {
     /* kj lexes an exponent without digits; `parseAs<double>` then
      * recovers with 0, which a unary minus negates. */
     if (strtod_n(sc->s + start, len, &dv)) {
-      if (soft_error())
+      if (soft_kj_double(sc->s + start, len))
         return NULL;
       dv = 0;
     }
@@ -8095,9 +10228,34 @@ static vnode_t *parse_text_base(scan_t *sc);
 
 /* An expression with its suffixes. A member access or application can
  * only be resolved as an external constant, so it is VK_EXTERN. */
+static vnode_t *parse_text_expr_raw(scan_t *sc);
+
+/* Each value keeps the bytes it was parsed from. A negative number keeps
+ * those after the minus, as the compiler parser locates it. */
 static vnode_t *parse_text_expr(scan_t *sc) {
+  size_t start;
+  vnode_t *v;
+  tskip(sc);
+  start = sc->i;
+  v = parse_text_expr_raw(sc);
+  if (v && sc->s && sc->i >= start) {
+    if (!v->ident && start < sc->i && sc->s[start] == '-' &&
+        (v->kind == VK_INT || v->kind == VK_UINT || v->kind == VK_FLOAT)) {
+      scan_t t = *sc;
+      t.i = start + 1;
+      tskip(&t);
+      start = t.i;
+    }
+    v->src = sc->s + start;
+    v->src_n = sc->i - start;
+  }
+  return v;
+}
+
+static vnode_t *parse_text_expr_raw(scan_t *sc) {
   vnode_t *v = parse_text_base(sc);
   while (v) {
+    size_t at = sc->i;
     int c = tpeek(sc);
     if (c == '.' && text_dot(sc)) {
       char id[128];
@@ -8112,6 +10270,7 @@ static vnode_t *parse_text_expr(scan_t *sc) {
       v = params ? new_vnode(VK_EXTERN) : NULL;
       free_vnode(params);
     } else {
+      sc->i = at;
       break;
     }
   }
@@ -8150,16 +10309,19 @@ static vnode_t *parse_text_base(scan_t *sc) {
       sc->s[sc->i + 2] == '"') {
     return parse_text_hex_binary(sc);
   }
-  if (c == '"') {
+  if (text_string_start(c)) {
     buf_t b;
     vnode_t *v;
+    size_t last_end = sc->i;
     memset(&b, 0, sizeof(b));
-    while (tpeek(sc) == '"') {
+    while (text_string_start(tpeek(sc))) {
       if (parse_text_quoted_one(sc, &b)) {
         free(b.data);
         return NULL;
       }
+      last_end = sc->i;
     }
+    sc->i = last_end;
     if (!b.data)
       b.data = (char *)calloc(1, 1);
     if (!b.data)
@@ -8198,7 +10360,7 @@ static vnode_t *parse_text_base(scan_t *sc) {
     if (parse_text_ident(sc, id, sizeof(id)))
       return NULL;
     if ((strcmp(id, "import") == 0 || strcmp(id, "embed") == 0) &&
-        tpeek(sc) == '"') {
+        text_string_start(tpeek(sc))) {
       buf_t b;
       int r;
       memset(&b, 0, sizeof(b));
@@ -8244,58 +10406,6 @@ static vnode_t *parse_text_base(scan_t *sc) {
 }
 /* --- Builder from AST (vnode_t) --- */
 
-/* `capnp convert` goes on after a recoverable kj error in a text or
- * JSON value, using what kj substitutes or dropping the value, and fails
- * the run at the end. With dec_recover unset such an error fails the
- * decode. */
-static _Thread_local int dec_recover;
-static _Thread_local int dec_soft;
-
-static int soft_error(void) {
-  if (!dec_recover)
-    return -1;
-  dec_soft = 1;
-  return 0;
-}
-
-static int parse_str_i64(const char *s, size_t n, int64_t min_v, int64_t max_v,
-                         int64_t *out) {
-  char *endp = NULL;
-  const char *p = s;
-  int base = 10;
-  long long v;
-  if (!s || n == 0 || memchr(s, 0, n) != NULL)
-    return -1;
-  if (*p == '-')
-    p++;
-  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-    base = 16;
-  errno = 0;
-  v = strtoll(s, &endp, base);
-  if (endp != s + n || errno == ERANGE || v < min_v || v > max_v)
-    return -1;
-  *out = (int64_t)v;
-  return 0;
-}
-
-static int parse_str_u64(const char *s, size_t n, uint64_t max_v,
-                         uint64_t *out) {
-  char *endp = NULL;
-  const char *p = s;
-  int base = 10;
-  unsigned long long v;
-  if (!s || n == 0 || s[0] == '-' || memchr(s, 0, n) != NULL)
-    return -1;
-  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-    base = 16;
-  errno = 0;
-  v = strtoull(s, &endp, base);
-  if (endp != s + n || errno == ERANGE || v > max_v)
-    return -1;
-  *out = (uint64_t)v;
-  return 0;
-}
-
 static int parse_str_f64(const char *s, size_t n, double *out) {
   char *endp = NULL;
   double v;
@@ -8311,48 +10421,116 @@ static int parse_str_f64(const char *s, size_t n, double *out) {
 
 /* JsonCodec reaches an integer field with a double that passed its
  * range check, then casts it. 2^63 and 2^64 pass that check and are
- * outside int64 and uint64, so the C++ cast has no defined result and the
- * output follows the CPU: x86-64 gives INT64_MIN and 0, s390x and other
- * saturating CPUs give INT64_MAX and UINT64_MAX. These helpers return
- * the same values without casting a double out of range. */
-#if defined(__x86_64__) || defined(_M_X64)
-#define DYN_F2I_SATURATES 0
-#else
-#define DYN_F2I_SATURATES 1
-#endif
+ * outside int64 and uint64, so the C++ cast has no defined result. These
+ * helpers return what a release build of capnp 1.6.1 gives on x86-64 on
+ * every CPU, without casting a double out of range. CVTTSD2SI returns
+ * the integer indefinite value, INT64_MIN or INT32_MIN, for NaN and for
+ * a value out of range (Intel SDM volume 2A). */
 
-/* d is in [-2^63, 2^63]. */
-static int64_t f2i64_host(double d) {
+/* static_cast<int64_t>(double) for d in [-2^63, 2^63]: CVTTSD2SI. */
+static int64_t f2i64_x86(double d) {
   if (d >= 9223372036854775808.0)
-    return DYN_F2I_SATURATES ? INT64_MAX : INT64_MIN;
+    return INT64_MIN;
   return (int64_t)d;
 }
 
-/* d is in [0, 2^64]. */
-static uint64_t f2u64_host(double d) {
+/* static_cast<uint64_t>(double) for d in [0, 2^64]. x86-64 compilers
+ * convert d - 2^63 with CVTTSD2SI from 2^63 up and flip bit 63, so 2^64
+ * reads as the indefinite value with bit 63 flipped, 0. */
+static uint64_t f2u64_x86(double d) {
   if (d >= 18446744073709551616.0)
-    return DYN_F2I_SATURATES ? UINT64_MAX : 0;
+    return 0;
   if (d >= 9223372036854775808.0)
     return (uint64_t)(d - 9223372036854775808.0) + ((uint64_t)1 << 63);
   return (uint64_t)d;
 }
 
-/* static_cast<uint16_t>(double), for any double. x86-64 truncates to a
- * 32-bit integer, which reads as INT32_MIN when out of range. Saturating
- * CPUs clamp to the unsigned 32-bit range, with NaN as 0. Both keep the
- * low 16 bits. */
-static uint16_t f2u16_host(double d) {
-#if DYN_F2I_SATURATES
-  if (!(d >= 0.0))
-    return 0;
-  if (d >= 4294967296.0)
-    return UINT16_MAX;
-  return (uint16_t)(uint32_t)d;
-#else
+/* static_cast<uint16_t>(double), for any double. x86-64 compilers
+ * truncate to a 32-bit integer with CVTTSD2SI, which reads INT32_MIN out
+ * of range, and keep the low 16 bits, so NaN and every double outside
+ * (-2^31 - 1, 2^31) give 0. */
+static uint16_t f2u16_x86(double d) {
   if (!(d > -2147483649.0 && d < 2147483648.0))
     return 0;
   return (uint16_t)(uint32_t)(int32_t)d;
-#endif
+}
+
+/* checkRoundTripFromFloat (capnp/dynamic.c++) failing a bound. */
+static int soft_float_range(double value, const char *op, const char *bound,
+                            double limit, const char *line) {
+  char loc[40], vs[40], ls[40];
+  if (!dec_recover)
+    return -1;
+  fmt_f64(value, vs, sizeof(vs));
+  fmt_f64(limit, ls, sizeof(ls));
+  snprintf(loc, sizeof(loc), "capnp/dynamic.c++:%s", line);
+  return soft_fail(loc,
+                   "expected value %s U(%s) [%s %s %s]; Value out-of-range "
+                   "for requested type.; value = %s",
+                   op, bound, vs, op, ls, vs);
+}
+
+/* checkRoundTripFromFloat failing its round trip. */
+static int soft_float_trunc(double result, double value) {
+  char rs[40], vs[40];
+  if (!dec_recover)
+    return -1;
+  fmt_f64(result, rs, sizeof(rs));
+  fmt_f64(value, vs, sizeof(vs));
+  return soft_fail("capnp/dynamic.c++:1759",
+                   "expected U(result) == value [%s == %s]; Value "
+                   "out-of-range for requested type.; value = %s",
+                   rs, vs, vs);
+}
+
+/* kj parseSigned or parseUnsigned (kj/string.c++) on a JSON string.
+ * 0 when it parses, 1 after a recoverable error with *out 0, -1 when the
+ * decode fails. */
+static int kj_parse_int(const vnode_t *v, int is_signed, uint64_t *out) {
+  char small[128];
+  char *buf, *endp = NULL;
+  const char *p;
+  int base, rc = 0, range, ok = 0;
+  unsigned long long u = 0;
+  *out = 0;
+  if (v->slen == 0 || !v->str)
+    return soft_fail(is_signed ? "kj/string.c++:39" : "kj/string.c++:61",
+                     "expected s != nullptr [ != nullptr]; String does not "
+                     "contain valid number; s = ");
+  buf = kj_cstr(v->str, v->slen, small, sizeof(small));
+  if (!buf)
+    return -1;
+  p = buf[0] == '-' ? buf + 1 : buf;
+  base = p[0] == '0' && (p[1] == 'x' || p[1] == 'X') ? 16 : 10;
+  errno = 0;
+  if (is_signed)
+    u = (unsigned long long)strtoll(buf, &endp, base);
+  else
+    u = strtoull(buf, &endp, base);
+  range = errno == ERANGE;
+  if (endp != buf + v->slen)
+    rc = soft_fail(is_signed ? "kj/string.c++:43" : "kj/string.c++:65",
+                   "expected endPtr == s.end() [%s == ]; String does not "
+                   "contain valid number; s = %s",
+                   endp ? endp : "", buf);
+  else if (range)
+    rc = soft_fail(is_signed ? "kj/string.c++:44" : "kj/string.c++:66",
+                   "expected errno != ERANGE [%d != %d]; Value out-of-range; "
+                   "s = %s",
+                   ERANGE, ERANGE, buf);
+  else if (!is_signed && buf[0] == '-')
+    rc = soft_fail("kj/string.c++:69",
+                   "expected s[0] != '-' [- != -]; Value out-of-range; s = %s",
+                   buf);
+  else
+    ok = 1;
+  if (ok)
+    *out = (uint64_t)u;
+  if (buf != small)
+    free(buf);
+  if (ok)
+    return 0;
+  return rc ? -1 : 1;
 }
 
 static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
@@ -8398,11 +10576,11 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
   if (v->kind == VK_INT && v->ival < 0) {
     if (!is_signed) {
       *out_bits = 0;
-      return soft_error();
+      return soft_text_node(v, "Integer value out of range.");
     }
     if (v->ival < smin) {
       *out_bits = (uint64_t)smin;
-      return soft_error();
+      return soft_text_node(v, "Integer value out of range.");
     }
     *out_bits = (uint64_t)v->ival;
     return 0;
@@ -8411,68 +10589,83 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
     uint64_t u = v->kind == VK_INT ? (uint64_t)v->ival : v->uval;
     uint64_t max = is_signed ? (uint64_t)smax : umax;
     *out_bits = u > max ? max : u;
-    return u > max ? soft_error() : 0;
+    return u > max ? soft_text_node(v, "Integer value out of range.") : 0;
   }
   /* JSON numbers are doubles, converted by checkRoundTripFromFloat:
    * clamped to the range, then truncated, then checked for a round trip. */
   if (json && v->kind == VK_FLOAT) {
     double d = v->fval;
-    if (is_signed) {
-      int64_t iv;
-      if (!(d >= (double)smin)) {
-        *out_bits = (uint64_t)smin;
-        return soft_error();
-      }
-      if (!(d <= (double)smax)) {
-        *out_bits = (uint64_t)smax;
-        return soft_error();
-      }
-      iv = f2i64_host(d);
-      *out_bits = (uint64_t)iv;
-      return (double)iv == d ? 0 : soft_error();
-    } else {
-      uint64_t uv;
-      if (!(d >= 0.0)) {
-        *out_bits = 0;
-        return soft_error();
-      }
-      if (!(d <= (double)umax)) {
-        *out_bits = umax;
-        return soft_error();
-      }
-      uv = f2u64_host(d);
-      *out_bits = uv;
-      return (double)uv == d ? 0 : soft_error();
+    double lo = is_signed ? (double)smin : 0.0;
+    double hi = is_signed ? (double)smax : (double)umax;
+    double back;
+    if (!(d >= lo)) {
+      *out_bits = is_signed ? (uint64_t)smin : 0;
+      return soft_float_range(d, ">=", "MIN", lo, "1752");
     }
+    if (!(d <= hi)) {
+      *out_bits = is_signed ? (uint64_t)smax : umax;
+      return soft_float_range(d, "<=", "MAX", hi, "1755");
+    }
+    if (is_signed) {
+      int64_t iv = f2i64_x86(d);
+      *out_bits = (uint64_t)iv;
+      back = (double)iv;
+    } else {
+      uint64_t uv = f2u64_x86(d);
+      *out_bits = uv;
+      back = (double)uv;
+    }
+    if (back == d)
+      return 0;
+    return soft_float_trunc(back, d);
   }
   /* Strings go through kj parseAs<int64_t> or parseAs<uint64_t>, which
    * read a bad number as 0, and then wrap to the field's width. */
   if (json && v->kind == VK_STR) {
-    if (is_signed) {
-      int64_t iv = 0;
-      if (parse_str_i64(v->str, v->slen, INT64_MIN, INT64_MAX, &iv)) {
-        *out_bits = 0;
-        return soft_error();
-      }
-      *out_bits = (uint64_t)iv;
-      return iv < smin || iv > smax ? soft_error() : 0;
-    } else {
-      uint64_t uv = 0;
-      if (parse_str_u64(v->str, v->slen, UINT64_MAX, &uv)) {
-        *out_bits = 0;
-        return soft_error();
-      }
-      *out_bits = uv;
-      return uv > umax ? soft_error() : 0;
+    uint64_t raw = 0;
+    int prc = kj_parse_int(v, is_signed, &raw);
+    if (prc) {
+      *out_bits = 0;
+      return prc < 0 ? -1 : 0;
     }
+    *out_bits = raw;
+    if (is_signed) {
+      int64_t iv = (int64_t)raw;
+      int64_t wrapped;
+      if (iv >= smin && iv <= smax)
+        return 0;
+      wrapped = which == TY_I8    ? (int64_t)(int8_t)(uint8_t)raw
+                : which == TY_I16 ? (int64_t)(int16_t)(uint16_t)raw
+                                  : (int64_t)(int32_t)(uint32_t)raw;
+      return soft_fail("capnp/dynamic.c++:1739",
+                       "expected U(result) == value [%lld == %lld]; Value "
+                       "out-of-range for requested type.; value = %lld",
+                       (long long)wrapped, (long long)iv, (long long)iv);
+    }
+    if (raw <= umax)
+      return 0;
+    return soft_fail("capnp/dynamic.c++:1739",
+                     "expected U(result) == value [%llu == %llu]; Value "
+                     "out-of-range for requested type.; value = %llu",
+                     (unsigned long long)(raw & umax),
+                     (unsigned long long)raw, (unsigned long long)raw);
   }
+  if (json)
+    fatal_note(is_signed ? 446 : 459, "Expected integer value");
   return -1;
 }
 
 /* An element of a JSON byte array, which JsonCodec checks with
- * KJ_REQUIRE(byte(x) == x) and cannot recover from. */
+ * KJ_REQUIRE(byte(x) == x) and cannot recover from. JsonCodec reads
+ * every element with getNumber(), and a release build reads 0 from an
+ * element that is not a number, because no other JsonValue member
+ * shares that data word. */
 static int json_byte(const vnode_t *v, uint64_t *out) {
-  if (v->kind != VK_FLOAT || !(v->fval >= 0.0 && v->fval <= 255.0) ||
+  if (v->kind != VK_FLOAT) {
+    *out = 0;
+    return 0;
+  }
+  if (!(v->fval >= 0.0 && v->fval <= 255.0) ||
       v->fval != (double)(int)v->fval)
     return -1;
   *out = (uint64_t)v->fval;
@@ -8493,10 +10686,12 @@ static int vnode_to_float(const vnode_t *v, uint16_t which, int json,
   } else if (json && v->kind == VK_STR) {
     if (parse_str_f64(v->str, v->slen, &dv)) {
       dv = 0.0;
-      if (soft_error())
+      if (soft_kj_double(v->str, v->slen))
         return -1;
     }
   } else {
+    if (json)
+      fatal_note(471, "Expected float value");
     return -1;
   }
   if (which == TY_F32) {
@@ -8523,7 +10718,7 @@ static int vnode_to_enum(capnp_dyn_t *d, uint64_t enum_id,
   if (json) {
     if (v->kind == VK_FLOAT) {
       /* static_cast<uint16_t> of the double. */
-      *out_ord = f2u16_host(v->fval);
+      *out_ord = f2u16_x86(v->fval);
       return 0;
     }
     if (v->kind == VK_STR) {
@@ -8535,6 +10730,11 @@ static int vnode_to_enum(capnp_dyn_t *d, uint64_t enum_id,
         }
       }
     }
+    fatal_note(1375,
+               "expected nameToValue.find(input.getString()) != nullptr; "
+               "invalid enum value; input.getString() = %.*s",
+               v->kind == VK_STR ? (int)v->slen : 0,
+               v->kind == VK_STR && v->str ? v->str : "");
     return -1;
   }
   if (v->kind == VK_IDENT) {
@@ -8960,6 +11160,59 @@ static int text_verdict(capnp_dyn_t *d, uint16_t which, uint16_t list_depth,
   return TV_SKIP;
 }
 
+/* ValueTranslator::makeTypeName: a named type is its display name
+ * after the scope prefix. */
+static void text_type_name(const capnp_dyn_t *d, uint16_t which,
+                           uint16_t list_depth, uint64_t type_id, char *buf,
+                           size_t n) {
+  static const char *const prim[] = {
+      "Void",   "Bool",   "Int8",   "Int16",   "Int32",   "Int64", "UInt8",
+      "UInt16", "UInt32", "UInt64", "Float32", "Float64", "Text",  "Data"};
+  const char *base = "AnyPointer";
+  size_t len = 0;
+  uint16_t k;
+  if (which <= TY_DATA) {
+    base = prim[which];
+  } else if (which == TY_ENUM || which == TY_STRUCT || which == TY_IFACE) {
+    uint32_t i, cnt = d && d->nodes_list.kind == CAPNP_PK_LIST
+                          ? capnp_list_len(&d->nodes_list)
+                          : 0;
+    base = "";
+    for (i = 0; i < cnt; i++) {
+      capnp_ptr_t node;
+      const char *full, *shortn;
+      if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK ||
+          capnp_get_u64(&node, 0, 0) != type_id)
+        continue;
+      name_parts(&node, &full, &shortn);
+      base = shortn;
+      break;
+    }
+  }
+  buf[0] = 0;
+  for (k = 0; k < list_depth && len + 6 < n; k++)
+    len += (size_t)snprintf(buf + len, n - len, "List(");
+  if (len < n)
+    len += (size_t)snprintf(buf + len, n - len, "%s", base);
+  for (k = 0; k < list_depth && len < n; k++)
+    len += (size_t)snprintf(buf + len, n - len, ")");
+}
+
+/* The recoverable error for a text value text_verdict skips. */
+static int text_skip(const capnp_dyn_t *d, uint16_t which,
+                     uint16_t list_depth, uint64_t type_id, const vnode_t *v) {
+  char name[200], msg[240];
+  if (!dec_recover)
+    return -1;
+  if (v->kind == VK_UNKNOWN)
+    return soft_error();
+  if (v->kind == VK_INT && v->neg_big)
+    return soft_text_node(v, "Integer is too big to be negative.");
+  text_type_name(d, which, list_depth, type_id, name, sizeof(name));
+  snprintf(msg, sizeof(msg), "Type mismatch; expected %s.", name);
+  return soft_text_node(v, msg);
+}
+
 /* For a text list element: 1 to fill it, 0 to leave it default after a
  * recoverable error, -1 to fail. JSON elements are always filled. */
 static int text_elem(capnp_dyn_t *d, const rtype_t *rt, const vnode_t *kv,
@@ -8971,7 +11224,7 @@ static int text_elem(capnp_dyn_t *d, const rtype_t *rt, const vnode_t *kv,
   if (tv == TV_FATAL)
     return -1;
   if (tv == TV_SKIP)
-    return soft_error() ? -1 : 0;
+    return text_skip(d, rt->which, rt->list_depth, rt->type_id, kv) ? -1 : 0;
   return 1;
 }
 
@@ -8985,7 +11238,9 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
   if (depth > value_depth || !v)
     return -1;
   /* JsonCodec reads a non-array as an empty list, recoverably. */
-  if (v->kind != VK_LIST && (!json || soft_error()))
+  if (v->kind != VK_LIST &&
+      (!json ||
+       soft_fail("capnp/compat/json.c++:501", "Expected list value")))
     return -1;
   n = v->kind == VK_LIST ? v->count : 0;
   if (elem_rt->list_depth > 0) {
@@ -9021,6 +11276,8 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
     for (i = 0; i < n; i++) {
       int use = text_elem(d, elem_rt, v->kids[i], json);
       if (use < 0 || (use && v->kids[i]->kind != VK_BOOL)) {
+        if (json)
+          fatal_note(433, "Expected boolean value");
         dyn_note_bad(d, v->kids[i]);
         free(items);
         return -1;
@@ -9154,6 +11411,8 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
     for (i = 0; i < n; i++) {
       int use = text_elem(d, elem_rt, v->kids[i], json);
       if (use < 0 || (use && v->kids[i]->kind != VK_STR)) {
+        if (json)
+          fatal_note(478, "Expected text value");
         dyn_note_bad(d, v->kids[i]);
         free(texts);
         free(lens);
@@ -9199,6 +11458,7 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
         for (j = 0; j < bn; j++) {
           uint64_t bval = 0;
           if (json_byte(kv->kids[j], &bval)) {
+            fatal_byte(kv->kids[j]->fval);
             dyn_note_bad(d, kv->kids[j]);
             free(bytes);
             return -1;
@@ -9210,6 +11470,8 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
         if (rc)
           return -1;
       } else {
+        if (json)
+          fatal_note(494, "Expected data value");
         dyn_note_bad(d, kv);
         return -1;
       }
@@ -9717,6 +11979,8 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
     break;
   case TY_BOOL:
     if (v->kind != VK_BOOL) {
+      if (json)
+        fatal_note(433, "Expected boolean value");
       rc = -1;
       value_bad = 1;
     } else
@@ -9759,6 +12023,8 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
   }
   case TY_TEXT:
     if (v->kind != VK_STR) {
+      if (json)
+        fatal_note(478, "Expected text value");
       rc = -1;
       value_bad = 1;
     } else {
@@ -9775,6 +12041,22 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
         rc = capnp_builder_adopt_data(
             body, st->dwords, (uint16_t)f->offset,
             (const uint8_t *)(v->str ? v->str : ""), v->slen);
+    } else if (f->json_data_mode && v->kind != VK_STR) {
+      /* Base64Handler and HexHandler call JsonValue::getString() without a
+       * type check. A release build reads the array or object pointer as
+       * Text, fails recoverably, and decodes "". Other values have a null
+       * pointer and decode "" silently. */
+      if ((v->kind == VK_LIST || v->kind == VK_OBJ) &&
+          soft_fail("capnp/layout.c++:2468",
+                    "expected ref->listRef.elementSize() == "
+                    "ElementSize::BYTE [(can't stringify) == (can't "
+                    "stringify)]; Schema mismatch: Message contains list "
+                    "pointer of non-bytes where text was expected.")) {
+        rc = -1;
+        value_bad = 1;
+      } else
+        rc = capnp_builder_adopt_data(body, st->dwords, (uint16_t)f->offset,
+                                      (const uint8_t *)"", 0);
     } else if (f->json_data_mode == 1) {
       uint8_t *raw = NULL;
       size_t rlen = 0;
@@ -9805,6 +12087,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
       for (i = 0; i < bn && rc == 0; i++) {
         uint64_t bval = 0;
         if (json_byte(v->kids[i], &bval)) {
+          fatal_byte(v->kids[i]->fval);
           dyn_note_bad(d, v->kids[i]);
           rc = -1;
           value_bad = 1;
@@ -9817,6 +12100,7 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
                                     bytes, bn);
       free(bytes);
     } else {
+      fatal_note(494, "Expected data value");
       rc = -1;
       value_bad = 1;
       if (v->kind == VK_STR)
@@ -9861,8 +12145,15 @@ static int build_field_from_vnode(capnp_dyn_t *d, const dyn_struct_t *st,
   }
   default:
     rc = -1;
-    if (json)
+    if (json) {
+      if (ft.which == TY_ANY)
+        fatal_note(522, "don't know how to JSON-decode AnyPointer; please "
+                        "register a JsonCodec::Handler for this");
+      else if (ft.which == TY_IFACE)
+        fatal_note(519, "don't know how to JSON-decode capabilities; please "
+                        "register a JsonCodec::Handler for this");
       value_bad = 1;
+    }
     break;
   }
   free_rtype(&ft);
@@ -9924,6 +12215,80 @@ static int mark_union_seen(union_seen_set_t *us, const capnp_bptr_t *body,
   return 0;
 }
 
+/* Claim frames that matched a key during 1 field entry. The flattened
+ * graph is acyclic by the time a value is decoded, so a match does not
+ * depend on the path above the frame. */
+typedef struct {
+  uint64_t id;
+  const void *brand, *key, *disc, *udecl;
+} claim_hit_t;
+
+typedef struct {
+  claim_hit_t *s;
+  uint32_t cap;
+  uint32_t n;
+} claim_memo_t;
+
+static uint32_t claim_hash(const claim_hit_t *h) {
+  uint64_t x =
+      brand_mix(h->id ^ capnp_hash_seed(), (uint64_t)(uintptr_t)h->brand);
+  x = brand_mix(x, (uint64_t)(uintptr_t)h->key);
+  x = brand_mix(x, (uint64_t)(uintptr_t)h->disc);
+  x = brand_mix(x, (uint64_t)(uintptr_t)h->udecl);
+  x ^= x >> 33;
+  x *= 0xc4ceb9fe1a85ec53ull;
+  x ^= x >> 29;
+  return (uint32_t)x;
+}
+
+static int claim_hit_eq(const claim_hit_t *a, const claim_hit_t *b) {
+  return a->id == b->id && a->brand == b->brand && a->key == b->key &&
+         a->disc == b->disc && a->udecl == b->udecl;
+}
+
+static int claim_memo_has(const claim_memo_t *m, const claim_hit_t *h) {
+  uint32_t i;
+  if (!m || !m->cap)
+    return 0;
+  for (i = claim_hash(h) & (m->cap - 1u); m->s[i].key;
+       i = (i + 1u) & (m->cap - 1u)) {
+    if (claim_hit_eq(&m->s[i], h))
+      return 1;
+  }
+  return 0;
+}
+
+static void claim_memo_put(claim_hit_t *s, uint32_t cap, const claim_hit_t *h) {
+  uint32_t i;
+  for (i = claim_hash(h) & (cap - 1u); s[i].key; i = (i + 1u) & (cap - 1u))
+    ;
+  s[i] = *h;
+}
+
+/* A failed insert only loses the shortcut. */
+static void claim_memo_add(claim_memo_t *m, const claim_hit_t *h) {
+  if (!m || !h->key || claim_memo_has(m, h))
+    return;
+  if ((m->n + 1u) * 2u > m->cap) {
+    uint32_t ncap = m->cap ? m->cap * 2u : 16u, j;
+    claim_hit_t *ns;
+    if (m->cap > UINT32_MAX / 4u)
+      return;
+    ns = (claim_hit_t *)calloc(ncap, sizeof(*ns));
+    if (!ns)
+      return;
+    for (j = 0; j < m->cap; j++) {
+      if (m->s[j].key)
+        claim_memo_put(ns, ncap, &m->s[j]);
+    }
+    free(m->s);
+    m->s = ns;
+    m->cap = ncap;
+  }
+  claim_memo_put(m->s, m->cap, h);
+  m->n++;
+}
+
 typedef struct flat_claim_fr {
   const dyn_struct_t *st;
   const disc_opts_t *disc_override;
@@ -9935,14 +12300,14 @@ typedef struct flat_claim_fr {
   int state;
 } flat_claim_fr_t;
 
-static int claim_path_has(const flat_claim_fr_t *frs, uint32_t n, uint64_t id,
-                          const brand_env_t *brand) {
-  uint32_t i;
-  for (i = 0; i < n; i++) {
-    if (frs[i].st && frs[i].st->id == id && brand_same(&frs[i].brand, brand))
-      return 1;
-  }
-  return 0;
+static claim_hit_t claim_hit_of(const flat_claim_fr_t *fr) {
+  claim_hit_t h;
+  h.id = fr->st ? fr->st->id : 0;
+  h.brand = path_key(&fr->brand);
+  h.key = fr->key;
+  h.disc = fr->disc_override;
+  h.udecl = fr->union_decl_name;
+  return h;
 }
 
 static int claim_grow(flat_claim_fr_t **frs, uint32_t *cap) {
@@ -9978,8 +12343,15 @@ static const disc_opts_t *flat_disc_src(const dyn_struct_t *st,
 
 /* 1 means the walk is finished. 0 means the parent frame resumes. */
 static int flat_claim_leave(flat_claim_fr_t *frs, uint32_t *nfr, uint32_t *nseen,
-                            int *child_ok, int ok, int *result) {
+                            path_set_t *ps, claim_memo_t *memo, int *child_ok,
+                            int ok, int *result) {
   if (*nfr > 0) {
+    if (ok && frs[*nfr - 1].st) {
+      claim_hit_t h = claim_hit_of(&frs[*nfr - 1]);
+      claim_memo_add(memo, &h);
+    }
+    if (frs[*nfr - 1].st)
+      path_del(ps, frs[*nfr - 1].st->id, &frs[*nfr - 1].brand);
     free_brand_env(&frs[*nfr - 1].brand);
     (*nfr)--;
   }
@@ -10005,8 +12377,9 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
                                   const disc_opts_t *disc_override,
                                   const char *union_decl_name, const char *key,
                                   int *needs_union_tag, const brand_env_t *brand,
-                                  int depth) {
+                                  int depth, claim_memo_t *memo) {
   flat_claim_fr_t *frs;
+  path_set_t ps;
   uint32_t cap, nfr, nseen;
   int child_ok, result;
 
@@ -10016,6 +12389,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
   frs = (flat_claim_fr_t *)calloc(cap, sizeof(*frs));
   if (!frs)
     return 0;
+  memset(&ps, 0, sizeof(ps));
   if (clone_brand_env(brand, &frs[0].brand)) {
     free(frs);
     return 0;
@@ -10037,7 +12411,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       if (child_ok) {
         if (fr->in_union && nfr == 1 && needs_union_tag)
           *needs_union_tag = 1;
-        if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+        if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
           break;
         continue;
       }
@@ -10045,7 +12419,19 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       fr->state = 1;
     }
     if (fr->state == 0) {
-      if (!fr->st || claim_path_has(frs, nseen, fr->st->id, &fr->brand)) {
+      /* The first frame still reads its fields, which may report that the
+       * key needs the union tag. */
+      if (nfr > 1 && fr->st) {
+        claim_hit_t h = claim_hit_of(fr);
+        if (claim_memo_has(memo, &h)) {
+          free_brand_env(&fr->brand);
+          nfr--;
+          child_ok = 1;
+          frs[nfr - 1].state = 2;
+          continue;
+        }
+      }
+      if (!fr->st || path_has(&ps, fr->st->id, &fr->brand)) {
         free_brand_env(&fr->brand);
         nfr--;
         child_ok = 0;
@@ -10053,6 +12439,12 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
           break;
         frs[nfr - 1].state = 2;
         continue;
+      }
+      if (path_add(&ps, fr->st->id, &fr->brand)) {
+        claim_release(frs, nfr);
+        free(frs);
+        path_free(&ps);
+        return 0;
       }
       nseen++;
       src = flat_disc_src(fr->st, fr->disc_override);
@@ -10062,14 +12454,14 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         else if (fr->union_decl_name && fr->union_decl_name[0])
           tag_name = fr->union_decl_name;
         if (tag_name && strcmp(fr->key, tag_name) == 0) {
-          if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+          if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
             break;
           continue;
         }
         if (src->has_value_name && strcmp(fr->key, src->value_name) == 0) {
           if (nfr == 1 && needs_union_tag)
             *needs_union_tag = 1;
-          if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+          if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
             break;
           continue;
         }
@@ -10108,11 +12500,12 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
             }
           }
           if (sub_st && have_brand &&
-              !claim_path_has(frs, nseen, sub_st->id, &sub_brand)) {
+              !path_has(&ps, sub_st->id, &sub_brand)) {
             if (nfr >= cap && claim_grow(&frs, &cap)) {
               free_brand_env(&sub_brand);
               claim_release(frs, nfr);
               free(frs);
+              path_free(&ps);
               return 0;
             }
             fr = &frs[nfr - 1];
@@ -10132,7 +12525,7 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
         }
       } else if (!(in_union && src && src->present && src->has_value_name) &&
                  strcmp(fr->key, f->json_name) == 0) {
-        if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 1, &result))
+        if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 1, &result))
           break;
         break;
       }
@@ -10142,12 +12535,13 @@ static int schema_claims_flat_key(capnp_dyn_t *d, const dyn_struct_t *st,
       break;
     fr = &frs[nfr - 1];
     if (fr->state == 1 && fr->i >= fr->st->nfields) {
-      if (flat_claim_leave(frs, &nfr, &nseen, &child_ok, 0, &result))
+      if (flat_claim_leave(frs, &nfr, &nseen, &ps, memo, &child_ok, 0, &result))
         break;
     }
   }
   claim_release(frs, nfr);
   free(frs);
+  path_free(&ps);
   return result;
 }
 
@@ -10243,6 +12637,7 @@ static int decode_json_field_entry(
     const char *key, const vnode_t *val, const capnp_bptr_t *body,
     union_seen_set_t *unions_seen, int depth) {
   flat_held_t *held = NULL;
+  claim_memo_t memo;
   dyn_struct_t view;
   capnp_bptr_t slot;
   uint32_t i;
@@ -10250,6 +12645,7 @@ static int decode_json_field_entry(
   const char *tag_name;
   int result;
 
+  memset(&memo, 0, sizeof(memo));
 decode_field_again:
   tag_name = NULL;
   if (depth > value_depth) {
@@ -10271,6 +12667,7 @@ decode_field_again:
   /* 1. Check if `key` is the union discriminator tag */
   if (tag_name && strcmp(key, tag_name) == 0) {
     if (val->kind != VK_STR) {
+      fatal_note(1284, "expected value.isString(); Expected string value.");
       dyn_note_bad(d, val);
       dyn_err_bad_json(d, key);
       result = -1;
@@ -10360,7 +12757,7 @@ decode_field_again:
       dyn_struct_t *g = find_struct_id(d, f->group_id);
       int needs_tag = 0;
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
-                                      &needs_tag, env, depth + 1)) {
+                                      &needs_tag, env, depth + 1, &memo)) {
         /* A flattened group adds 0 steps. It stays in the parent JSON object. */
         view = group_view(g, st);
         st = &view;
@@ -10379,7 +12776,7 @@ decode_field_again:
       }
       cs = find_struct_id(d, ft.type_id);
       if (cs && schema_claims_flat_key(d, cs, NULL, NULL, sub_key, &needs_tag,
-                                       &ft.brand, depth + 1)) {
+                                       &ft.brand, depth + 1, &memo)) {
         capnp_bptr_t child;
         if (ensure_flattened_struct_slot(st, f, cs, body, &child)) {
           free_rtype(&ft);
@@ -10419,7 +12816,7 @@ decode_field_again:
     if (f->is_group) {
       dyn_struct_t *g = find_struct_id(d, f->group_id);
       if (g && schema_claims_flat_key(d, g, &f->sub_disc, f->name, sub_key,
-                                      NULL, env, depth + 1))
+                                      NULL, env, depth + 1, &memo))
         claims = 1;
     } else {
       rtype_t ft;
@@ -10427,7 +12824,7 @@ decode_field_again:
         dyn_struct_t *cs = find_struct_id(d, ft.type_id);
         if (cs &&
             schema_claims_flat_key(d, cs, NULL, NULL, sub_key, NULL, &ft.brand,
-                                   depth + 1))
+                                   depth + 1, &memo))
           claims = 1;
         free_rtype(&ft);
       }
@@ -10508,6 +12905,7 @@ decode_field_again:
   result = 1;
 decode_field_out:
   free_flat_held(held);
+  free(memo.s);
   return result;
 }
 
@@ -10516,7 +12914,7 @@ static void dyn_err_no_field(capnp_dyn_t *d, const vnode_t *kv,
   size_t i, line_start = 0, a, b, at, n;
   if (!d)
     return;
-  if (!kv || !kv->key || !kv->src || !key) {
+  if (!kv || !kv->key || !dec_text || !key) {
     dyn_err_text(d, "unknown field", key ? key : "", key ? strlen(key) : 0);
     return;
   }
@@ -10531,7 +12929,7 @@ static void dyn_err_no_field(capnp_dyn_t *d, const vnode_t *kv,
   }
   n = strlen(key);
   for (i = 0; i < at; i++) {
-    if (kv->src[i] == '\n')
+    if (dec_text[i] == '\n')
       line_start = i;
   }
   a = at - line_start;
@@ -10559,12 +12957,14 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
       if (tv == TV_FATAL)
         return -1;
       if (tv == TV_SKIP)
-        return soft_error();
+        return text_skip(d, TY_STRUCT, 0, st->id, v);
       return build_field_from_vnode(d, st, &st->fields[0], env, v, body, 0,
                                     depth + 1);
     }
-    if (json)
+    if (json) {
+      fatal_note(1127, "expected input.isObject()");
       dyn_note_bad(d, v);
+    }
     return -1;
   }
 
@@ -10579,7 +12979,20 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
       const dyn_field_t *f;
       f = find_field(st, key);
       if (!f) {
-        if (soft_error()) {
+        int rc;
+        uint32_t at = 0xffffffffu;
+        if (kv->key)
+          memcpy(&at, kv->key - 4, 4);
+        if (!kv->key) {
+          rc = soft_text_node(kv, "Missing field name.");
+        } else if (at != 0xffffffffu) {
+          char msg[200];
+          snprintf(msg, sizeof(msg), "Struct has no field named '%s'.", key);
+          rc = soft_text(at, at + strlen(key), msg);
+        } else {
+          rc = soft_error();
+        }
+        if (rc) {
           dyn_err_no_field(d, kv, key);
           return -1;
         }
@@ -10594,8 +13007,11 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
           return -1;
         tv = text_verdict(d, ft.which, ft.list_depth, ft.type_id, &ft.brand,
                           kv);
+        if (tv == TV_SKIP &&
+            text_skip(d, ft.which, ft.list_depth, ft.type_id, kv))
+          tv = TV_FATAL;
         free_rtype(&ft);
-        if (tv == TV_FATAL || (tv == TV_SKIP && soft_error())) {
+        if (tv == TV_FATAL) {
           if (!d->err[0])
             dyn_err_text(d, "bad value", key, strlen(key));
           return -1;
@@ -10692,11 +13108,15 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *out_len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   d->bad_src = NULL;
   d->bad_n = 0;
   value_depth = dyn_max_depth;
-  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
+  rc = resolve_root_type_name(d, type_name, &rt, &st);
+  if (rc == CAPNP_ERR_ALLOC)
+    return rc;
+  if (rc != CAPNP_OK) {
     if (!d->err[0]) {
       char extra[512];
       const char *why = reject_named(d, type_name);
@@ -10737,7 +13157,10 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
     }
     root_v = parse_text_expr(&sc);
     if (!root_v || sc.fatal || tpeek(&sc) != 0 ||
-        (root_v->kind != VK_OBJ && soft_error())) {
+        (root_v->kind != VK_OBJ &&
+         soft_fail("capnp/serialize-text.c++:134",
+                   "expected expression.isTuple(); Input does not contain "
+                   "a struct."))) {
       dyn_err_scan(d, "text", &sc);
       free_vnode(root_v);
       free_rtype(&rt);
@@ -10784,7 +13207,11 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
 int capnp_dyn_decode_text(capnp_dyn_t *d, const char *type_name,
                           const char *text, size_t len, uint8_t **out,
                           size_t *out_len) {
-  return decode_root_impl(d, type_name, text, len, 0, out, out_len);
+  int rc;
+  dec_text = text;
+  rc = decode_root_impl(d, type_name, text, len, 0, out, out_len);
+  dec_text = NULL;
+  return rc;
 }
 
 int capnp_dyn_decode_json(capnp_dyn_t *d, const char *type_name,
@@ -10799,8 +13226,18 @@ int capnp_dyn_decode_json_recover(capnp_dyn_t *d, const char *type_name,
   int rc;
   dec_recover = 1;
   dec_soft = 0;
+  dec_soft_desc[0] = 0;
+  dec_soft_loc[0] = 0;
+  dec_fatal[0] = 0;
+  dec_text = NULL;
+  if (cxx_json_check(text, len)) {
+    dec_recover = 0;
+    dyn_set_err(d, "json: the input is not valid JSON");
+    return CAPNP_ERR_ARG;
+  }
   rc = decode_root_impl(d, type_name, text, len, 1, out, out_len);
   dec_recover = 0;
+  dec_text = NULL;
   if (soft)
     *soft = dec_soft;
   return rc;
@@ -10812,12 +13249,53 @@ int capnp_dyn_decode_text_recover(capnp_dyn_t *d, const char *type_name,
   int rc;
   dec_recover = 1;
   dec_soft = 0;
+  dec_soft_desc[0] = 0;
+  dec_soft_loc[0] = 0;
+  dec_fatal[0] = 0;
+  dec_text = text;
   rc = decode_root_impl(d, type_name, text, len, 0, out, out_len);
   dec_recover = 0;
+  dec_text = NULL;
   if (soft)
     *soft = dec_soft;
   return rc;
 }
+int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
+                             size_t n) {
+  capnp_ptr_t root, files, file;
+  uint64_t file_id;
+  uint32_t i, cnt;
+  if (!d || !name)
+    return 1;
+  dyn_call_begin(d);
+  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
+      capnp_getp(&root, 1, &files) != CAPNP_OK ||
+      files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
+      capnp_list_get_struct(&files, 0, &file) != CAPNP_OK ||
+      file.kind != CAPNP_PK_STRUCT)
+    return 1;
+  file_id = capnp_get_u64(&file, 0, 0);
+  cnt = d->nodes_list.kind == CAPNP_PK_LIST ? capnp_list_len(&d->nodes_list)
+                                            : 0;
+  for (i = 0; i < cnt; i++) {
+    capnp_ptr_t node;
+    const char *full, *shortn;
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK ||
+        capnp_get_u64(&node, 16, 0) != file_id)
+      continue;
+    name_parts(&node, &full, &shortn);
+    if (strlen(shortn) == n && memcmp(shortn, name, n) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+const char *capnp_dyn_soft_desc(void) { return dec_soft_desc; }
+
+const char *capnp_dyn_soft_loc(void) { return dec_soft_loc; }
+
+const char *capnp_dyn_fatal_desc(void) { return dec_fatal; }
+
 /* --- capnp eval implementation --- */
 
 enum { EV_BITS = 1, EV_PTR = 2, EV_TEXT_SLICE = 3, EV_DATA_SLICE = 4 };
@@ -10834,37 +13312,6 @@ typedef struct {
 static void free_ev(ev_t *ev) {
   if (ev)
     free_rtype(&ev->rt);
-}
-
-static int find_schema_node_by_name(capnp_dyn_t *d, const char *name,
-                                    uint16_t which, capnp_ptr_t *node) {
-  uint32_t i, n = capnp_list_len(&d->nodes_list);
-  int short_hit = 0;
-  capnp_ptr_t by_short;
-  memset(&by_short, 0, sizeof(by_short));
-  /* A scoped name such as H.c matches only its own node. A bare name
-   * matches a nested node only when no node has that scoped name. */
-  for (i = 0; i < n; i++) {
-    const char *full, *shortn;
-    capnp_ptr_t cand;
-    if (capnp_list_getp(&d->nodes_list, i, &cand) != CAPNP_OK)
-      continue;
-    if (schema_u16(&cand, 12) != which)
-      continue;
-    name_parts(&cand, &full, &shortn);
-    if (strcmp(full, name) == 0) {
-      *node = cand;
-      return CAPNP_OK;
-    }
-    if (!short_hit && strcmp(shortn, name) == 0) {
-      by_short = cand;
-      short_hit = 1;
-    }
-  }
-  if (!short_hit)
-    return CAPNP_ERR_KIND;
-  *node = by_short;
-  return CAPNP_OK;
 }
 
 static int ev_from_value(capnp_dyn_t *d, const capnp_ptr_t *value,
@@ -11152,97 +13599,278 @@ static int read_ident_eval(const char **pp, char *out, size_t n) {
   return 0;
 }
 
+/* The `capnp eval` message for the last failed path, or "". */
+static _Thread_local char eval_msg[512];
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+static int eval_fail(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(eval_msg, sizeof(eval_msg), fmt, ap);
+  va_end(ap);
+  return CAPNP_ERR_KIND;
+}
+
+#define EVAL_MAX_PARTS 64
+#define EVAL_MAX_SUBS 16
+
+typedef struct {
+  char name[160];
+  uint64_t subs[EVAL_MAX_SUBS];
+  int nsubs;
+} eval_part_t;
+
+/* kj::parse::integer: 0x hex, octal after a leading 0, or decimal, each
+ * read modulo 2^64. */
+static int eval_integer(const char **pp, uint64_t *out) {
+  const char *p = *pp;
+  uint64_t v = 0;
+  if (p[0] == '0' && p[1] == 'x') {
+    p += 2;
+    if (!isxdigit((unsigned char)*p))
+      return -1;
+    while (isxdigit((unsigned char)*p)) {
+      int c = *p++;
+      v = v * 16u + (uint64_t)(isdigit(c) ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+  } else if (p[0] == '0') {
+    p++;
+    while (*p >= '0' && *p <= '7')
+      v = v * 8u + (uint64_t)(*p++ - '0');
+  } else if (*p >= '1' && *p <= '9') {
+    while (isdigit((unsigned char)*p))
+      v = v * 10u + (uint64_t)(*p++ - '0');
+  } else {
+    return -1;
+  }
+  *out = v;
+  *pp = p;
+  return 0;
+}
+
+/* The path grammar of CompilerMain::evalConst (compiler/capnp.c++). */
+static int eval_parse(const char *p, eval_part_t *parts, int *nparts) {
+  int n = 0;
+  while (*p) {
+    eval_part_t *pt;
+    if (n == EVAL_MAX_PARTS)
+      return -1;
+    pt = &parts[n++];
+    pt->nsubs = 0;
+    if (read_ident_eval(&p, pt->name, sizeof(pt->name)))
+      return -1;
+    while (*p == '[') {
+      p++;
+      if (pt->nsubs == EVAL_MAX_SUBS || eval_integer(&p, &pt->subs[pt->nsubs]))
+        return -1;
+      pt->nsubs++;
+      if (*p++ != ']')
+        return -1;
+    }
+    if (*p == '.') {
+      p++;
+      if (!*p)
+        return -1;
+    } else if (*p) {
+      return -1;
+    }
+  }
+  *nparts = n;
+  return 0;
+}
+
+static int eval_node(capnp_dyn_t *d, uint64_t id, capnp_ptr_t *node) {
+  uint32_t i, n = capnp_list_len(&d->nodes_list);
+  for (i = 0; i < n; i++) {
+    if (capnp_list_get_struct(&d->nodes_list, i, node) == CAPNP_OK &&
+        node->kind == CAPNP_PK_STRUCT && capnp_get_u64(node, 0, 0) == id)
+      return 0;
+  }
+  return -1;
+}
+
+/* Compiler::lookup of a nested node by name. */
+static int eval_child(capnp_dyn_t *d, uint64_t scope, const char *name,
+                      uint64_t *child) {
+  capnp_ptr_t node, nested;
+  uint32_t i, n;
+  if (eval_node(d, scope, &node) ||
+      capnp_getp(&node, 1, &nested) != CAPNP_OK ||
+      nested.kind != CAPNP_PK_LIST)
+    return -1;
+  n = capnp_list_len(&nested);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t nn;
+    const char *nm = NULL;
+    size_t nl = 0;
+    if (capnp_list_get_struct(&nested, i, &nn) != CAPNP_OK ||
+        capnp_get_text(&nn, 0, &nm, &nl) != CAPNP_OK)
+      continue;
+    if (strlen(name) == nl && memcmp(nm, name, nl) == 0) {
+      *child = capnp_get_u64(&nn, 0, 0);
+      return 0;
+    }
+  }
+  return -1;
+}
+
+static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
+  capnp_ptr_t root, files, file;
+  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
+      capnp_getp(&root, 1, &files) != CAPNP_OK ||
+      files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
+      capnp_list_get_struct(&files, 0, &file) != CAPNP_OK ||
+      file.kind != CAPNP_PK_STRUCT)
+    return -1;
+  *id = capnp_get_u64(&file, 0, 0);
+  return 0;
+}
+
+static int ev_is_struct(const ev_t *ev) {
+  return ev->kind == EV_PTR && ev->rt.list_depth == 0 &&
+         ev->rt.which == TY_STRUCT;
+}
+
+static void eval_subs_text(char *buf, size_t n, const eval_part_t *pt,
+                           int upto) {
+  int k;
+  size_t used = 0;
+  buf[0] = 0;
+  for (k = 0; k < upto && used < n; k++) {
+    int w = snprintf(buf + used, n - used, "%s%llu", k ? "][" : "",
+                     (unsigned long long)pt->subs[k]);
+    if (w < 0)
+      break;
+    used += (size_t)w;
+  }
+}
+
 static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
-  const char *p = expr;
-  char prefix[160];
-  char ident[160];
-  capnp_ptr_t node, value, type;
-  dyn_struct_t *st = NULL;
-  int found = 0;
+  eval_part_t *parts;
+  int nparts = 0, pos = 0, stopped = 0, rc = CAPNP_ERR_KIND;
+  uint64_t scope;
+  capnp_ptr_t node;
+  const char *full, *shortn;
 
   memset(ev, 0, sizeof(*ev));
-  if (read_ident_eval(&p, prefix, sizeof(prefix)))
-    return CAPNP_ERR_KIND;
-
-  /* Longest prefix matching a CONST or STRUCT node */
-  for (;;) {
-    if (find_schema_node_by_name(d, prefix, ND_CONST, &node) == CAPNP_OK) {
-      found = ND_CONST;
-    } else if ((st = find_struct_by_simple_name(d, prefix)) != NULL) {
-      found = ND_STRUCT;
+  eval_msg[0] = 0;
+  parts = (eval_part_t *)malloc(sizeof(eval_part_t) * EVAL_MAX_PARTS);
+  if (!parts)
+    return CAPNP_ERR_ALLOC;
+  if (eval_parse(expr, parts, &nparts)) {
+    rc = eval_fail("invalid syntax");
+    goto out;
+  }
+  if (eval_file_id(d, &scope))
+    goto out;
+  for (; pos < nparts; pos++) {
+    uint64_t child;
+    if (eval_child(d, scope, parts[pos].name, &child))
+      break;
+    scope = child;
+    if (parts[pos].nsubs > 0) {
+      stopped = 1;
+      break;
     }
-    if (*p == '.') {
-      const char *save = p;
-      char next_id[160];
-      char trial[320];
-      p++;
-      if (read_ident_eval(&p, next_id, sizeof(next_id)) == 0 &&
-          strlen(prefix) + 1 + strlen(next_id) < sizeof(prefix)) {
-        snprintf(trial, sizeof(trial), "%s.%s", prefix, next_id);
-        if (find_schema_node_by_name(d, trial, ND_CONST, &node) == CAPNP_OK ||
-            find_struct_by_simple_name(d, trial) != NULL) {
-          memcpy(prefix, trial, strlen(trial) + 1);
-          continue;
-        }
-      }
-      p = save;
-    }
+  }
+  if (eval_node(d, scope, &node))
+    goto out;
+  name_parts(&node, &full, &shortn);
+  switch (schema_u16(&node, 12)) {
+  case ND_CONST: {
+    capnp_ptr_t value, type;
+    if (capnp_getp(&node, 4, &value) != CAPNP_OK ||
+        capnp_getp(&node, 3, &type) != CAPNP_OK ||
+        ev_from_value(d, &value, &type, NULL, ev))
+      goto out;
     break;
   }
-
-  if (found == ND_CONST) {
-    if (capnp_getp(&node, 4, &value) != CAPNP_OK ||
-        capnp_getp(&node, 3, &type) != CAPNP_OK)
-      return CAPNP_ERR_KIND;
-    if (ev_from_value(d, &value, &type, NULL, ev))
-      return CAPNP_ERR_KIND;
-  } else if (found == ND_STRUCT && st) {
-    if (*p != '.')
-      return CAPNP_ERR_KIND;
+  case ND_STRUCT:
+    if (pos == nparts) {
+      rc = eval_fail("'%s' cannot be evaluated.", shortn);
+      goto out;
+    }
     ev->kind = EV_PTR;
     ev->rt.which = TY_STRUCT;
-    ev->rt.type_id = st->id;
-    memset(&ev->ptr, 0, sizeof(ev->ptr));
-  } else {
-    return CAPNP_ERR_KIND;
+    ev->rt.type_id = capnp_get_u64(&node, 0, 0);
+    break;
+  default:
+    if (stopped)
+      rc = eval_fail("'%s' is not a list.", shortn);
+    else if (pos != nparts)
+      rc = eval_fail("'%s' is not defined.", parts[pos].name);
+    else
+      rc = eval_fail("'%s' cannot be evaluated.", shortn);
+    goto out;
   }
 
-  while (*p) {
-    if (*p == '.') {
-      p++;
-      if (read_ident_eval(&p, ident, sizeof(ident))) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
+  for (; pos < nparts; pos++) {
+    const eval_part_t *pt = &parts[pos];
+    int k;
+    if (!stopped) {
+      if (!ev_is_struct(ev)) {
+        rc = eval_fail("'%s' is not a struct.", parts[pos - 1].name);
+        goto out_ev;
       }
-      if (ev_step_field(d, ev, ident)) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
+      {
+        dyn_struct_t *st = find_struct_id(d, ev->rt.type_id);
+        dyn_field_t *f = find_field(st, pt->name);
+        uint16_t active = 0xffff;
+        capnp_ptr_t sn;
+        if (!f) {
+          rc = eval_fail("'%s' has no member '%s'.", parts[pos - 1].name,
+                         pt->name);
+          goto out_ev;
+        }
+        if (f->disc != 0xffff && st->disc_count) {
+          struct_which(&ev->ptr, st, &active);
+          if (f->disc != active && eval_node(d, st->id, &sn) == 0) {
+            const char *disp = node_text(&sn, 0);
+            rc = eval_fail("capnp/dynamic.c++:141: failed: expected "
+                           "isSetInUnion(field); Tried to get() a union member "
+                           "which is not currently initialized.; "
+                           "field.getProto().getName() = %s; "
+                           "schema.getProto().getDisplayName() = %s",
+                           pt->name, disp ? disp : "");
+            goto out_ev;
+          }
+        }
       }
-    } else if (*p == '[') {
-      char *end = NULL;
-      unsigned long idx;
-      p++;
-      if (!isdigit((unsigned char)*p)) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-      idx = strtoul(p, &end, 10);
-      if (end == p || *end != ']') {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-      p = end + 1;
-      if (ev_step_index(ev, (uint32_t)idx)) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-    } else {
-      free_ev(ev);
-      return CAPNP_ERR_KIND;
+      if (ev_step_field(d, ev, pt->name))
+        goto out_ev;
     }
+    for (k = 0; k < pt->nsubs; k++) {
+      char subs[EVAL_MAX_SUBS * 24];
+      uint32_t len;
+      if (ev->kind != EV_PTR || ev->rt.list_depth == 0) {
+        eval_subs_text(subs, sizeof(subs), pt, k);
+        rc = k > 0 ? eval_fail("'%s[%s]' is not a list.", pt->name, subs)
+                   : eval_fail("'%s' is not a list.", pt->name);
+        goto out_ev;
+      }
+      len = ev->ptr.kind == CAPNP_PK_LIST ? capnp_list_len(&ev->ptr) : 0;
+      if (pt->subs[k] >= len) {
+        eval_subs_text(subs, sizeof(subs), pt, k + 1);
+        rc = eval_fail("'%s[%s]' is out-of-bounds.", pt->name, subs);
+        goto out_ev;
+      }
+      if (ev_step_index(ev, (uint32_t)pt->subs[k]))
+        goto out_ev;
+    }
+    stopped = 0;
   }
+  free(parts);
   return CAPNP_OK;
+out_ev:
+  free_ev(ev);
+out:
+  free(parts);
+  return rc;
 }
+
+const char *capnp_dyn_eval_msg(void) { return eval_msg; }
 
 static int format_ev(capnp_dyn_t *d, const ev_t *ev, int json, int pretty,
                      char **out, size_t *len) {
@@ -11256,12 +13884,14 @@ static int format_ev(capnp_dyn_t *d, const ev_t *ev, int json, int pretty,
     int multi = 0;
     dyn_struct_t *st;
     if (ev->kind != EV_PTR || ev->rt.list_depth != 0 ||
-        ev->rt.which != TY_STRUCT)
+        ev->rt.which != TY_STRUCT) {
+      dyn_set_err(d, CAPNP_DYN_EVAL_NOT_STRUCT);
       return CAPNP_ERR_KIND;
+    }
     st = find_struct_id(d, ev->rt.type_id);
     if (!st)
       return CAPNP_ERR_KIND;
-    /* JSON decode and encode stop at JSON_BIND_LIMIT before they write.
+    /* JSON decode and encode stop on the walk budget before they write.
      * eval -ojson uses that same walk. 20 nested Twice values would
      * otherwise copy each larger brand. */
     {
@@ -11377,6 +14007,7 @@ int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   prev_drop = drop_json_ann;
   if (json)
@@ -11409,12 +14040,14 @@ int capnp_dyn_eval_struct(capnp_dyn_t *d, const char *expr, uint8_t **out,
     return CAPNP_ERR_ARG;
   *out = NULL;
   *out_len = 0;
+  dyn_call_begin(d);
   dyn_set_err(d, "");
   value_depth = dyn_max_depth;
   rc = resolve_eval_expr(d, expr, &ev);
   if (rc)
     return rc;
   if (ev.kind != EV_PTR || ev.rt.list_depth != 0 || ev.rt.which != TY_STRUCT) {
+    dyn_set_err(d, CAPNP_DYN_EVAL_NOT_STRUCT);
     free_ev(&ev);
     return CAPNP_ERR_KIND;
   }

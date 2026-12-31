@@ -672,6 +672,26 @@ static void test_frame_segment_limit(void) {
   }
 }
 
+/* Words that a 32-bit size_t times 8, plus the 8 byte table, wraps to
+ * 0 or 8 bytes. Each is refused before the body is read. */
+static void test_frame_size_overflow(void) {
+  static const uint32_t cases[] = {0x1FFFFFFFu, 0x20000000u, 0xFFFFFFFFu};
+  size_t i;
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    uint8_t head[8], buf[64];
+    size_t n = 0;
+    int sv[2], rc;
+    capnp_store_le32(head, 0);
+    capnp_store_le32(head + 4, cases[i]);
+    check(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "overflow socketpair");
+    check(capnp_write_all(sv[0], head, 8) == CAPNP_OK, "overflow header");
+    close(sv[0]);
+    rc = capnp_read_frame(sv[1], buf, sizeof(buf), &n);
+    check(rc == CAPNP_ERR_BOUNDS, "oversized frame refused");
+    close(sv[1]);
+  }
+}
+
 /* C++ RPC refuses a frame of more than 8388608 words, counting the
  * segment table, before it reads the body. A one-segment frame of
  * 8388607 words is in range, so the reader waits for the body and here
@@ -1162,6 +1182,12 @@ static void *sigpipe_writer(void *arg) {
     close(fd);
     g_writer_writes++;
   }
+  /* When the waiter takes a process SIGPIPE during a write, the write
+   * puts one back on this thread, as capnp_transport.c describes. ASan
+   * unblocks SIGPIPE while a thread exits, and the disposition here is
+   * SIG_DFL, so a signal left pending on this thread kills the test.
+   * Every process SIGPIPE has been taken before g_writer_stop is set. */
+  drain_sigpipe();
   return NULL;
 }
 
@@ -1466,6 +1492,10 @@ static const vscenario_t vat_diffs[] = {
      {{VF_ABORT, 0, 0, 0, 0, 2, 0, 0}}, 1, 99, 0, 0, 0},
     {"Abort carrying a remote exception of type unimplemented",
      {{VF_ABORT, 0, 0, 0, 1, 3, 0, 0}}, 1, 99, 0, 0, 0},
+    {"Abort of type 4",
+     {{VF_ABORT, 0, 0, 0, 0, 4, 0, 0}}, 1, 99, 0, 0, 0},
+    {"Abort carrying a remote exception of type 65535",
+     {{VF_ABORT, 0, 0, 0, 1, 65535, 0, 0}}, 1, 99, 0, 0, 0},
     {"Release of an unknown export",
      {{VF_RELEASE, 99, 0, 0, 0, 0, 1, 0}}, 1, 99, 0, 0, 0},
     {"Release beyond the reference count",
@@ -2421,12 +2451,15 @@ static int vat_diff(uint16_t port, uint16_t noboot_port) {
   return failed != 0;
 }
 
-/* What capnp-C++ 1.4.0 answered in vat-diff, so this vat is checked
+/* What capnp-C++ 1.6.1 answered in vat-diff, so this vat is checked
  * against it with no C++ peer running. */
 static const struct {
   const char *name;
   const char *cpp;
 } vat_recorded[] = {
+    {"Abort of type 4", "abort: remote exception: gone"},
+    {"Abort carrying a remote exception of type 65535",
+     "abort: remote exception: gone"},
     {"Provide", "unimplemented 10 | return 1 results 42"},
     {"Accept", "unimplemented 11 | return 1 results 42"},
     {"Join", "unimplemented 12 | return 1 results 42"},
@@ -2603,6 +2636,7 @@ int main(int argc, char **argv) {
   test_ipv4_literal();
   test_frame_little_endian();
   test_frame_segment_limit();
+  test_frame_size_overflow();
   test_frame_alloc_limit();
   test_link_framing_aborts();
   test_link_pointer_aborts();

@@ -27,18 +27,76 @@ sys.stdout.buffer.write(b"".join(struct.pack("<Q", x) for x in w))
 EOF
 }
 
+# The cases in CASTS cast a JSON number outside the target type, which
+# C++ leaves to the CPU. capnp-eval gives the x86-64 results everywhere,
+# and CASTS holds them as recorded from capnp 1.6.1 on x86-64: name,
+# format, status and output in hex. Where the reference gives other
+# results, those cases compare with CASTS. Elsewhere they compare with
+# the reference, and CASTS has to equal it.
+# CONVERT_PARITY_RECORD=1 rewrites CASTS from an x86-64 reference.
+CASTS="$ROOT/test/fixtures/convert-parity-casts.tsv"
+CAST_EXPECTED=61
+declare -A cast_rec=()
+declare -A cast_seen=()
+while IFS=$'\t' read -r c_name c_fmt c_rc c_hex; do
+  [[ -z $c_name || $c_name == \#* ]] && continue
+  if [[ -n ${cast_rec["$c_name $c_fmt"]:-} ]]; then
+    echo "FAIL $c_name $c_fmt: duplicate entry in $CASTS" >&2
+    fails=$((fails + 1))
+  fi
+  cast_rec["$c_name $c_fmt"]="$c_rc ${c_hex:-}"
+done <"$CASTS"
+probe=$(printf '{"vI64": 9223372036854775808}' |
+  capnp convert -I"$INC" json:text "$PARITY" Parity 2>/dev/null || true)
+if [[ $probe == *"vI64 = -9223372036854775808"* ]]; then
+  cast_live=1
+elif [[ $probe == *"vI64 = "* ]]; then
+  cast_live=0
+  echo "note: capnp casts out-of-range JSON numbers unlike x86-64;" \
+    "${#cast_rec[@]} cast cases compare with $CASTS" >&2
+else
+  echo "FAIL: capnp cast probe failed" >&2
+  exit 1
+fi
+record=${CONVERT_PARITY_RECORD:-0}
+if ((record)); then
+  ((cast_live)) || { echo "recording needs an x86-64 capnp" >&2; exit 1; }
+  grep '^#' "$CASTS" >"$TMP/casts.tsv"
+fi
+
 # compare NAME SCHEMA ROOT FORMATS: converts $TMP/in.bin from $in_fmt with
 # "${extra[@]}". With full=1 the output has to match on failure too.
 extra=()
 in_fmt=binary
 full=0
 compare() {
-  local name="$1" schema="$2" root="$3" fmts="$4" fmt ref_rc our_rc
+  local name="$1" schema="$2" root="$3" fmts="$4" fmt ref_rc our_rc rec
   for fmt in $fmts; do
     ref_rc=0
     our_rc=0
     capnp convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" "$root" \
       <"$TMP/in.bin" >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
+    rec=${cast_rec["$name $fmt"]:-}
+    if [[ -n $rec ]]; then
+      cast_seen["$name $fmt"]=1
+    fi
+    if [[ -n $rec ]] && ((record)); then
+      printf '%s\t%s\t%s\t%s\n' "$name" "$fmt" "$ref_rc" \
+        "$(od -An -v -tx1 "$TMP/ref.out" | tr -d ' \n')" >>"$TMP/casts.tsv"
+    elif [[ -n $rec ]]; then
+      printf '%s' "${rec#* }" | python3 -c \
+        'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' \
+        >"$TMP/rec.out"
+      if ((cast_live)); then
+        if [[ ${rec%% *} -ne $ref_rc ]] || ! cmp -s "$TMP/ref.out" "$TMP/rec.out"; then
+          echo "FAIL $name $fmt: $CASTS differs from capnp" >&2
+          fails=$((fails + 1))
+        fi
+      else
+        ref_rc=${rec%% *}
+        cp "$TMP/rec.out" "$TMP/ref.out"
+      fi
+    fi
     "$BIN" convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" "$root" \
       <"$TMP/in.bin" >"$TMP/our.out" 2>/dev/null || our_rc=$?
     if [[ $((ref_rc == 0)) -ne $((our_rc == 0)) ]]; then
@@ -182,6 +240,14 @@ for spec in 0000000000000000 000000000000000000 00000000000000000000000000000000
   compare "canonical-null-root-quiet-${#spec}" "$PARITY" Parity "text flat"
   extra=()
 done
+# An empty list whose offset runs past the segment lands at the segment
+# end, which isCanonical accepts as the next word in preorder.
+for spec in 00000000000001000100001002000000 00000000000001000108000004000000 \
+  00000000010001001e3c05bb8fb0edeb0100008003000000; do
+  python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' \
+    "$spec" >"$TMP/in.bin"
+  compare "canonical-empty-list-at-end-${#spec}" "$PARITY" Parity "binary canonical"
+done
 in_fmt=binary
 full=0
 # A root union discriminant of 0xffff names no member, so C++ prints
@@ -243,7 +309,7 @@ done
 # message and fails the run. Enum numbers are cast without a check, and
 # a number with an empty exponent reads as 0.
 # Casting a double outside the target type is up to the CPU (x86 wraps,
-# s390x saturates), so these compare against C++ built for the same host.
+# s390x saturates); the cases that do it are in CASTS.
 full=1
 for v in '{"vU8": 300}' '{"vI8": -129}' '{"vI32": 1.5}' '{"vI32": "x"}' \
   '{"vI16": "70000"}' '{"vI64": 9223372036854775808}' '{"vI64": -1e19}' \
@@ -365,6 +431,40 @@ open(sys.argv[2], "wb").write(hdr + body)' "$n" "$TMP/in.bin"
   compare "segments-$n" "$NODE" Node "text binary"
 done
 
+# 1 segment of 1 word and 16 of 2^28 words take 2^32 + 1 words, which a
+# 32-bit size_t wraps to 1. The root is a far pointer into segment 2.
+# Under a 1 GiB address space neither reader can allocate the message,
+# so both end the run with no output.
+python3 -c 'import struct, sys
+sizes = [1] + [1 << 28] * 16
+hdr = struct.pack("<I", len(sizes) - 1) + b"".join(struct.pack("<I", s) for s in sizes)
+hdr += b"\0" * (len(hdr) % 8)
+body = struct.pack("<Q", 0x0000000200000002) + b"\0" * 64
+open(sys.argv[1], "wb").write(hdr + body)' "$TMP/in.bin"
+# macOS, and qemu-user for the programs it runs, accept the limit and do
+# not enforce it.
+if grep -q __asan_init "$BIN"; then
+  echo "skip segments-2^32-words: AddressSanitizer cannot start under a" \
+    "1 GiB RLIMIT_AS" >&2
+elif (ulimit -v 1048576 2>/dev/null || exit 0
+  python3 -c 'bytearray(2 << 30)') >/dev/null 2>&1; then
+  echo "skip segments-2^32-words: a 1 GiB RLIMIT_AS is not enforced here" >&2
+else
+  rc=0
+  (
+    ulimit -v 1048576
+    compare "segments-2^32-words" "$NODE" Node "text binary"
+    err=$("$BIN" convert binary:text "$NODE" Node <"$TMP/in.bin" 2>&1 \
+      >/dev/null) || true
+    if [[ $err != *"message cannot be read"* ]]; then
+      echo "FAIL segments-2^32-words: allocated less than the message" >&2
+      fails=$((fails + 1))
+    fi
+    exit "$fails"
+  ) || rc=$?
+  fails=$((fails + rc))
+fi
+
 # Streams read as kj reads them: a short read zero-fills, a packed stream
 # that ends inside a word fails at once, and later segments are read only
 # when a pointer reaches them.
@@ -464,8 +564,10 @@ out.write(struct.pack("<II", 0, len(w)) + b"".join(struct.pack("<Q", x) for x in
 EOF
 compare amplified-reads "$NODE" Node "binary"
 
-# A pointer cycle overflows the stack in both. kj reports the signal and
-# exits with status 1, keeping the output of earlier messages.
+# A pointer cycle overflows the stack of capnp 1.6.1, which prints
+# "*** Received signal #11: Segmentation fault" and exits with status 1,
+# keeping the output of earlier messages. capnp-eval keeps that output
+# and status, then reports the nesting error instead of crashing.
 python3 - "$TMP/in.bin" <<'EOF'
 import struct, sys
 ok = [0x0002000100000000, 7, 0, 0]
@@ -474,9 +576,22 @@ out = open(sys.argv[1], "wb")
 for w in (ok, cycle):
     out.write(struct.pack("<II", 0, len(w)) + b"".join(struct.pack("<Q", x) for x in w))
 EOF
-full=1
-compare pointer-cycle "$NODE" Node "text json binary packed canonical"
-full=0
+for fmt in text json binary packed canonical; do
+  ref_rc=0
+  our_rc=0
+  capnp convert -I"$INC" "binary:$fmt" "$NODE" Node <"$TMP/in.bin" \
+    >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
+  "$BIN" convert -I"$INC" "binary:$fmt" "$NODE" Node <"$TMP/in.bin" \
+    >"$TMP/our.out" 2>"$TMP/our.err" || our_rc=$?
+  ref_len=$(wc -c <"$TMP/ref.out")
+  if [[ $ref_rc -ne 1 || $our_rc -ne 1 ]] ||
+    ! cmp -s -n "$ref_len" "$TMP/ref.out" "$TMP/our.out" ||
+    grep -q "Received signal" "$TMP/our.err" ||
+    ! grep -q "too deeply-nested or contains cycles" "$TMP/our.err"; then
+    echo "FAIL pointer-cycle $fmt: status capnp=$ref_rc capnp-eval=$our_rc" >&2
+    fails=$((fails + 1))
+  fi
+done
 
 # Without --quiet, `capnp` refuses empty input and input whose first
 # bytes cannot be in the format; implausible input only warns.
@@ -528,6 +643,20 @@ extra=()
 full=0
 in_fmt=binary
 
+for c_key in "${!cast_rec[@]}"; do
+  if [[ -z ${cast_seen[$c_key]:-} ]]; then
+    echo "FAIL $c_key: unused entry in $CASTS" >&2
+    fails=$((fails + 1))
+  fi
+done
+if [[ ${#cast_seen[@]} -ne $CAST_EXPECTED ]]; then
+  echo "FAIL: expected $CAST_EXPECTED cast entries in $CASTS, matched ${#cast_seen[@]}" >&2
+  fails=$((fails + 1))
+fi
+if ((record && fails == 0)); then
+  cp "$TMP/casts.tsv" "$CASTS"
+  echo "recorded $(grep -vc '^#' "$CASTS") cast cases in $CASTS"
+fi
 if [[ $fails -ne 0 ]]; then
   echo "convert parity: $fails failure(s)" >&2
   exit 1

@@ -121,8 +121,14 @@ int capnp_unpack(const uint8_t *in, size_t in_len, uint8_t **out,
   opos = 0;
   while (ipos < in_len) {
     if (opos + 8 + 255 * 8 > cap) {
-      size_t ncap = cap * 2 + 8 * 256;
-      uint8_t *nb = (uint8_t *)realloc(buf, ncap);
+      size_t ncap;
+      uint8_t *nb;
+      if (cap > (SIZE_MAX - 8 * 256) / 2) {
+        free(buf);
+        return CAPNP_ERR_ALLOC;
+      }
+      ncap = cap * 2 + 8 * 256;
+      nb = (uint8_t *)realloc(buf, ncap);
       if (!nb) {
         free(buf);
         return CAPNP_ERR_ALLOC;

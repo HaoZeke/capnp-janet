@@ -15,8 +15,8 @@ cmake = ">=3.16"
 cxx-compiler = "*"
 # test/test_codegen.sh drives capnpc-janet through the capnp CLI, and skips
 # itself when the CLI is absent. Keep it here so the skip never fires in CI.
-# Interop and the byte oracles compare against Cap'n Proto C++ 1.4.0.
-capnproto = "==1.4.0"
+# Interop and the byte oracles compare against Cap'n Proto C++ 1.6.1.
+capnproto = "==1.6.1"
 
 [feature.janet.dependencies]
 janet = ">=1.36"

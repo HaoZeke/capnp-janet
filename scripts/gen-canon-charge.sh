@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Print Cap'n Proto 1.4.0 canonical bytes for the traversal cases in
-# test/test_doc_bounds.c. capnp on PATH must be 1.4.0, with the matching
+# Print Cap'n Proto 1.6.1 canonical bytes for the traversal cases in
+# test/test_doc_bounds.c. capnp on PATH must be 1.6.1, with the matching
 # pkg-config. The literals in that test are this program's output.
 set -euo pipefail
 
@@ -34,9 +34,9 @@ if [[ $cli_ver != "$pcver" ]]; then
   exit 1
 fi
 case $ver in
-  *'1.4.0'*) ;;
+  *'1.6.1'*) ;;
   *)
-    echo "gen-canon-charge: need capnp 1.4.0, have $ver" >&2
+    echo "gen-canon-charge: need capnp 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* A Bootstrap object id of 67108864 bytes (8388608 words) fits in its
- * segment and still exceeds the 8Mi-word traversal limit. C++ 1.4.0
+ * segment and still exceeds the 8Mi-word traversal limit. C++ 1.6.1
  * answers with a failed Return and does not restore. The frame is built
  * here so the suite does not keep a 64MiB file. */
 #include "harness.h"

@@ -1,0 +1,4 @@
+# Open differences from load-161.tsv: <path>\t<capnp_dyn_init_ex description>.
+# 1.6.1 loads an annotation value nested past 20 levels. This library
+# rejects it, so the whole request fails.
+schema-parity/ann-nest21.bin	expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.

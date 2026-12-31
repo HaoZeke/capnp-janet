@@ -1,4 +1,4 @@
-# Probe request: capnp 1.4.0 compile of this file, file node omitted, display name probe.capnp:<name>, prefix 12, implicit ordinals, empty preferredListEncoding, then the mutation. SchemaLoader checks follow schema-loader.c++.
+# Probe request: capnp 1.6.1 compile of this file, file node omitted, display name probe.capnp:<name>, prefix 12, implicit ordinals, empty preferredListEncoding, then the mutation. SchemaLoader checks follow schema-loader.c++.
 # file omitted, valid Node::FILE.
 # 0x1001 WideParent counts 0; requireStructSize raises dataWordCount to 1. 0x1002 WideParent.g group scope 0x1001 dw 1 pw 0 field x :UInt64.
 # 0x2001 PtrParent counts 0; requireStructSize raises pointerCount to 1. 0x2002 PtrParent.g group scope 0x2001 dw 0 pw 1 field t :Text.

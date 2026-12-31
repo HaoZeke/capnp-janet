@@ -1,6 +1,8 @@
 #include <capnp-janet/capnp_dyn.h>
 
-/* Zero leaves out the copy's second charge of a composite list. */
+/* Loads each node as its own SchemaLoader::load call would, so every
+ * node's check can be read. capnp_dyn_init fails on the first. Zero
+ * copy_on leaves out the copy's second charge of a composite list. */
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on);
 #include <capnp-janet/capnp_pointer.h>
@@ -72,7 +74,7 @@ static int load_dyn(const char *path, capnp_dyn_t **out) {
   *out = NULL;
   if (read_file(path, &buf, &n))
     return -1;
-  rc = capnp_dyn_init(out, buf, n);
+  rc = capnp_dyn_init_copy(out, buf, n, 1);
   free(buf);
   return rc;
 }
@@ -103,6 +105,17 @@ static void expect_unknown(const char *name, int rc, const char *err) {
     fail(name, err && err[0] ? err : "node still loaded");
 }
 
+/* The node failed SchemaLoader validation. @text is the 1.6.1
+ * exception description, from loading the fixture node with
+ * capnp::SchemaLoader::load in Cap'n Proto C++ 1.6.1. */
+static void expect_reject(const char *name, int rc, const char *err,
+                          const char *text) {
+  static const char prefix[] = "no schema node loaded; ";
+  if (rc == 0 || !err || strncmp(err, prefix, sizeof(prefix) - 1) != 0 ||
+      strcmp(err + sizeof(prefix) - 1, text) != 0)
+    fail(name, err && err[0] ? err : "node still loaded");
+}
+
 static void join_path(char *dst, size_t n, const char *dir, const char *file) {
   snprintf(dst, n, "%s/%s", dir, file);
 }
@@ -123,8 +136,10 @@ static void check_g1(const char *dir) {
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g1 slots", rc, err);
   decode(d, "UnionU", "(a = 1)", &rc, &err);
-  if (!unknown_type(rc, err))
-    fail("g1", err && err[0] ? err : "wrapped discriminant loaded");
+  expect_reject("g1", rc, err,
+                "expected (static_cast<uint64_t>(structNode."
+                "getDiscriminantOffset()) + 1) * 16 <= dataSizeInBits "
+                "[68719476736 <= 64]; union discriminant is out-of-bounds");
   capnp_dyn_free(d);
 }
 
@@ -142,7 +157,9 @@ static void check_g2(const char *dir) {
     return;
   }
   decode(d, "UnionU", "(a = 1)", &rc, &err);
-  expect_unknown("g2 union", rc, err);
+  expect_reject("g2 union", rc, err,
+                "expected structNode.getDiscriminantCount() != 1 [1 != 1]; "
+                "union must have at least two members");
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g2 slots", rc, err);
   capnp_dyn_free(d);
@@ -162,7 +179,7 @@ static void check_g3(const char *dir) {
     return;
   }
   decode(d, "SlotS", "(x = 1)", &rc, &err);
-  expect_unknown("g3 slots", rc, err);
+  expect_reject("g3 slots", rc, err, "duplicate name; name = x");
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g3 union", rc, err);
   capnp_dyn_free(d);
@@ -182,7 +199,9 @@ static void check_g4(const char *dir) {
     return;
   }
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  expect_unknown("g4 slots", rc, err);
+  expect_reject("g4 slots", rc, err,
+                "expected field.getCodeOrder() < sawCodeOrder.size() && "
+                "!sawCodeOrder[field.getCodeOrder()]; invalid codeOrder");
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g4 union", rc, err);
   capnp_dyn_free(d);
@@ -202,7 +221,11 @@ static void check_g5(const char *dir) {
     return;
   }
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  expect_unknown("g5 slots", rc, err);
+  expect_reject("g5 slots", rc, err,
+                "expected fieldBits * (offset + 1) <= dataSizeInBits && "
+                "fieldIsPointer * (offset + 1) <= pointerCount; field offset "
+                "out-of-bounds; offset = 100; dataSizeInBits = 64; "
+                "pointerCount = 0");
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g5 union", rc, err);
   capnp_dyn_free(d);
@@ -222,8 +245,7 @@ static void check_g6(const char *dir) {
     return;
   }
   decode(d, "Just", "(e = cyan)", &rc, &err);
-  if (rc == 0)
-    fail("g6", "Just decoded with duplicate enumerants");
+  expect_reject("g6", rc, err, "duplicate name; name = cyan");
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
   expect_ok("g6 slots", rc, err);
   capnp_dyn_free(d);
@@ -245,8 +267,11 @@ static void check_g10(const char *dir) {
   decode(d, "UnionU", "(a = 1)", &rc, &err);
   expect_ok("g10 union", rc, err);
   decode(d, "SlotS", "(x = 1, y = 2)", &rc, &err);
-  if (!unknown_type(rc, err))
-    fail("g10", err && err[0] ? err : "wrapped field offset loaded");
+  expect_reject("g10", rc, err,
+                "expected fieldBits * (offset + 1) <= dataSizeInBits && "
+                "fieldIsPointer * (offset + 1) <= pointerCount; field offset "
+                "out-of-bounds; offset = 4294967295; dataSizeInBits = 64; "
+                "pointerCount = 0");
   capnp_dyn_free(d);
 }
 
@@ -296,7 +321,7 @@ static void check_validate(const char *dir) {
   capnp_dyn_free(d);
 }
 
-/* WideParent: one data word, value 7. Cap'n Proto C++ 1.4.0. */
+/* WideParent: one data word, value 7. Cap'n Proto C++ 1.6.1. */
 static const uint8_t k_word7[] = {
     0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -458,7 +483,7 @@ static void check_validate_keep(const char *dir) {
 }
 
 /* Outcomes from scripts/probe-schemaloader-superclass.cc on Cap'n Proto
- * 1.4.0. A kept interface is not a struct, so decode reports unknown
+ * 1.6.1. A kept interface is not a struct, so decode reports unknown
  * type. kind 0 decodes, 1 is that unknown type, 2 must carry both
  * substrings plus the loader's "no schema node loaded" prefix. */
 static int has_both(const char *err, const char *a, const char *b) {
@@ -569,8 +594,9 @@ static void check_super(const char *dir) {
       {"brand-fzero.bin", "BadIface", "()", 2, "[0 != nullptr]",
        "far pointer to unknown segment"},
       {"brand-depth-32.bin", "Later", "(x = 1)", 0, NULL, NULL},
-      {"brand-depth-32.bin", "BadIface", "()", 2, "nestingLimit > 0",
-       "too deeply-nested"},
+      /* SchemaLoader 1.6.1 over this request read with nestingLimit
+       * 1 << 30 loads both nodes. */
+      {"brand-depth-32.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388575.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388576.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-void8388594.bin", "BadIface", "()", 1, NULL, NULL},
@@ -705,7 +731,7 @@ static void check_scope(const char *dir) {
 }
 
 /* Replace one word. More than one match is a different message than the
- * one measured against Cap'n Proto C++ 1.4.0. */
+ * one measured against Cap'n Proto C++ 1.6.1. */
 static int patch_exact(uint8_t *b, size_t n, uint64_t from, uint64_t to) {
   size_t i;
   int hits = 0;
@@ -743,7 +769,7 @@ static int patch_void(uint8_t *b, size_t n, uint32_t from, uint32_t to) {
 
 static int load_buf(const uint8_t *buf, size_t n, capnp_dyn_t **out) {
   *out = NULL;
-  return capnp_dyn_init(out, buf, n);
+  return capnp_dyn_init_copy(out, buf, n, 1);
 }
 
 static int load_buf_copy(const uint8_t *buf, size_t n, capnp_dyn_t **out,
@@ -956,7 +982,7 @@ static int load_rss(const char *path, int *stack, int *anon) {
     capnp_dyn_t *d = NULL;
     int len;
     close(fd[0]);
-    if (read_file(path, &b, &bn) != 0 || capnp_dyn_init(&d, b, bn) != 0)
+    if (read_file(path, &b, &bn) != 0 || capnp_dyn_init_copy(&d, b, bn, 1) != 0)
       _exit(2);
     len = snprintf(buf, sizeof(buf), "%d %d\n",
                    proc_kb("/proc/self/smaps", "[stack]", "Rss:"),
@@ -1011,7 +1037,7 @@ static void expect_node(const char *label, const uint8_t *buf, size_t n,
   expect_node_copy(label, buf, n, mode, a, b, 1);
 }
 
-/* Live 1.4.0 SchemaLoader::load on these bases. es < 0 is a struct
+/* Live 1.6.1 SchemaLoader::load on these bases. es < 0 is a struct
  * pointer (empty, then one data word). Element size 7 is the struct
  * list's own size, so only a struct slot and the nodes list include it. */
 static void kind_outcome(int slot, int es, int count, int *mode, const char **a,
@@ -1554,7 +1580,7 @@ static uint8_t *pack_body(uint64_t *seg0, uint32_t n0, int at, int mode, int es,
   return out;
 }
 
-/* Cap'n Proto C++ 1.4.0 SchemaLoader::load on ann-farvoid.bin, with the
+/* Cap'n Proto C++ 1.6.1 SchemaLoader::load on ann-farvoid.bin, with the
  * annotation value replaced by a far or double-far list. The first body
  * length it omits is 8388577 words for a far list and 8388576 words for
  * a double-far list. Byte, pointer, u64, and bit lists share that length.
@@ -1796,7 +1822,7 @@ static uint8_t *pack_zcomp(uint64_t *seg0, uint32_t n0, int at, int mode,
   return out;
 }
 
-/* SchemaLoader::load on 1.4.0 rejects a zero-size composite annotation
+/* SchemaLoader::load on 1.6.1 rejects a zero-size composite annotation
  * at these element counts, and loads the count one below. Each extra
  * claimed word moves the drop down by two. Near starts at 8388589, far
  * at 8388587, double-far at 8388585. */
@@ -1857,6 +1883,36 @@ static void check_zcomp_words(const char *dir) {
 }
 
 /* The 4200000-element void superclass list reads one empty body. */
+/* scripts/gen-struct-reject-probe.sh writes the fixture and prints these
+ * descriptions from Cap'n Proto C++ 1.6.1. */
+static void check_struct_reject(const char *dir) {
+  char path[512];
+  capnp_dyn_t *d = NULL;
+  int rc;
+  const char *err = "";
+  join_path(path, sizeof(path), dir, "struct-reject.bin");
+  rc = load_dyn(path, &d);
+  if (rc != 0) {
+    fail("struct-reject", "init failed");
+    capnp_dyn_free(d);
+    return;
+  }
+  decode(d, "Keep", "(a = 1, b = 2)", &rc, &err);
+  expect_ok("struct-reject keep", rc, err);
+  decode(d, "TooMany", "(a = 1)", &rc, &err);
+  expect_reject("TooMany", rc, err,
+                "expected structNode.getDiscriminantCount() <= fields.size() "
+                "[3 <= 2]; struct can't have more union fields than total "
+                "fields");
+  decode(d, "Mismatch", "(a = 1)", &rc, &err);
+  expect_reject("Mismatch", rc, err,
+                "expected nonDiscriminantPos < fields.size() [2 < 2]; "
+                "discriminantCount did not match fields");
+  decode(d, "DupMethod", "()", &rc, &err);
+  expect_reject("DupMethod", rc, err, "duplicate name; name = ping");
+  capnp_dyn_free(d);
+}
+
 static void check_void_charge(const char *dir) {
   char path[512];
   char why[80];
@@ -1893,6 +1949,7 @@ int main(int argc, char **argv) {
   check_g5(dir);
   check_g6(dir);
   check_g10(dir);
+  check_struct_reject(dir);
   check_validate(dir);
   check_validate_keep(dir);
   check_schema_loader(dir);

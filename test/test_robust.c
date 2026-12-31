@@ -406,6 +406,61 @@ static void test_traversal_matches_cpp(void) {
   }
 }
 
+/* A root with 6 lists: 130 bits, 17 bytes, 9 two-byte and 5 four-byte
+ * elements, 2 words, and 2 pointers whose first is the text "ab". 1.6.1
+ * reads every list and the text, or copies the root, in 25 words and not
+ * in 24. */
+static void test_traversal_lists_read_and_copy(void) {
+  static const uint64_t lists[24] = {
+      (uint64_t)6 << 48,
+      1 | (5u << 2) | (1ull << 32) | (130ull << 35),
+      1 | (7u << 2) | (2ull << 32) | (17ull << 35),
+      1 | (9u << 2) | (3ull << 32) | (9ull << 35),
+      1 | (11u << 2) | (4ull << 32) | (5ull << 35),
+      1 | (13u << 2) | (5ull << 32) | (2ull << 35),
+      1 | (14u << 2) | (6ull << 32) | (2ull << 35),
+      [21] = 1 | (1u << 2) | (2ull << 32) | (3ull << 35),
+      [23] = 0x6261};
+  uint8_t seg[sizeof lists];
+  uint64_t budget;
+  int copy, i;
+  for (i = 0; i < 24; i++)
+    capnp_store_le64(seg + 8 * i, lists[i]);
+  for (copy = 0; copy < 2; copy++) {
+    for (budget = 24; budget <= 25; budget++) {
+      capnp_segment_t s = {seg, 24};
+      capnp_message_t m = {0};
+      capnp_ptr_t r, p;
+      int rc;
+      CHECK(capnp_message_from_segments(&m, &s, 1) == CAPNP_OK, "lists");
+      m.traversal_left = budget;
+      rc = capnp_root(&m, &r);
+      if (copy && !rc) {
+        capnp_builder_t b;
+        capnp_bptr_t slot;
+        capnp_builder_init(&b);
+        rc = capnp_builder_root(&b, &slot);
+        if (!rc)
+          rc = capnp_builder_copy_ptr(&slot, &r);
+        capnp_builder_free(&b);
+      }
+      for (i = 0; !copy && !rc && i < 6; i++)
+        rc = capnp_getp(&r, (uint16_t)i, &p);
+      if (!copy && !rc)
+        rc = capnp_list_getp(&p, 0, &r);
+      if (!copy && !rc)
+        rc = capnp_list_getp(&p, 1, &r);
+      if (budget == 25)
+        CHECK(rc == CAPNP_OK && m.traversal_left == 0,
+              copy ? "list copy spends 25" : "list read spends 25");
+      else
+        CHECK(rc == CAPNP_ERR_TRAVERSAL,
+              copy ? "list copy needs 25" : "list read needs 25");
+      capnp_message_free(&m);
+    }
+  }
+}
+
 /* FlatArrayMessageReader and SegmentArrayMessageReader take any segment
  * count; only stream readers stop at 511. */
 static void test_flat_many_segments(void) {
@@ -607,7 +662,7 @@ static void test_u32_grow(void) {
         "byte size overflow");
 }
 
-/* Flat messages written by Cap'n Proto C++ 1.4.0. Text and Data report
+/* Flat messages written by Cap'n Proto C++ 1.6.1. Text and Data report
  * length 2 at nesting limits 0 and 1. A UInt32 list and a one-word struct
  * throw at limit 0 and read at limit 1. Text in a struct field does too. */
 static const uint8_t k_root_text[] = {
@@ -783,7 +838,7 @@ static void test_nest_chain_80(void) {
  * so 25 words are spent once a 20-word composite body is charged with
  * its tag. A following void list of 15 (near), 14 (far) or 13
  * (double-far) stays inside the limit. 16, 15 and 14 exceed it.
- * Cap'n Proto C++ 1.4.0 readListPointer, traversalLimitInWords 40.
+ * Cap'n Proto C++ 1.6.1 readListPointer, traversalLimitInWords 40.
  * A struct tag has the same limits. */
 static int read_tag_pair(int route, uint32_t n, int valid, int *first,
                          int *second) {
@@ -885,6 +940,7 @@ int main(void) {
   test_many_segments_roundtrip();
   test_traversal_budget();
   test_traversal_matches_cpp();
+  test_traversal_lists_read_and_copy();
   test_flat_many_segments();
   test_zero_size_and_far_validation();
   test_virtual_traversal_charge();

@@ -169,7 +169,7 @@ capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<'EOF'
 EOF
 "$BIN" grow "$TMP/request.bin" "$TMP/grow.bin"
 
-# A repeated text field keeps the last value, matching C++ 1.4.0.
+# A repeated text field keeps the last value, matching C++ 1.6.1.
 capnp encode "$SCHEMA" Conform >"$TMP/duptxt-ref.bin" <<'EOF'
 (tiny = 1, tiny = 2)
 EOF
@@ -182,7 +182,7 @@ cmp "$TMP/duptxt-ref.bin" "$TMP/duptxt-our.bin"
 cmp "$TMP/duptxt-ref.can" "$TMP/duptxt-our.can"
 capnp decode "$SCHEMA" Conform <"$TMP/duptxt-our.bin" | grep -q 'tiny = 2'
 "$BIN" reject "$TMP/request.bin" Conform text '(nope = 1)' nope
-# A repeated JSON name keeps the last value, matching capnp 1.4.0.
+# A repeated JSON name keeps the last value, matching capnp 1.6.1.
 # Unknown names stay ignored, so a repeated unknown name is not an error.
 printf '%s\n' '{"nope":1,"nope":2}' >"$TMP/dup-unk.json"
 "$BIN" json-decode "$TMP/request.bin" "$TMP/dup-unk.json" "$TMP/dup-unk.bin"
@@ -198,7 +198,7 @@ printf '%s\n' '{"vText":"a","vText":"bb"}' | "$CLI" convert -I"$INC" json:binary
 "$BIN" canon "$TMP/dupt-our.bin" "$TMP/dupt-our.can"
 cmp "$TMP/dupt-ref.can" "$TMP/dupt-our.can"
 # An empty list between two text values must survive a tail reclaim.
-# Binary, canonical, text, and JSON match capnp 1.4.0, which accepts a
+# Binary, canonical, text, and JSON match capnp 1.6.1, which accepts a
 # zero-word list aimed at the segment end.
 empty_list() {
   local json="$1" name="$2"
@@ -221,7 +221,7 @@ grep -q '"lI32": \[\]' "$TMP/elist-our.json"
 empty_list '{"vText":"hello world!!!!!","lText":[],"vText":"a"}' elist-text
 empty_list '{"lI64":[1,2,3,4],"lI64":[]}' elist-i64
 # JsonCodec decodes each \u unit alone, so surrogates, paired or lone,
-# are stored as CESU-8. Bytes match C++ 1.4.0.
+# are stored as CESU-8. Bytes match C++ 1.6.1.
 for v in '\uD83D\uDE00' '\uD83D' '\uDE00x' 'A\u00e9\uD83D\uDE00'; do
   printf '{"vText":"%s"}\n' "$v" | capnp convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/surr-ref.bin"
   printf '{"vText":"%s"}\n' "$v" | "$CLI" convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/surr-our.bin"
@@ -233,7 +233,7 @@ printf '%s\n' '{"uNote":"first","uNote":"second"}' | "$CLI" convert -I"$INC" jso
 "$BIN" canon "$TMP/dupu-our.bin" "$TMP/dupu-our.can"
 cmp "$TMP/dupu-ref.can" "$TMP/dupu-our.can"
 # Switching arms selects the last one and leaves the previous arm
-# reachable. Raw and canonical bytes match C++ 1.4.0.
+# reachable. Raw and canonical bytes match C++ 1.6.1.
 printf '%s\n' '{"uNote":"first","uCount":9}' | capnp convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/dupa-ref.bin"
 printf '%s\n' '{"uNote":"first","uCount":9}' | "$CLI" convert -I"$INC" json:binary "$PARITY_SCHEMA" Parity >"$TMP/dupa-our.bin"
 cmp "$TMP/dupa-ref.bin" "$TMP/dupa-our.bin"
@@ -402,5 +402,188 @@ test ! -s "$TMP/duptag-our.bin"
 printf '%s\n' '{"u_tag":"b_tag","bNum":9}' | capnp convert -I"$INC" json:binary "$ROOT/schema/parity.capnp" Parity >"$TMP/onetag-ref.bin"
 printf '%s\n' '{"u_tag":"b_tag","bNum":9}' | "$CLI" convert -I"$INC" json:binary "$ROOT/schema/parity.capnp" Parity >"$TMP/onetag-our.bin"
 cmp "$TMP/onetag-ref.bin" "$TMP/onetag-our.bin"
+
+# One loader evaluates a 65536 word const 400 times. Each call reads
+# 65536 words of the request, so a counter kept across calls would pass
+# the 8 Mi word traversal limit at call 128. capnp has no such limit.
+{
+  echo '@0xe4a8c0ffee2600b4;'
+  echo 'struct Big { x @0 :List(UInt64); n @1 :UInt32; }'
+  printf 'const big :Big = (x = [%s7], n = 3);\n' "$(printf '7,%.0s' $(seq 65535))"
+} >"$TMP/bigconst.capnp"
+capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
+"$BIN" repeat "$TMP/bigconst.bin" big 400
+
+# A failed allocation during a load gives CAPNP_ERR_ALLOC or the same
+# result as the load without it, never a load that drops a rejection.
+"$BIN" oom-load "$TMP/request.bin" "$TMP/parity_req.bin" \
+  "$ROOT"/test/fixtures/schema-parity/*.bin "$ROOT"/test/fixtures/schema-crafted/*.bin
+
+# The same holds for a JSON or text encode, including the read of a
+# generic type name and the flattened fields of a JSON encode.
+"$BIN" oom-call "$TMP/parity_req.bin" 'Box(Pair(Point, Text))' \
+  '{"value":{"left":{"x":1},"right":"r"}}'
+"$BIN" oom-call "$TMP/parity_req.bin" Parity \
+  '{"vText":"t","lStruct":[{"x":1}],"lNested":[[{"y":2}]],"fg.alpha":3,"beta_key":"b","vEnum":"emerald"}'
+"$BIN" oom-call "$TMP/request.bin" Conform \
+  '{"title":"hi","buckets":[{"name":"a","scores":[1,2]}],"matrix":[["x"]]}'
+
+# Annotation lists that are not composite are read as struct lists, as
+# JsonCodec::handleByAnnotation in capnp 1.6.1 reads them. With these
+# requests 1.6.1 encodes {"d":"AQI="}, {"d":[1,2]} and {"e":"aa"}, drops
+# the unknown member "zz", and rejects the enumerant "zz".
+CRAFTED="$ROOT/test/fixtures/schema-crafted"
+
+# A member list that is a void list of 2^29 - 1 elements fails on the
+# traversal limit before any member is read, as 1.6.1 fails in
+# totalSize(). Reading each element takes seconds and fails the limit.
+if command -v timeout >/dev/null; then
+  timeout 2 "$BIN" json-trip "$CRAFTED/fields-void-huge.bin" S '{}' \
+    "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+fi
+
+# A field whose union tag is neither slot nor group has no type for
+# 1.6.1 to validate, so a bad List element type under it still loads.
+"$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' '{}'
+"$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' '{}'
+"$BIN" json-trip "$CRAFTED/field-ann-eight-base64.bin" S '{"d":"AQI="}' '{"d": "AQI="}'
+"$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"d":[1,2]}' '{"d": [1, 2]}'
+"$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"zz":[1,2]}' '{}'
+"$BIN" json-trip "$CRAFTED/enumerant-ann-ptr-name.bin" S '{"e":"aa"}' '{"e": "aa"}'
+"$BIN" json-trip "$CRAFTED/enumerant-ann-ptr-name.bin" S '{"e":"zz"}' error
+
+# JsonCodec in capnp 1.6.1 reads the JSON annotations of every type a
+# call reaches before it converts anything. A read that fails there fails
+# the call with the reader error. These requests load in 1.6.1 too.
+NEED_LIST="expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected."
+NEED_STRUCT="expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected."
+NEED_TEXT="expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected."
+BIT_LIST="Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported."
+for c in field-anns-struct:NEED_LIST field-anns-bit:BIT_LIST \
+  field-name-valtext:NEED_STRUCT field-name-ptr0struct:NEED_TEXT \
+  field-flatten-ptr0text:NEED_STRUCT node-anns-struct:NEED_LIST \
+  node-disc-optname-struct:NEED_TEXT enumerant-anns-struct:NEED_LIST \
+  enumerant-name-valtext:NEED_STRUCT; do
+  want=${c##*:}
+  "$BIN" json-trip "$CRAFTED/json-${c%%:*}.bin" S '{"e":"aa"}' "error:${!want}"
+done
+# A $Json.name with a null value names the enumerant "", and a
+# $Json.flatten value is read as FlattenOptions whatever its union member.
+"$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
+"$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
+
+# Members are checked for a duplicate name or code order in 1 pass.
+# 1.6.1 loads these requests, which hold 8000 fields, 8000 enumerants
+# and 4000 methods.
+if command -v python3 >/dev/null; then
+  for c in many-fields many-enumerants many-methods; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write $c "$TMP/$c.bin"
+    "$BIN" json-trip "$TMP/$c.bin" S '{}' '{}'
+  done
+fi
+
+# Each request holds 64000 or more structs or consts, and 1.6.1 loads
+# each in under 4 seconds. The limit fails a load that scans the
+# structs or nodes per lookup.
+if command -v python3 >/dev/null && command -v timeout >/dev/null; then
+  for c in many-groups many-consts many-structs many-after-orphan; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write $c "$TMP/$c.bin"
+    timeout 60 "$BIN" json-trip "$TMP/$c.bin" S '{}' '{}'
+  done
+fi
+
+# Annotation reads at load are free, as 1.6.1 reads them from its
+# unchecked copy. With 300 aliased $Json.name annotations on each field,
+# 1.6.1 loads 3964 fields and fails 3965 on the traversal limit.
+if command -v python3 >/dev/null; then
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write ann-alias-json-3964 "$TMP/aa1.bin"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write ann-alias-json-3965 "$TMP/aa2.bin"
+  "$BIN" json-trip "$TMP/aa1.bin" S '{}' '{}'
+  "$BIN" json-trip "$TMP/aa2.bin" S '{}' \
+    "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+fi
+
+# 1.6.1 copies each node with every object it reaches, read or not, and
+# spends the traversal limit on that copy. Each request's nodes share 1
+# object of 65536 words: an annotation value of each pointer kind and
+# list element size, an annotation list that is a bit list, or a display
+# name. 1.6.1 loads 127 nodes and fails 128 on the traversal limit.
+if command -v python3 >/dev/null; then
+  for c in struct comp void bit byte two four eight ptr text far ann-bits file-name; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write alias-$c-127 "$TMP/alias.bin"
+    "$BIN" load-time "$TMP/alias.bin" 1 >/dev/null
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write alias-$c-128 "$TMP/alias.bin"
+    "$BIN" json-trip "$TMP/alias.bin" S0 '{}' \
+      "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+  done
+fi
+
+# The same alias structs, then a pad that leaves 1.6.1 no traversal limit
+# past the last node: 20 enumerants with 8001-byte names, 200 slot fields,
+# 2 methods with 1 151-byte name, or a struct type or group scope that
+# names an enum with a 152-byte name. The last 2 tails are a group with a
+# 152-byte name and the wrong scope, and an enum with that name where a
+# struct placeholder stands. The loader reads each name, Type and Value
+# once, so each loads or gives the 1.6.1 error, names included, and fails
+# on the limit with 1 more pad word. 1.6.1 copies a node before its group
+# scope check, so the group fails on the limit up to 8 pad words over too.
+if command -v python3 >/dev/null; then
+  n150=$(printf 'n%.0s' $(seq 150))
+  kind="expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 49153; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = z:$n150"
+  e19="e19$(printf 'n%.0s' $(seq 8000))"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-enum "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T "{\"e\":\"$e19\"}" "{\"e\": \"$e19\"}"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-slots "$TMP/tail.bin"
+  "$BIN" load-time "$TMP/tail.bin" 1 >/dev/null
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-dup-method "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T '{}' "load-error:duplicate name; name = m$n150"
+  for t in kind scope-kind; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$t "$TMP/tail.bin"
+    "$BIN" json-trip "$TMP/tail.bin" T '{}' "load-error:$kind"
+  done
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-group-scope "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T '{}' \
+    "load-error:expected loader.isGroupScopeConsistent(node); group node does not belong to the struct that references it"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-ph-kind "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T '{}' \
+    "load-error:expected node.which() == replacement.which() [1 == 2]; kind of declaration changed"
+  for t in enum slots dup-method kind scope-kind group-scope ph-kind group-scope-over8; do
+    [ "$t" = group-scope-over8 ] && w=$t || w=$t-over
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$w "$TMP/tail.bin"
+    "$BIN" json-trip "$TMP/tail.bin" T '{}' \
+      "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+  done
+fi
+
+# The id and name indexes take a seed per process. A hostile request
+# built against an unseeded hash must load within 4 times the CPU time of
+# a plain request of the same size, plus 20 ms for timer noise. CPU time
+# leaves out the time other tests hold the core. 1.6.1 loads both in
+# about the same time.
+if command -v python3 >/dev/null; then
+  for p in ids names; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write flood-$p \
+      "$TMP/flood.bin"
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write plain-$p \
+      "$TMP/plain.bin"
+    plain=$("$BIN" load-time "$TMP/plain.bin" 3)
+    flood=$("$BIN" load-time "$TMP/flood.bin" 3)
+    if ((flood > 4 * plain + 20000000)); then
+      echo "flood-$p took $flood ns against $plain ns for plain-$p" >&2
+      exit 1
+    fi
+  done
+fi
+
+# Each generic level below binds its parameter in 250 more lists.
+# A binding past 65535 lists fails the JSON walk like a spent binding
+# budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read
+# the 9 million word request under its default traversal limit.
+"$BIN" json-trip "$CRAFTED/generic-list-chain.bin" R '{}' '{}'
+if command -v python3 >/dev/null; then
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write generic-list-chain-wrap "$TMP/wrap.bin"
+  "$BIN" json-trip "$TMP/wrap.bin" R '{}' \
+    "error:too many generic type bindings for JSON; typeName = g:S262"
+fi
 
 echo "ok dyn"

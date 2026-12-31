@@ -24,6 +24,34 @@ EOF
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/test" "$ROOT/test/test_inline_redirect.c" "$ROOT/test/inline_redirect_peer.c" $objs -o "$out/test_inline_redirect"
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_struct_list_view.c" $objs -o "$out/test_struct_list_view"
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" "$ROOT/test/test_abi_layout.c" $objs -o "$out/test_abi_layout"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_size32.c" $objs -o "$out/test_size32"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -D_POSIX_C_SOURCE=200809L -I"$ROOT/include" "$ROOT/test/test_transport.c" $objs -o "$out/test_transport"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" "$ROOT/app/capnp_eval.c" "$ROOT/app/kj_stream.c" $objs -o "$out/capnp-eval"
+  # With a random layout, about 1 in 3 runs has no gap for the 2 GiB
+  # output of unpack-growth, so the case runs with randomization off
+  # where the system allows it.
+  norand=
+  setarch -R true >/dev/null 2>&1 && norand="setarch -R"
+  $norand "$out/test_size32"
+  "$out/test_transport"
+  # 1 segment of 1 word and 16 of 2^28 words take 2^32 + 1 words, which a
+  # 32-bit size_t wraps to 1, and the root is a far pointer into segment
+  # 2. Under a 1 GiB address space the message cannot be allocated.
+  if command -v capnp >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import struct, sys
+sizes = [1] + [1 << 28] * 16
+hdr = struct.pack("<I", len(sizes) - 1) + b"".join(struct.pack("<I", s) for s in sizes)
+sys.stdout.buffer.write(hdr + struct.pack("<Q", 0x0000000200000002) + b"\0" * 64)' >"$out/segments-2e32.bin"
+    err=$(ulimit -v 1048576; "$out/capnp-eval" convert binary:text \
+      "$ROOT/test/fixtures/node.capnp" Node <"$out/segments-2e32.bin" 2>&1 \
+      >"$out/segments-2e32.out") || true
+    if [[ $err != *"message cannot be read"* || -s "$out/segments-2e32.out" ]]; then
+      echo "FAIL segments-2^32-words: $err" >&2
+      exit 1
+    fi
+  else
+    echo "skip segments-2^32-words: needs capnp and python3"
+  fi
   "$out/test_clear_zero"
   "$out/test_list_access_diff" "$ROOT/test/fixtures/list-access-diff/expected.txt"
   "$out/test_inline_redirect"

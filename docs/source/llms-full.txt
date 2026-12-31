@@ -18,7 +18,7 @@
 - Architecture: https://capnp-janet.rgoswami.me/architecture.html
 - Guide: https://capnp-janet.rgoswami.me/guide.html
 - API reference: https://capnp-janet.rgoswami.me/reference.html
-- Cap'n Proto 1.4.0 parity: https://capnp-janet.rgoswami.me/parity.html
+- Cap'n Proto 1.6.1 parity: https://capnp-janet.rgoswami.me/parity.html
 - Contributing: https://capnp-janet.rgoswami.me/contributing.html
 - Wire Format: https://capnp-janet.rgoswami.me/wire.html
 - Citing and badges: https://capnp-janet.rgoswami.me/citing.html

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail when the list-depth oracle disagrees with Cap'n Proto 1.4.0.
+# Fail when the list-depth oracle disagrees with Cap'n Proto 1.6.1.
 # Exit 77 when that compiler is not the one on PATH.
 set -euo pipefail
 
@@ -10,7 +10,7 @@ if ! command -v capnp >/dev/null 2>&1; then
 fi
 ver=$(capnp --version || true)
 case $ver in
-*'1.4.0'*) ;;
+*'1.6.1'*) ;;
 *)
   echo "SKIP: capnp is $ver" >&2
   exit 77
@@ -42,7 +42,7 @@ awk '/^row / { printf "  {\"%s\", %s, %s, %s, %s},\n", $2, $3, $4, $5, $6 }' \
   "$raw" >"$rows"
 awk '/^  \{/ { print }' "$here/test/list_depth_oracle.inc" >"$inc"
 if ! cmp -s "$rows" "$inc"; then
-  echo "list depth oracle disagrees with capnp 1.4.0" >&2
+  echo "list depth oracle disagrees with capnp 1.6.1" >&2
   diff -u "$inc" "$rows" >&2 || true
   exit 1
 fi
@@ -52,7 +52,7 @@ awk '/^brow / {
 }' "$raw" >"$brows"
 awk '/^  \{[0-9]/ { print }' "$here/test/list_depth_bit_oracle.inc" >"$binc"
 if ! cmp -s "$brows" "$binc"; then
-  echo "bit struct oracle disagrees with capnp 1.4.0" >&2
+  echo "bit struct oracle disagrees with capnp 1.6.1" >&2
   diff -u "$binc" "$brows" >&2 | head -80 || true
   exit 1
 fi
@@ -62,7 +62,7 @@ awk '/^srow / {
 }' "$raw" >"$sweeps"
 awk '/^  \{[0-9]/ { print }' "$here/test/list_depth_sweep_oracle.inc" >"$sinc"
 if ! cmp -s "$sweeps" "$sinc"; then
-  echo "struct sweep oracle disagrees with capnp 1.4.0" >&2
+  echo "struct sweep oracle disagrees with capnp 1.6.1" >&2
   diff -u "$sinc" "$sweeps" >&2 || true
   exit 1
 fi
@@ -72,7 +72,7 @@ awk '/^nrow / {
 }' "$raw" >"$nests"
 awk '/^  \{/ { print }' "$here/test/list_depth_nest_oracle.inc" >"$ninc"
 if ! cmp -s "$nests" "$ninc"; then
-  echo "nesting oracle disagrees with capnp 1.4.0" >&2
+  echo "nesting oracle disagrees with capnp 1.6.1" >&2
   diff -u "$ninc" "$nests" >&2 || true
   exit 1
 fi
@@ -83,7 +83,7 @@ awk '/^crow / {
 }' "$raw" >"$copies"
 awk '/^  \{[0-9]/ { print }' "$here/test/list_depth_copy_oracle.inc" >"$cinc"
 if ! cmp -s "$copies" "$cinc"; then
-  echo "struct copy oracle disagrees with capnp 1.4.0" >&2
+  echo "struct copy oracle disagrees with capnp 1.6.1" >&2
   diff -u "$cinc" "$copies" >&2 || true
   exit 1
 fi
@@ -91,7 +91,7 @@ fi
 awk '/^krow / { printf "  {%s, %s, %s},\n", $2, $3, $4 }' "$raw" >"$caps"
 awk '/^  \{[0-9]/ { print }' "$here/test/list_depth_cap_oracle.inc" >"$kinc"
 if ! cmp -s "$caps" "$kinc"; then
-  echo "capability nesting oracle disagrees with capnp 1.4.0" >&2
+  echo "capability nesting oracle disagrees with capnp 1.6.1" >&2
   diff -u "$kinc" "$caps" >&2 || true
   exit 1
 fi
@@ -106,7 +106,7 @@ awk '/^zrow / {
 }' "$raw" >"$zeros"
 awk '/^  \{[0-9]/ { print }' "$here/test/list_depth_zero_oracle.inc" >"$zinc"
 if ! cmp -s "$zeros" "$zinc"; then
-  echo "list root zero-tail oracle disagrees with capnp 1.4.0" >&2
+  echo "list root zero-tail oracle disagrees with capnp 1.6.1" >&2
   diff -u "$zinc" "$zeros" >&2 || true
   exit 1
 fi
@@ -114,7 +114,7 @@ fi
 awk '/^drow / { printf "  {%s, %s, %s, %s},\n", $2, $3, $4, $5 }' "$raw" >"$drows"
 awk '/^  \{[0-9]/ { print }' "$here/test/list_depth_data_oracle.inc" >"$dinc"
 if ! cmp -s "$drows" "$dinc"; then
-  echo "composite List(Data) oracle disagrees with capnp 1.4.0" >&2
+  echo "composite List(Data) oracle disagrees with capnp 1.6.1" >&2
   diff -u "$dinc" "$drows" >&2 || true
   exit 1
 fi

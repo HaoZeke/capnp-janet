@@ -239,7 +239,7 @@ CAPNP_LIST_READER int capnp_list_get_bool_inline(const capnp_ptr_t *list,
  *
  * An index past the end returns CAPNP_ERR_BOUNDS from
  * capnp_list_get_struct and capnp_list_getp for every element size,
- * before the nesting check. Cap'n Proto 1.4.0 List::Reader::operator[]
+ * before the nesting check. Cap'n Proto 1.6.1 List::Reader::operator[]
  * makes that check through KJ_IREQUIRE, which release builds compile
  * out, and getStructElement itself has no index bounds check.
  *
@@ -255,7 +255,7 @@ CAPNP_LIST_READER int capnp_list_get_bool_inline(const capnp_ptr_t *list,
  * checks nesting before the element size. capnp_list_get_struct returns
  * CAPNP_ERR_DEPTH when the list's depth_left is already zero, including
  * a bit list. When nesting remains, the struct's depth_left is one less
- * than the list's. Cap'n Proto 1.4.0 getStructElement requires
+ * than the list's. Cap'n Proto 1.6.1 getStructElement requires
  * nestingLimit above zero through KJ_REQUIRE. KJ_DASSERT checks that the
  * element bit offset is byte aligned, and that assert is active only in
  * KJ_DEBUG builds. A bit list checks nesting before the byte address.

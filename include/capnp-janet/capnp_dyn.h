@@ -21,8 +21,19 @@
 
 typedef struct capnp_dyn capnp_dyn_t;
 
+/* One capnp_dyn_t must not be used from 2 threads at once. Every call,
+ * including the getters that take a const pointer, writes the object's
+ * error text, fault record and traversal counter. Separate objects may be
+ * used from separate threads at the same time. */
+
+/* A request holding a node that SchemaLoader::load rejects fails as a
+ * whole with CAPNP_ERR_SCHEMA, and *out stays NULL. capnp_dyn_init_ex
+ * also writes the 1.6.1 exception description to err, truncated to
+ * err_len bytes; err is empty on success. */
 CAPNP_JANET_EXPORT int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
                                       size_t len);
+CAPNP_JANET_EXPORT int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request,
+                                         size_t len, char *err, size_t err_len);
 CAPNP_JANET_EXPORT void capnp_dyn_free(capnp_dyn_t *d);
 
 /* Empty string when the last decode succeeded or no decode has run.

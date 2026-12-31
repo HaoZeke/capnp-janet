@@ -1,4 +1,4 @@
-/* Return and stream frames checked against Cap'n Proto C++ 1.4.0.
+/* Return and stream frames checked against Cap'n Proto C++ 1.6.1.
  *
  * The Call builder does not set noPromisePipelining. Generated C++ sets
  * that bit when the result has no capabilities, so byte 48 of a Call is

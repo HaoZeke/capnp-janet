@@ -45,7 +45,7 @@ With nesting left, a byte address that overflows =size_t= returns
 
 A single far whose target segment is missing or has 0 words returns
 =CAPNP_ERR_KIND=. A double far whose content segment is missing or has 0
-words returns the same code. The C++ 1.4.0 exception text is on the
+words returns the same code. The C++ 1.6.1 exception text is on the
 [[file:parity.org][parity]] page.
 
 | Case | =depth_limit= | Result |
@@ -272,7 +272,7 @@ writes that pad when the object plus 1 word exceeds =max_seg_words=.
 =force_single= grows the last segment in place. Wire segment
 ids are 0-based. Setters store the bits they are given. A byte inside
 the segment and past the data section returns =CAPNP_OK= and writes
-those bytes. C++ 1.4.0 =StructBuilder::setDataField= writes those bytes
+those bytes. C++ 1.6.1 =StructBuilder::setDataField= writes those bytes
 too. A byte outside the segment returns =CAPNP_ERR_BOUNDS=. The segment rule covers
 =capnp_builder_set_u8=, =capnp_builder_set_u16=, =capnp_builder_set_u32=,
 =capnp_builder_set_u64=, =capnp_builder_set_f32=, =capnp_builder_set_f64=,
@@ -283,7 +283,7 @@ the call. A Janet setter does that when you pass the optional default.
 - =capnp_builder_init_sized= :: =void capnp_builder_init_sized(capnp_builder_t *b, size_t first_words)=.
 - =capnp_builder_free= :: =void capnp_builder_free(capnp_builder_t *b)=.
 - =capnp_builder_set_max_seg_words= :: =void capnp_builder_set_max_seg_words(capnp_builder_t *b, size_t max_words)=.
-  0 selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
+  0, or a value above =CAPNP_BUILDER_MAX_SEGMENT_WORDS=, selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
 - =capnp_builder_nsegs= :: =uint32_t capnp_builder_nsegs(const capnp_builder_t *b)=.
 - =capnp_builder_seg_words= :: =size_t capnp_builder_seg_words(const capnp_builder_t *b, uint32_t seg)=.
 - =capnp_builder_seg_data= :: =const uint8_t *capnp_builder_seg_data(const capnp_builder_t *b, uint32_t seg)=.
@@ -458,8 +458,18 @@ page.
   =in_len= is a multiple of 8. A broken caller length returns =CAPNP_ERR_ARG=.
 - =capnp_unpack= :: =int capnp_unpack(const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)=.
   A truncated tag or count returns =CAPNP_ERR_PACKED=.
+  An output buffer that would pass =SIZE_MAX= bytes returns =CAPNP_ERR_ALLOC=.
 - =capnp_canonicalize= :: =int capnp_canonicalize(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+  The root is read as =getRoot<AnyStruct>()= reads it. A null root gives
+  the zero-size struct. A list or capability root returns =CAPNP_ERR_KIND=.
 - =capnp_canonicalize_framed= :: =int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+- =capnp_message_is_canonical= :: =int capnp_message_is_canonical(const capnp_message_t *m, int *out)=.
+  This is =MessageReader::isCanonical=. =*out= is 1 when segment 0 holds
+  the root in canonical form and no other words, and segment 1 is absent
+  or empty. Reads charge a copy of =traversal_left= and check
+  =depth_limit=. A read that C++ throws on returns its error code.
+  The check recurses once per nesting level, so its C stack depth
+  follows =depth_limit=.
 
 * Pointer words
 
@@ -502,10 +512,17 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 * Dynamic schema
 
 =capnp_dyn_init= reads a =CodeGeneratorRequest= produced by
-=capnp compile -o-=. Field getters return the logical value, with the
+=capnp compile -o-=. Each node of the request loads as 1.6.1
+=SchemaLoader::load= loads it. A node that 1.6.1 rejects fails the whole
+request with =CAPNP_ERR_SCHEMA=, and =*out= stays =NULL=.
+=capnp_dyn_init_ex= also writes the 1.6.1 exception description.
+Field getters return the logical value, with the
 schema default applied. =capnp_dyn_error= is an empty string after a
 successful decode. A JSON value of the wrong type or out of range names
 the field. Unknown JSON fields are ignored.
+1 =capnp_dyn_t= must not be used from 2 threads at once, because every
+call writes its error text, fault record and traversal counter.
+Separate objects may be used from separate threads.
 A =type_name= is matched first against full scoped names, such as
 =Outer.Inner= or a top-level =S=. A bare name matches a nested type only
 when no type has that full name.
@@ -524,14 +541,15 @@ A Json.Value field passes the caller's depth.
 63 nested arrays in that field decode.
 64 nested arrays are a parse error, as in C++ 1.6.1.
 A flattened group, struct, or union arm adds 0 steps.
-The type of a flattened field is read at a schema nesting limit of 512.
-127 flattened =Wrap(T)= structs load.
-128 report =nestingLimit > 0=, and Cap'n Proto 1.6.1 loads them.
+The type and brand of a field are read at a schema nesting limit of 1
+level per pointer word of the schema request, and at least 512.
+A chain of 1000 flattened =Wrap(T)= structs loads, as in Cap'n Proto 1.6.1.
 A generic struct whose field adds 1 binding to its own type has no last
 JSON handler. =struct Grow(T) { next @0 :Grow(Box(T)); }= is that shape.
 JSON encode and decode return =CAPNP_ERR_KIND= for it. The error text
-starts with =too many generic type bindings for JSON=. The walk reads up to
-32768 type bindings, and 1 field type copies up to 32768.
+starts with =too many generic type bindings for JSON=. The type reads and
+handlers of 1 walk share a budget of 32768 plus 1 per pointer word of the
+schema request.
 64 empty JSON objects decode, and 65 fail. A chain of 64 empty
 objects decodes. The leaf is ={}=. A chain of 65 empty objects returns
 =CAPNP_ERR_KIND=. The error is a parse error. The error text is
@@ -546,6 +564,10 @@ token inside those delimiters counts as 1 more level. A leaf inside 63
 groups decodes. A leaf inside 64 groups is a parse error.
 
 - =capnp_dyn_init= :: =int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len)=.
+- =capnp_dyn_init_ex= :: =int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request, size_t len, char *err, size_t err_len)=.
+  Same as =capnp_dyn_init=. On =CAPNP_ERR_SCHEMA= it writes the 1.6.1
+  exception description to =err=, cut to =err_len= bytes. =err= is
+  empty on success.
 - =capnp_dyn_free= :: =void capnp_dyn_free(capnp_dyn_t *d)=.
 - =capnp_dyn_error= :: =const char *capnp_dyn_error(const capnp_dyn_t *d)=.
 - =capnp_dyn_get_bool= :: =int capnp_dyn_get_bool(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, int *out)=.
@@ -575,8 +597,7 @@ groups decodes. A leaf inside 64 groups is a parse error.
   - =name.field[index].nested=, a path into a struct or list constant
 
   =Outer.name= names a constant declared inside =Outer=. A bare name
-  finds a nested constant only when no constant at file scope has that
-  name.
+  matches a declaration at file scope only.
 - =capnp_dyn_eval_ex= :: =int capnp_dyn_eval_ex(capnp_dyn_t *d, const char *expr, int json, int pretty, char **out, size_t *len)=.
   =json= selects JSON. =pretty= keeps indentation. Eval JSON ignores
   JSON-name annotations.
@@ -802,7 +823,8 @@ nil. An in-range index of a primitive list panics.
 - =capnp/root= :: =(capnp/root msg)=.
 - =capnp/kind= :: =(capnp/kind ptr)= returns =:null=, =:struct=, =:list=,
   or =:cap=.
-- =capnp/getp= :: =(capnp/getp struct-ptr index)=.
+- =capnp/getp= :: =(capnp/getp struct-ptr index)=. An index outside 0 to
+  65535 panics with "pointer index out of range".
 - =capnp/get-u8= :: =(capnp/get-u8 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-i8= :: =(capnp/get-i8 struct-ptr byte-offset &opt schema-default)=.
 - =capnp/get-u16= :: =(capnp/get-u16 struct-ptr byte-offset &opt schema-default)=.
@@ -818,6 +840,8 @@ nil. An in-range index of a primitive list panics.
   subnormals, keep their bits.
 - =capnp/get-bool= :: =(capnp/get-bool struct-ptr bit-offset &opt schema-default)=.
 - =capnp/get-text= :: =(capnp/get-text struct-ptr ptr-index)=. A Janet string.
+  An index outside 0 to 65535 panics, as does a length above the Janet
+  string limit.
   On an aliased buffer, a later call still reads the message after the buffer grows.
 - =capnp/text-view= :: =(capnp/text-view struct-ptr ptr-index)=. A
   =capnp/bytes-view= of the segment bytes, valid while the message is
@@ -952,7 +976,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/set-list-void= :: =(capnp/set-list-void body pointer-index count)=.
 - =capnp/build-message= :: =(capnp/build-message dwords pwords fields)=.
   =fields= is an array of =[:u16 :u32 :u64 :f64 :bool :text]= triples
-  =[kind offset value]=. Other kinds are rejected.
+  =[kind offset value]=. Other kinds are rejected. For =:text= the offset
+  is a pointer index from 0 to 65535, and a larger index panics. The index
+  is not checked against =pwords=.
 - =capnp/rpc-connect= :: =(capnp/rpc-connect)=. A client vat. Outgoing
   frames queue until =capnp/rpc-flush=.
 - =capnp/rpc-flush= :: =(capnp/rpc-flush conn)=. Array of framed messages

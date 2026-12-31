@@ -70,7 +70,7 @@ That path skips =getStructElement=.
 A text or Data read still succeeds when =depth_left= is already 0.
 
 The bounds and depth order is in the [[file:reference.org][reference]],
-under Limits and errors. The C++ 1.4.0 rows are on the
+under Limits and errors. The C++ 1.6.1 rows are on the
 [[file:parity.org][parity]] page. =test/test_list_evolution.c= (meson
 target =list_evolution=) covers the upgrade shapes.
 =test/test_list_depth.c= covers the nesting.
@@ -176,7 +176,7 @@ Take a struct with 0 data words and 2 pointer slots.
 The first slot is null and the second is a =List(Void)= of length 3.
 That struct canonicalizes to
 =000000000000020000000000000000000100000018000000=.
-=capnp_canonicalize= returns 0, and C++ 1.4.0 =AnyStruct::canonicalize=
+=capnp_canonicalize= returns 0, and C++ 1.6.1 =AnyStruct::canonicalize=
 returns those bytes. =capnp_root= charges the root pointer twice and
 charges the struct data words and pointer words. =capnp_canonicalize=
 then follows =StructReader::totalSize=, which counts that struct body
@@ -202,6 +202,8 @@ Specification: https://capnproto.org/encoding#canonicalization
 
 =capnp_dyn_init= loads a =CodeGeneratorRequest=. You produce 1 with
 =capnp compile -o- schema.capnp=. The library reads that request.
+A request that Cap'n Proto 1.6.1 =SchemaLoader= rejects fails with
+=CAPNP_ERR_SCHEMA=. =capnp_dyn_init_ex= gives the reason.
 The official compiler parses =.capnp= source. Imports, generics, and annotations are whatever that compiler
 wrote.
 

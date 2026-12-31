@@ -43,7 +43,7 @@ struct ThirdPartyCapId {
 
 struct JoinKeyPart {
   # Same shape the two-party layer uses. Level-3 messages are answered
-  # with Unimplemented, as in C++ 1.4.0.
+  # with Unimplemented, as in C++ 1.6.1.
 
   joinId @0 :UInt32;
   partCount @1 :UInt16;

@@ -17,8 +17,12 @@ int capnp_nest_struct_fail(const capnp_ptr_t *list) {
   return CAPNP_ERR_DEPTH;
 }
 
+/* A segment past CAPNP_BUILDER_MAX_SEGMENT_WORDS cannot be read back,
+ * and its byte count can pass SIZE_MAX on a 32-bit target. */
 static size_t lim_words(const capnp_builder_t *b) {
-  return b->max_seg_words ? b->max_seg_words : CAPNP_BUILDER_MAX_SEGMENT_WORDS;
+  return b->max_seg_words && b->max_seg_words < CAPNP_BUILDER_MAX_SEGMENT_WORDS
+             ? b->max_seg_words
+             : CAPNP_BUILDER_MAX_SEGMENT_WORDS;
 }
 
 static int raw_slot_checked(const capnp_bptr_t *slot) {
@@ -314,6 +318,15 @@ static size_t seg_fit(const capnp_builder_t *b, uint32_t seg) {
   return s->cap;
 }
 
+/* The shared block holds every segment, so its size can pass SIZE_MAX
+ * on a 32-bit target while each segment is in range. */
+static int block_end_bytes(size_t off, size_t words, size_t *out) {
+  if (words > (SIZE_MAX - off) / CAPNP_WORD_BYTES)
+    return CAPNP_ERR_ALLOC;
+  *out = off + words * CAPNP_WORD_BYTES;
+  return CAPNP_OK;
+}
+
 static int grow_block(capnp_builder_t *b, size_t new_bytes) {
   struct shared_block *r = shared_find(b);
   uint8_t *p;
@@ -353,17 +366,19 @@ static int grow_exact(capnp_builder_t *b, uint32_t seg, size_t need) {
     size_t off = (size_t)(s->data - r->block);
     size_t extra = (need - s->cap) * CAPNP_WORD_BYTES;
     size_t old_end = off + s->cap * CAPNP_WORD_BYTES;
+    size_t new_end;
     if (old_end == r->block_end) {
-      if (grow_block(b, off + need * CAPNP_WORD_BYTES))
+      if (block_end_bytes(off, need, &new_end) || grow_block(b, new_end))
         return CAPNP_ERR_ALLOC;
       r = shared_find(b);
       s = &b->segs[seg];
       s->data = r->block + off;
       s->cap = need;
-      r->block_end = off + need * CAPNP_WORD_BYTES;
+      r->block_end = new_end;
       return CAPNP_OK;
     }
-    if (grow_block(b, r->block_cap + extra))
+    if (extra > SIZE_MAX - r->block_cap ||
+        grow_block(b, r->block_cap + extra))
       return CAPNP_ERR_ALLOC;
     r = shared_find(b);
     s = &b->segs[seg];
@@ -408,11 +423,11 @@ static int append_segment_fit(capnp_builder_t *b, size_t phys, size_t fit) {
     struct capnp_builder_priv *priv = builder_priv(b);
     if (priv && priv->malloc_mode && b->nsegs >= 1) {
       struct shared_block *r = shared_adopt(b);
-      size_t off;
+      size_t off, end;
       if (!r)
         return CAPNP_ERR_ALLOC;
       off = r->block_end;
-      if (grow_block(b, off + phys * CAPNP_WORD_BYTES))
+      if (block_end_bytes(off, phys, &end) || grow_block(b, end))
         return CAPNP_ERR_ALLOC;
       r = shared_find(b);
       s = &b->segs[b->nsegs];
@@ -421,7 +436,7 @@ static int append_segment_fit(capnp_builder_t *b, size_t phys, size_t fit) {
       s->cap = phys;
       if (shared_set_fit(r, b->nsegs, fit))
         return CAPNP_ERR_ALLOC;
-      r->block_end = off + phys * CAPNP_WORD_BYTES;
+      r->block_end = end;
       b->nsegs++;
       return CAPNP_OK;
     }
@@ -3581,7 +3596,7 @@ int capnp_builder_new_orphan_list(capnp_builder_t *b, int esize, uint32_t count,
     return CAPNP_ERR_ARG;
   if (list_nwords(esize, count, &n))
     return CAPNP_ERR_KIND;
-  /* C++ 1.4.0 rejects an element count above 2^29-1 when the orphan is
+  /* C++ 1.6.1 rejects an element count above 2^29-1 when the orphan is
    * created, for every element size, not when it is adopted. */
   if (count > CAPNP_BUILDER_MAX_SEGMENT_WORDS)
     return CAPNP_ERR_BOUNDS;
@@ -3626,7 +3641,7 @@ int capnp_builder_new_orphan_struct_list(capnp_builder_t *b, uint32_t count,
   if (!b || !o)
     return CAPNP_ERR_ARG;
   /* The tag stores the element count in a 30-bit field, and
-   * capnp_wp_make_struct keeps only those bits. C++ 1.4.0 rejects an
+   * capnp_wp_make_struct keeps only those bits. C++ 1.6.1 rejects an
    * element count above 2^29-1 before writing the tag. A larger count
    * would be truncated (2^30 becomes zero) and still adopt. */
   if (count > CAPNP_BUILDER_MAX_SEGMENT_WORDS)

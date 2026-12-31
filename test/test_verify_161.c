@@ -15,6 +15,11 @@
  */
 #include <capnp-janet/capnp_dyn.h>
 
+/* Loads each node as its own SchemaLoader::load call would, so every
+ * node's check can be read. capnp_dyn_init fails on the first. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on);
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,7 +96,7 @@ static void check_row(const char *dir, const char *file, const char *type,
   capnp_dyn_t *d = NULL;
   int rc;
   snprintf(path, sizeof(path), "%s/%s", dir, file);
-  if (read_file(path, &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+  if (read_file(path, &req, &rn) || capnp_dyn_init_copy(&d, req, rn, 1) != CAPNP_OK) {
     fail(file, "init");
     free(req);
     capnp_dyn_free(d);
@@ -271,7 +276,7 @@ static void check_nest(const char *dir) {
   char *s;
   int i;
   snprintf(path, sizeof(path), "%s/nest.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("nest", "init");
     free(req);
     capnp_dyn_free(d);
@@ -362,7 +367,7 @@ static void check_union_chain(const char *dir) {
   capnp_dyn_t *d = NULL;
   char *s;
   snprintf(path, sizeof(path), "%s/union-chain.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("union-chain", "init");
     free(req);
     capnp_dyn_free(d);
@@ -396,7 +401,7 @@ static void check_json_value_field(const char *dir) {
   capnp_dyn_t *d = NULL;
   char *inner, *s;
   snprintf(path, sizeof(path), "%s/json-value-field.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("json-value-field", "init");
     free(req);
     capnp_dyn_free(d);
@@ -467,7 +472,7 @@ static void check_list_chain(const char *dir) {
   capnp_dyn_t *d = NULL;
   char *s;
   snprintf(path, sizeof(path), "%s/list-chain.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("list-chain", "init");
     free(req);
     capnp_dyn_free(d);
@@ -502,7 +507,7 @@ static void check_json_value_list(const char *dir) {
   capnp_dyn_t *d = NULL;
   char *inner, *s;
   snprintf(path, sizeof(path), "%s/json-value-list.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("json-value-list", "init");
     free(req);
     capnp_dyn_free(d);
@@ -544,7 +549,7 @@ static void check_json_value_flat(const char *dir) {
   capnp_dyn_t *d = NULL;
   char *inner, *s;
   snprintf(path, sizeof(path), "%s/json-value-flat.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("json-value-flat", "init");
     free(req);
     capnp_dyn_free(d);
@@ -594,7 +599,7 @@ static void check_flat_chain(const char *dir) {
   const char *one = "{\"v\":1}";
   const char *two = "{\"v\":2}";
   snprintf(path, sizeof(path), "%s/flat-chain.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("flat-chain", "init");
     free(req);
     capnp_dyn_free(d);
@@ -674,7 +679,7 @@ static void check_flat_cycle(const char *dir) {
   const char *err;
   int rc;
   snprintf(path, sizeof(path), "%s/flat-cycle.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("flat-cycle", "init");
     free(req);
     capnp_dyn_free(d);
@@ -744,7 +749,7 @@ static void check_flat_union_chain(const char *dir) {
   const char *err;
   int rc;
   snprintf(path, sizeof(path), "%s/flat-union-chain.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("flat-union", "init");
     free(req);
     capnp_dyn_free(d);
@@ -848,7 +853,7 @@ static void check_flat_more(const char *dir) {
   const char *use_json = "{\"w\":{\"v\":1}}";
   int rc;
   snprintf(path, sizeof(path), "%s/flat-more.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("flat-more", "init");
     free(req);
     capnp_dyn_free(d);
@@ -917,7 +922,7 @@ static void check_flat_brand(const char *dir) {
   const char *err;
   int rc;
   snprintf(path, sizeof(path), "%s/flat-brand.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("flat-brand", "init");
     free(req);
     capnp_dyn_free(d);
@@ -1004,7 +1009,7 @@ static void check_flat_names(const char *dir) {
   const char *use_json = "{\"w\":{\"v\":1}}";
 
   snprintf(path, sizeof(path), "%s/flat-names.bin", dir);
-  if (read_file(path, &req, &n) || capnp_dyn_init(&d, req, n) != CAPNP_OK) {
+  if (read_file(path, &req, &n) || capnp_dyn_init_copy(&d, req, n, 1) != CAPNP_OK) {
     fail("flat-names", "init");
     free(req);
     capnp_dyn_free(d);

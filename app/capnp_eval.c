@@ -20,12 +20,14 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 enum {
@@ -183,7 +185,74 @@ fail:
 typedef struct {
   int soft;
   int fatal;
+  /* The first soft error of the message being converted, which
+   * ParseErrorCatcher prints after the message. */
+  int pending;
+  char desc[1024];
+  char loc[64];
+  /* Why the run ended, where `capnp` throws an uncaught exception. */
+  char abort_msg[1024];
 } conv_err_t;
+
+static void conv_abort_note(conv_err_t *e, const char *msg) {
+  if (!e->abort_msg[0])
+    snprintf(e->abort_msg, sizeof(e->abort_msg), "%s", msg);
+}
+
+static void conv_abort(const conv_err_t *e) {
+  fflush(stdout);
+  fprintf(stderr, "capnp-eval: %s\n",
+          e->abort_msg[0] ? e->abort_msg : "the message cannot be converted");
+}
+
+static void conv_note(conv_err_t *e, const char *desc, const char *loc) {
+  e->soft = 1;
+  if (e->pending)
+    return;
+  e->pending = 1;
+  snprintf(e->desc, sizeof(e->desc), "%s", desc);
+  snprintf(e->loc, sizeof(e->loc), "%s", loc);
+}
+
+/* The library reports a reader error by kind only, so these name the
+ * kind with the kj text of its most common check. */
+static void conv_note_rc(conv_err_t *e, int rc) {
+  switch (rc) {
+  case CAPNP_ERR_BOUNDS:
+    conv_note(e, "Message contains an out-of-bounds pointer.",
+              "capnp/layout.c++");
+    break;
+  case CAPNP_ERR_KIND:
+    conv_note(e, "Schema mismatch: Message contains a pointer of the wrong "
+                 "kind.",
+              "capnp/layout.c++");
+    break;
+  case CAPNP_ERR_DEPTH:
+    conv_note(e, "Message is too deeply-nested or contains cycles.  See "
+                 "capnp::ReaderOptions.",
+              "capnp/layout.c++");
+    break;
+  case CAPNP_ERR_TRAVERSAL:
+    conv_note(e, "Exceeded message traversal limit.  See "
+                 "capnp::ReaderOptions.",
+              "capnp/arena.c++:153");
+    break;
+  case CAPNP_ERR_SEGMENT:
+    conv_note(e, "Message contains far pointer to unknown segment.",
+              "capnp/layout.c++");
+    break;
+  default:
+    conv_note(e, "Message is invalid.", "capnp/layout.c++");
+    break;
+  }
+}
+
+/* getRoot on a message whose segment 0 is empty (capnp/message.c++). */
+#define NO_ROOT_DESC                                                         \
+  "expected segment != nullptr && segment->checkObject("                     \
+  "segment->getStartPtr(), ONE * WORDS); Message did not contain a root "    \
+  "pointer."
+#define NO_ROOT_LOC "capnp/message.c++:99"
 
 /* Records a reader error; nonzero when the conversion cannot go on. */
 static int conv_failed(conv_err_t *e, int rc) {
@@ -191,8 +260,25 @@ static int conv_failed(conv_err_t *e, int rc) {
     e->fatal = 1;
     return -1;
   }
-  e->soft = 1;
+  conv_note_rc(e, rc);
   return 0;
+}
+
+/* ParseErrorCatcher::release in capnp.c++, after each message. */
+static void conv_report(conv_err_t *e) {
+  if (!e->pending)
+    return;
+  fflush(stdout);
+  fprintf(stderr,
+          "*** ERROR CONVERTING PREVIOUS MESSAGE ***\n"
+          "The following error occurred while converting the message above.\n"
+          "This probably means the input data is invalid/corrupted.\n"
+          "Exception description: %s\n"
+          "Code location: %s\n"
+          "*** END ERROR ***\n",
+          e->desc, e->loc);
+  fflush(stderr);
+  e->pending = 0;
 }
 
 static void store_null(capnp_builder_t *b, uint32_t seg, size_t word) {
@@ -414,23 +500,33 @@ static int rebuild_message(const capnp_ptr_t *root, size_t seg_words,
   return rc == CAPNP_OK ? 0 : -1;
 }
 
+/* Nesting limit of a conversion, set by run_convert. */
+static int depth_cap = INT_MAX;
+
+/* depth_cap, or the word count of @m plus 2 when that is lower. */
+static int message_depth_cap(const capnp_message_t *m) {
+  uint64_t words = 2;
+  uint32_t i;
+  for (i = 0; i < m->nsegs && words < (uint64_t)depth_cap; i++)
+    words += m->segs[i].words;
+  return words < (uint64_t)depth_cap ? (int)words : depth_cap;
+}
+
 /* C++ canonicalize ends with KJ_ASSERT(isCanonical()), which a copy that
- * wrote null for a corrupt pointer can fail. */
+ * wrote null for a corrupt pointer can fail. MessageBuilder::isCanonical
+ * has no nesting limit and does not require every word to be read. */
 static int is_canonical(const uint8_t *can, size_t clen) {
   capnp_segment_t seg;
   capnp_message_t m = {0};
-  uint8_t *again = NULL;
-  size_t alen = 0;
-  int ok;
+  int ok = 0;
   seg.data = can;
   seg.words = clen / CAPNP_WORD_BYTES;
   if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK)
     return 0;
   m.traversal_left = UINT64_MAX;
-  m.depth_limit = INT_MAX;
-  ok = capnp_canonicalize(&m, &again, &alen) == CAPNP_OK && alen == clen &&
-       memcmp(again, can, clen) == 0;
-  free(again);
+  m.depth_limit = message_depth_cap(&m);
+  if (capnp_message_is_canonical(&m, &ok) != CAPNP_OK)
+    ok = 0;
   capnp_message_free(&m);
   return ok;
 }
@@ -479,13 +575,20 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
     int soft = 0;
     int crc = capnp_canonicalize_recover(root, &bytes, &len, &soft);
     if (crc != CAPNP_OK) {
+      if (crc == CAPNP_ERR_DEPTH)
+        conv_abort_note(e, "capnp/layout.c++: failed: Message is too "
+                           "deeply-nested or contains cycles.  See "
+                           "capnp::ReaderOptions.");
       conv_failed(e, crc);
       break;
     }
     if (soft) {
-      e->soft = 1;
-      if (!is_canonical(bytes, len))
+      conv_note_rc(e, 0);
+      if (!is_canonical(bytes, len)) {
+        conv_abort_note(e, "capnp/layout.c++:2998: failed: expected "
+                           "builder.isCanonical()");
         break;
+      }
     }
     rc = write_bytes(bytes, len);
     break;
@@ -499,6 +602,11 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
     erc = capnp_dyn_encode_recover(dyn, type_name, root, to_fmt == FMT_JSON,
                                    pretty, &text, &len, &werr);
     if (erc != CAPNP_OK) {
+      if (capnp_dyn_error(dyn)[0])
+        conv_abort_note(e, capnp_dyn_error(dyn));
+      else if (erc == CAPNP_ERR_ALLOC)
+        conv_abort_note(e, "(unknown):-1: overloaded: std::bad_alloc: "
+                           "std::bad_alloc");
       conv_failed(e, erc);
       break;
     }
@@ -519,6 +627,32 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
   return rc;
 }
 
+/* The readStructPointer check (capnp/layout.c++) a near root pointer
+ * fails. A far root keeps the generic text. */
+static void note_root_error(conv_err_t *e, const capnp_message_t *m, int rc) {
+  uint64_t w = capnp_load_le64(m->segs[0].data);
+  unsigned kind = (unsigned)(w & 3u);
+  if (kind == 1u || kind == 3u) {
+    char desc[200];
+    snprintf(desc, sizeof(desc),
+             "expected ref->kind() == WirePointer::STRUCT [%u == 0]; Schema "
+             "mismatch: Message contains non-struct pointer where struct "
+             "pointerwas expected.",
+             kind);
+    conv_note(e, desc, "capnp/layout.c++:2198");
+  } else if (kind == 0u && rc == CAPNP_ERR_BOUNDS) {
+    conv_note(e,
+              "expected boundsCheck(segment, ptr, ref->structRef.wordSize()); "
+              "Message contained out-of-bounds struct pointer. This usually "
+              "indicates that the input data was corrupted, used a different "
+              "encoding than specified (e.g. packed vs. non-packed), or was "
+              "not a Cap'n Proto message to begin with. Note that this error "
+              "is NOT due to a schema mismatch; the input is invalid "
+              "regardless of schema.",
+              "capnp/layout.c++:2204");
+  }
+}
+
 /* getRoot<AnyStruct>(): a root that cannot be read as a struct reads as
  * an empty one after a recoverable error. */
 static int message_root(capnp_message_t *view, const capnp_message_t *m,
@@ -533,6 +667,8 @@ static int message_root(capnp_message_t *view, const capnp_message_t *m,
     return 0;
   if (rc == CAPNP_OK)
     rc = CAPNP_ERR_KIND;
+  if (rc != CAPNP_ERR_IO && m->nsegs > 0 && m->segs[0].words > 0)
+    note_root_error(e, m, rc);
   if (conv_failed(e, rc))
     return -1;
   memset(root, 0, sizeof(*root));
@@ -554,10 +690,18 @@ static int convert_message(capnp_dyn_t *dyn, const char *type_name,
 static int write_converted_message(capnp_dyn_t *dyn, const char *type_name,
                                    const capnp_message_t *m, int to_fmt,
                                    int pretty, size_t seg_words) {
-  conv_err_t e = {0, 0};
+  conv_err_t e;
+  memset(&e, 0, sizeof(e));
   if (convert_message(dyn, type_name, m, to_fmt, pretty, seg_words, &e))
     return -1;
   return e.soft ? -1 : 0;
+}
+
+static void take_stream_soft(kj_stream_t *st, conv_err_t *e) {
+  if (!st->soft_pending)
+    return;
+  conv_note(e, st->soft_desc, st->soft_loc ? st->soft_loc : "");
+  st->soft_pending = 0;
 }
 
 /* SEGMENT_WORD_COUNT_BITS in capnp/common.h. */
@@ -577,7 +721,8 @@ static int read_stream_message(kj_stream_t *st, int packed,
   uint8_t *sizes = NULL, *buf;
   capnp_segment_t *segs;
   uint32_t nseg, i;
-  size_t s0, total, filled, off;
+  size_t s0, filled, off;
+  uint64_t total;
   int rc;
 
   *body = NULL;
@@ -585,13 +730,19 @@ static int read_stream_message(kj_stream_t *st, int packed,
   kj_stream_read(st, packed, first, 8, 8, NULL);
   if (st->fatal)
     return -1;
+  take_stream_soft(st, e);
   nseg = capnp_load_le32(first) + 1u;
   s0 = capnp_load_le32(first + 4);
   /* C++ takes the total from the first size before it recovers from too
    * many segments, so it still reads that many words. */
   total = s0;
   if (capnp_load_le32(first) >= 511u) {
-    e->soft = 1;
+    char desc[96];
+    snprintf(desc, sizeof(desc),
+             "expected firstWord[0].get() < 511 [%u < 511]; Message has too "
+             "many segments.",
+             (unsigned)capnp_load_le32(first));
+    conv_note(e, desc, "capnp/serialize.c++:196");
     nseg = 1;
     s0 = 0;
   }
@@ -610,11 +761,12 @@ static int read_stream_message(kj_stream_t *st, int packed,
   }
   /* C++ allocates the whole message up front; failing that ends the run. */
   if (total > SIZE_MAX / CAPNP_WORD_BYTES ||
-      !(buf = (uint8_t *)calloc(total ? total : 1, CAPNP_WORD_BYTES))) {
+      !(buf = (uint8_t *)calloc(total ? (size_t)total : 1,
+                                CAPNP_WORD_BYTES))) {
     free(sizes);
     return -1;
   }
-  filled = total * CAPNP_WORD_BYTES;
+  filled = (size_t)total * CAPNP_WORD_BYTES;
   if (nseg == 1) {
     kj_stream_read(st, packed, buf, filled, filled, NULL);
   } else {
@@ -651,7 +803,7 @@ static int read_stream_message(kj_stream_t *st, int packed,
   }
   /* getRoot recovers from an empty segment 0 as an empty struct. */
   if (s0 == 0) {
-    e->soft = 1;
+    conv_note(e, NO_ROOT_DESC, NO_ROOT_LOC);
     segs[0].data = null_root;
     segs[0].words = 1;
   }
@@ -674,13 +826,15 @@ static int read_stream_message(kj_stream_t *st, int packed,
     free(buf);
     return -1;
   }
+  take_stream_soft(st, e);
   *body = buf;
   return 0;
 }
 
 /* computeUnpackedSizeInWords: its checks cannot be recovered from. */
 static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
-  size_t pos = 0, total = 0;
+  size_t pos = 0;
+  uint64_t total = 0;
   while (pos < n) {
     unsigned tag = p[pos], count = 0, bit;
     for (bit = 0; bit < 8; bit++)
@@ -704,7 +858,9 @@ static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
       pos += words * CAPNP_WORD_BYTES;
     }
   }
-  *out = total;
+  if (total > SIZE_MAX / CAPNP_WORD_BYTES)
+    return -1;
+  *out = (size_t)total;
   return 0;
 }
 
@@ -730,7 +886,7 @@ static int read_flat_packed(const uint8_t *in, size_t len, uint8_t **out,
     return -1;
   }
   if (st.soft)
-    e->soft = 1;
+    conv_note(e, st.soft_desc, st.soft_loc ? st.soft_loc : "");
   *out = buf;
   *out_len = words * CAPNP_WORD_BYTES;
   return 0;
@@ -921,22 +1077,309 @@ static int input_impossible(int fmt, const uint8_t *p, size_t n) {
 }
 
 /* `capnp` lifts the nesting and traversal limits for every conversion,
- * since it is a debugging tool. */
+ * since it is a debugging tool. Every path through a message without a
+ * cycle reads a different nonzero pointer word at each level, so only a
+ * cycle nests deeper than the message has words. */
 static void lift_limits(capnp_message_t *m) {
   m->traversal_left = UINT64_MAX;
-  m->depth_limit = INT_MAX;
+  m->depth_limit = message_depth_cap(m);
 }
 
+static int convert_input(capnp_dyn_t *dyn, const char *type_name,
+                         int from_fmt, int to_fmt, int pretty,
+                         size_t seg_words, int quiet, char *in_buf,
+                         size_t in_len);
+
+typedef struct {
+  capnp_dyn_t *dyn;
+  const char *type_name;
+  int from_fmt, to_fmt, pretty, quiet, rc;
+  size_t seg_words, in_len;
+  char *in_buf;
+} convert_job_t;
+
+static void use_alt_stack(void);
+
+static void drop_alt_stack(void) {
+  stack_t off;
+  /* AddressSanitizer unmaps an alternate stack left at thread exit. */
+  memset(&off, 0, sizeof(off));
+  off.ss_flags = SS_DISABLE;
+  sigaltstack(&off, NULL);
+}
+
+static void *convert_thread(void *arg) {
+  convert_job_t *j = (convert_job_t *)arg;
+  use_alt_stack();
+  j->rc = convert_input(j->dyn, j->type_name, j->from_fmt, j->to_fmt,
+                        j->pretty, j->seg_words, j->quiet, j->in_buf,
+                        j->in_len);
+  drop_alt_stack();
+  return NULL;
+}
+
+/* Upper bound on the stack one nesting level takes in any conversion,
+ * with room for sanitizer builds. */
+#define STACK_PER_LEVEL ((uint64_t)32 * 1024)
+#define STACK_BASE ((uint64_t)1024 * 1024)
+#define STACK_ALIGN ((uint64_t)64 * 1024)
+
+static int depth_for_stack(uint64_t stack, int want) {
+  uint64_t d = stack > STACK_BASE ? (stack - STACK_BASE) / STACK_PER_LEVEL : 0;
+  if (d < 1)
+    d = 1;
+  return d < (uint64_t)want ? (int)d : want;
+}
+
+/* Largest stack to ask for. A thread stack counts against RLIMIT_AS, and
+ * since Linux 4.7 against RLIMIT_DATA too, so under a finite limit the
+ * stack takes at most 1 / @share of it and leaves the rest for the heap. */
+static uint64_t stack_ceiling(unsigned share) {
+  static const int res[] = {RLIMIT_AS, RLIMIT_DATA};
+  uint64_t ceiling = sizeof(size_t) < 8 ? (uint64_t)1 << 30 : (uint64_t)1 << 36;
+  struct rlimit rl;
+  size_t i;
+  for (i = 0; i < sizeof(res) / sizeof(res[0]); i++) {
+    uint64_t cap;
+    if (getrlimit(res[i], &rl) != 0 || rl.rlim_cur == RLIM_INFINITY)
+      continue;
+    cap = (uint64_t)rl.rlim_cur / share;
+    if (cap < 2 * STACK_BASE)
+      cap = 2 * STACK_BASE;
+    if (ceiling > cap)
+      ceiling = cap;
+  }
+  return ceiling;
+}
+
+/* Runs @fn on a thread whose stack holds @want levels, from @lowest to
+ * @ceiling bytes, halving while the thread cannot start, and sets
+ * depth_cap to the levels that stack holds. Returns 0 once @fn has run.
+ * macOS takes only a multiple of the page size, so each size is rounded
+ * down to 64 KiB. */
+static int run_on_thread(int want, uint64_t lowest, uint64_t ceiling,
+                         void *(*fn)(void *), void *arg) {
+  uint64_t stack = STACK_BASE + (uint64_t)want * STACK_PER_LEVEL;
+  pthread_attr_t attr;
+  pthread_t th;
+  if (lowest < 2 * STACK_BASE)
+    lowest = 2 * STACK_BASE;
+  if (lowest > ceiling)
+    lowest = ceiling;
+  if (stack > ceiling)
+    stack = ceiling;
+  if (stack < lowest)
+    stack = lowest;
+  for (; stack >= 2 * STACK_BASE; stack /= 2) {
+    int rc;
+    stack &= ~(uint64_t)(STACK_ALIGN - 1);
+    if (pthread_attr_init(&attr) != 0)
+      break;
+    rc = pthread_attr_setstacksize(&attr, (size_t)stack);
+    if (rc == 0) {
+      depth_cap = depth_for_stack(stack, want);
+      rc = pthread_create(&th, &attr, fn, arg);
+    }
+    pthread_attr_destroy(&attr);
+    if (rc == 0) {
+      pthread_join(th, NULL);
+      return 0;
+    }
+  }
+  return -1;
+}
+
+/* Levels the deepest pointer path of @m takes, as the reader counts them,
+ * plus 2. A message built from text or JSON shares no pointer, so the walk
+ * reads each pointer word once; past that many reads it returns INT_MAX. */
+static int built_depth(const capnp_message_t *m) {
+  typedef struct {
+    capnp_ptr_t p;
+    uint32_t next;
+  } walk_fr_t;
+  capnp_message_t view;
+  capnp_ptr_t c;
+  walk_fr_t *st;
+  size_t sp = 1, cap = 64;
+  uint64_t budget = 2, top;
+  int least, out = INT_MAX;
+  uint32_t i;
+  view = *m;
+  view.owned = NULL;
+  view.ready = 0;
+  view.depth_limit = INT_MAX;
+  view.traversal_left = UINT64_MAX;
+  for (i = 0; i < view.nsegs; i++)
+    budget += view.segs[i].words;
+  if (capnp_root(&view, &c) != CAPNP_OK ||
+      (c.kind != CAPNP_PK_STRUCT && c.kind != CAPNP_PK_LIST))
+    return 2;
+  st = (walk_fr_t *)malloc(cap * sizeof(*st));
+  if (!st)
+    return INT_MAX;
+  st[0].p = c;
+  st[0].next = 0;
+  top = (uint64_t)c.depth_left;
+  least = c.depth_left;
+  while (sp > 0) {
+    const capnp_ptr_t *p = &st[sp - 1].p;
+    uint32_t n = 0;
+    int rc;
+    if (p->kind == CAPNP_PK_STRUCT)
+      n = p->pwords;
+    else if (p->esize == CAPNP_SZ_PTR || p->esize == CAPNP_SZ_COMPOSITE)
+      n = p->count;
+    if (st[sp - 1].next >= n) {
+      sp--;
+      continue;
+    }
+    if (budget-- == 0)
+      goto done;
+    i = st[sp - 1].next++;
+    if (p->kind == CAPNP_PK_STRUCT)
+      rc = capnp_getp(p, (uint16_t)i, &c);
+    else if (p->esize == CAPNP_SZ_COMPOSITE)
+      rc = capnp_list_get_struct(p, i, &c);
+    else
+      rc = capnp_list_getp(p, i, &c);
+    if (rc != CAPNP_OK ||
+        (c.kind != CAPNP_PK_STRUCT && c.kind != CAPNP_PK_LIST))
+      continue;
+    if (c.depth_left < least)
+      least = c.depth_left;
+    if (sp == cap) {
+      walk_fr_t *ns;
+      if (cap > SIZE_MAX / 2 / sizeof(*st))
+        goto done;
+      ns = (walk_fr_t *)realloc(st, 2 * cap * sizeof(*st));
+      if (!ns)
+        goto done;
+      st = ns;
+      cap *= 2;
+    }
+    st[sp].p = c;
+    st[sp].next = 0;
+    sp++;
+  }
+  top -= (uint64_t)least;
+  out = top < (uint64_t)INT_MAX - 3 ? (int)top + 3 : INT_MAX;
+done:
+  free(st);
+  return out;
+}
+
+typedef struct {
+  capnp_dyn_t *dyn;
+  const char *type_name;
+  capnp_message_t *m;
+  int to_fmt, pretty, rc;
+  size_t seg_words;
+  conv_err_t *e;
+} built_job_t;
+
+static void *built_thread(void *arg) {
+  built_job_t *j = (built_job_t *)arg;
+  use_alt_stack();
+  capnp_dyn_set_max_depth(depth_cap);
+  lift_limits(j->m);
+  j->rc = convert_message(j->dyn, j->type_name, j->m, j->to_fmt, j->pretty,
+                          j->seg_words, j->e);
+  drop_alt_stack();
+  return NULL;
+}
+
+/* A message built from JSON can nest deeper than its input is long,
+ * through $Json.flatten. When it takes more levels than depth_cap, it
+ * converts on a thread with a stack for its depth, which takes at most a
+ * quarter of a finite address space or data limit. */
+static int convert_built(capnp_dyn_t *dyn, const char *type_name,
+                         capnp_message_t *m, int to_fmt, int pretty,
+                         size_t seg_words, conv_err_t *e) {
+  built_job_t j;
+  uint64_t words = 2;
+  uint32_t i;
+  int saved = depth_cap, need = 0;
+  for (i = 0; i < m->nsegs && words <= (uint64_t)depth_cap; i++)
+    words += m->segs[i].words;
+  if (words > (uint64_t)depth_cap)
+    need = built_depth(m);
+  if (need > depth_cap) {
+    j.dyn = dyn;
+    j.type_name = type_name;
+    j.m = m;
+    j.to_fmt = to_fmt;
+    j.pretty = pretty;
+    j.seg_words = seg_words;
+    j.e = e;
+    j.rc = 1;
+    if (run_on_thread(need, 0, stack_ceiling(4), built_thread, &j) == 0) {
+      depth_cap = saved;
+      capnp_dyn_set_max_depth(saved);
+      return j.rc;
+    }
+    depth_cap = saved;
+  }
+  lift_limits(m);
+  return convert_message(dyn, type_name, m, to_fmt, pretty, seg_words, e);
+}
+
+/* `capnp` reads a message with no nesting limit, so a cycle or deep
+ * enough nesting overflows its stack (capnp 1.6.1 ends with signal 11
+ * on a message whose pointer refers back to its own struct). The
+ * conversion runs on a thread with a stack for depth_cap levels, and
+ * reports a nesting error when a limit is reached. A binary message
+ * without a cycle nests no deeper than its input is long, because each
+ * nonzero pointer word takes at least 1 input byte. Text and JSON input
+ * open a parenthesis, brace or bracket for each level they decode, up to
+ * capnp_dyn_value_nest_limit, and convert_built sizes the stack for a
+ * message they build. Under a finite RLIMIT_AS or RLIMIT_DATA the stack
+ * takes at most 1/4 of it, as in convert_built. A binary flat-wrap-1000
+ * message nests 1002 levels and needs more than 32 MiB, 1/8 of the
+ * 256 MiB limit under which 1.6.1 converts it. */
 static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                        int from_fmt, int to_fmt, int pretty, size_t seg_words,
                        int quiet) {
-  size_t in_len = 0;
-  char *in_buf;
-  conv_err_t e = {0, 0};
-  capnp_dyn_set_max_depth(INT_MAX);
-  in_buf = read_all(stdin, &in_len);
-  if (!in_buf)
+  convert_job_t j;
+  struct rlimit rl;
+  uint64_t lowest = 8u * 1024 * 1024, stack;
+  int want;
+  memset(&j, 0, sizeof(j));
+  j.in_buf = read_all(stdin, &j.in_len);
+  if (!j.in_buf)
     return 1;
+  j.dyn = dyn;
+  j.type_name = type_name;
+  j.from_fmt = from_fmt;
+  j.to_fmt = to_fmt;
+  j.pretty = pretty;
+  j.seg_words = seg_words;
+  j.quiet = quiet;
+  want = j.in_len < (size_t)INT_MAX - 2 ? (int)j.in_len + 2 : INT_MAX;
+  if ((from_fmt == FMT_TEXT || from_fmt == FMT_JSON) &&
+      want > 2 * capnp_dyn_value_nest_limit() + 2)
+    want = 2 * capnp_dyn_value_nest_limit() + 2;
+  stack = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY
+              ? (uint64_t)rl.rlim_cur
+              : lowest;
+  if (stack > lowest)
+    lowest = stack;
+  /* The main thread's stack grows as it is used, where a thread stack
+   * takes all of its address space up front. */
+  if (depth_for_stack(stack, want) < want &&
+      run_on_thread(want, lowest, stack_ceiling(4), convert_thread, &j) == 0)
+    return j.rc;
+  depth_cap = depth_for_stack(stack, want);
+  return convert_input(dyn, type_name, from_fmt, to_fmt, pretty, seg_words,
+                       quiet, j.in_buf, j.in_len);
+}
+
+static int convert_input(capnp_dyn_t *dyn, const char *type_name,
+                         int from_fmt, int to_fmt, int pretty,
+                         size_t seg_words, int quiet, char *in_buf,
+                         size_t in_len) {
+  conv_err_t e;
+  memset(&e, 0, sizeof(e));
+  capnp_dyn_set_max_depth(depth_cap);
   /* Without --quiet, `capnp` reads a first buffer to judge the format,
    * so empty input is a premature end of file. */
   if (!quiet && in_len == 0) {
@@ -963,6 +1406,8 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       int late_fatal = 0, rc;
       if (read_stream_message(&st, from_fmt == FMT_PACKED, &m, &body,
                               &late_fatal, &e)) {
+        fprintf(stderr, "capnp-eval: %s\n",
+                st.fatal ? "premature EOF" : "message cannot be read");
         free(in_buf);
         return 1;
       }
@@ -970,7 +1415,12 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       rc = convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words, &e);
       capnp_message_free(&m);
       free(body);
+      if (!rc)
+        conv_report(&e);
       if (rc || late_fatal) {
+        if (late_fatal && !rc)
+          conv_abort_note(&e, "premature EOF");
+        conv_abort(&e);
         free(in_buf);
         return 1;
       }
@@ -1006,7 +1456,7 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       static const uint8_t null_root[CAPNP_WORD_BYTES];
       seg.data = null_root;
       seg.words = 1;
-      e.soft = 1;
+      conv_note(&e, NO_ROOT_DESC, NO_ROOT_LOC);
     }
     if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK) {
       free(raw);
@@ -1014,25 +1464,24 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
     }
     lift_limits(&m);
     if (from_fmt == FMT_CANONICAL) {
-      uint8_t *can = NULL;
-      size_t clen = 0;
-      size_t wbytes = seg.words * CAPNP_WORD_BYTES;
-      int canon = seg.words == 1 && capnp_load_le64(raw) == 0;
-      if (!canon)
-        canon = capnp_canonicalize(&m, &can, &clen) == CAPNP_OK &&
-                clen == wbytes && memcmp(can, raw, wbytes) == 0;
-      free(can);
+      int canon = 0;
+      if (capnp_message_is_canonical(&m, &canon) != CAPNP_OK)
+        canon = 0;
       if (!canon) {
+        fprintf(stderr, "capnp-eval: capnp/compiler/capnp.c++:1059: failed: expected "
+                        "message.isCanonical()\n");
         capnp_message_free(&m);
         free(raw);
         return 1;
       }
     }
     if (convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words, &e)) {
+      conv_abort(&e);
       capnp_message_free(&m);
       free(raw);
       return 1;
     }
+    conv_report(&e);
     capnp_message_free(&m);
     free(raw);
     return e.soft ? 1 : 0;
@@ -1058,23 +1507,25 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                              dyn, type_name, in_buf + cstart, clen,
                              &msg_bytes, &mlen, &soft);
       if (soft)
-        e.soft = 1;
+        conv_note(&e, capnp_dyn_soft_desc(), capnp_dyn_soft_loc());
       if (rc != CAPNP_OK ||
           capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
-        if (rc != CAPNP_OK && capnp_dyn_error(dyn)[0])
+        if (rc != CAPNP_OK && capnp_dyn_fatal_desc()[0])
+          fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_fatal_desc());
+        else if (rc != CAPNP_OK && capnp_dyn_error(dyn)[0])
           fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_error(dyn));
         free(msg_bytes);
         free(in_buf);
         return 1;
       }
       free(msg_bytes);
-      lift_limits(&m);
-      if (convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words,
-                          &e)) {
+      if (convert_built(dyn, type_name, &m, to_fmt, pretty, seg_words, &e)) {
+        conv_abort(&e);
         capnp_message_free(&m);
         free(in_buf);
         return 1;
       }
+      conv_report(&e);
       capnp_message_free(&m);
     }
     free(in_buf);
@@ -1136,16 +1587,26 @@ static void crash_handler(int signo) {
 
 /* kj::TopLevelProcessContext reports these signals on an alternate stack,
  * so a stack overflow exits with status 1. */
+static int use_alt_stack_in(char *buf, size_t n) {
+  stack_t st;
+  memset(&st, 0, sizeof(st));
+  st.ss_sp = buf;
+  st.ss_size = n;
+  return sigaltstack(&st, NULL);
+}
+
+/* Each thread needs its own alternate stack. */
+static void use_alt_stack(void) {
+  static char alt_stack[65536];
+  use_alt_stack_in(alt_stack, sizeof(alt_stack));
+}
+
 static void catch_crashes(void) {
   static char alt_stack[65536];
   static const int sigs[] = {SIGSEGV, SIGBUS, SIGFPE, SIGABRT, SIGILL, SIGSYS};
-  stack_t st;
   struct sigaction sa;
   size_t i;
-  memset(&st, 0, sizeof(st));
-  st.ss_sp = alt_stack;
-  st.ss_size = sizeof(alt_stack);
-  if (sigaltstack(&st, NULL) != 0)
+  if (use_alt_stack_in(alt_stack, sizeof(alt_stack)) != 0)
     return;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = crash_handler;
@@ -1153,6 +1614,79 @@ static void catch_crashes(void) {
   sigemptyset(&sa.sa_mask);
   for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
     sigaction(sigs[i], &sa, NULL);
+}
+
+/* Length of the identifier at the start of @s. */
+static size_t lead_ident(const char *s) {
+  size_t n = 0;
+  if (!isalpha((unsigned char)s[0]) && s[0] != '_')
+    return 0;
+  while (isalnum((unsigned char)s[n]) || s[n] == '_')
+    n++;
+  return n;
+}
+
+/* A `using` alias is not a schema node, so the request does not show
+ * it. Whether the file text has `using <name> =`. */
+static int file_has_alias(const char *path, const char *name, size_t n) {
+  FILE *f = fopen(path, "rb");
+  size_t len = 0, i;
+  char *text;
+  int hit = 0;
+  if (!f)
+    return 0;
+  text = read_all(f, &len);
+  fclose(f);
+  if (!text)
+    return 0;
+  for (i = 0; !hit && i + 5 + n < len; i++) {
+    size_t j = i + 5;
+    if (memcmp(text + i, "using", 5) != 0 ||
+        (i > 0 && (isalnum((unsigned char)text[i - 1]) || text[i - 1] == '_')))
+      continue;
+    if (!isspace((unsigned char)text[j]))
+      continue;
+    while (j < len && isspace((unsigned char)text[j]))
+      j++;
+    if (j + n > len || memcmp(text + j, name, n) != 0)
+      continue;
+    j += n;
+    if (j < len && (isalnum((unsigned char)text[j]) || text[j] == '_'))
+      continue;
+    while (j < len && isspace((unsigned char)text[j]))
+      j++;
+    hit = j < len && text[j] == '=';
+  }
+  free(text);
+  return hit;
+}
+
+/* The compiler looks up the first name of an expression or a root type
+ * in the file's top-level scope only, not in nested scopes or imports. */
+static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
+                         const char *expr, int as_type) {
+  size_t n = lead_ident(expr);
+  if (n == 0 || capnp_dyn_main_scope_has(dyn, expr, n) ||
+      file_has_alias(schema_path, expr, n))
+    return 1;
+  if (as_type)
+    fprintf(stderr, "capnp-eval: %s: 1-%zu: Not defined: %.*s\n", expr, n,
+            (int)n, expr);
+  else
+    fprintf(stderr, "capnp-eval: %s: '%.*s' is not defined.\n", expr, (int)n,
+            expr);
+  return 0;
+}
+
+static void report_eval_failure(capnp_dyn_t *dyn, const char *expr) {
+  if (strncmp(capnp_dyn_eval_msg(), "capnp/", 6) == 0)
+    fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_eval_msg());
+  else if (capnp_dyn_eval_msg()[0])
+    fprintf(stderr, "capnp-eval: %s: %s\n", expr, capnp_dyn_eval_msg());
+  else if (strcmp(capnp_dyn_error(dyn), CAPNP_DYN_EVAL_NOT_STRUCT) == 0)
+    fprintf(stderr, "capnp-eval: %s: %s\n", expr, CAPNP_DYN_EVAL_NOT_STRUCT);
+  else
+    fprintf(stderr, "capnp-eval: could not evaluate %s\n", expr);
 }
 
 int main(int argc, char **argv) {
@@ -1249,6 +1783,10 @@ int main(int argc, char **argv) {
       if (compile_schema(pos_args[2], import_dirs, nimports, &dyn))
         return 1;
       type_name = pos_args[3];
+      if (!name_in_scope(dyn, pos_args[2], type_name, 1)) {
+        capnp_dyn_free(dyn);
+        return 1;
+      }
     }
     rc = run_convert(dyn, type_name, from_fmt, to_fmt, pretty, seg_words,
                      flag_quiet);
@@ -1266,6 +1804,10 @@ int main(int argc, char **argv) {
       return 1;
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
+    if (!name_in_scope(dyn, pos_args[1], pos_args[2], 1)) {
+      capnp_dyn_free(dyn);
+      return 1;
+    }
     rc = run_convert(dyn, pos_args[2], from_fmt, FMT_TEXT, pretty, seg_words,
                      flag_quiet);
     capnp_dyn_free(dyn);
@@ -1282,6 +1824,10 @@ int main(int argc, char **argv) {
       return 1;
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
+    if (!name_in_scope(dyn, pos_args[1], pos_args[2], 1)) {
+      capnp_dyn_free(dyn);
+      return 1;
+    }
     rc = run_convert(dyn, pos_args[2], FMT_TEXT, to_fmt, pretty, seg_words,
                      0);
     capnp_dyn_free(dyn);
@@ -1315,12 +1861,16 @@ int main(int argc, char **argv) {
       fprintf(stderr, "capnp-eval: capnp compile failed\n");
       return 1;
     }
+    if (!name_in_scope(dyn, schema_path, expr, 0)) {
+      capnp_dyn_free(dyn);
+      return 1;
+    }
     if (eval_fmt == FMT_TEXT || eval_fmt == FMT_JSON) {
       char *text = NULL;
       size_t text_len = 0;
       if (capnp_dyn_eval_ex(dyn, expr, eval_fmt == FMT_JSON, pretty, &text,
                             &text_len) != CAPNP_OK) {
-        fprintf(stderr, "capnp-eval: could not evaluate %s\n", expr);
+        report_eval_failure(dyn, expr);
         capnp_dyn_free(dyn);
         return 1;
       }
@@ -1334,8 +1884,12 @@ int main(int argc, char **argv) {
       size_t mlen = 0;
       capnp_message_t m = {0};
       int rc;
-      if (capnp_dyn_eval_struct(dyn, expr, &msg_bytes, &mlen) != CAPNP_OK ||
-          capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
+      if (capnp_dyn_eval_struct(dyn, expr, &msg_bytes, &mlen) != CAPNP_OK) {
+        report_eval_failure(dyn, expr);
+        capnp_dyn_free(dyn);
+        return 1;
+      }
+      if (capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
         free(msg_bytes);
         capnp_dyn_free(dyn);
         return 1;

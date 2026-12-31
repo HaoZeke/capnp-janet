@@ -1,6 +1,11 @@
 #define _GNU_SOURCE
 #include <capnp-janet/capnp_builder.h>
 #include <capnp-janet/capnp_dyn.h>
+
+/* Loads each node as its own SchemaLoader::load call would, so every
+ * node's check can be read. capnp_dyn_init fails on the first. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on);
 #include "capnp_internal.h"
 #include <dlfcn.h>
 #include <malloc.h>
@@ -128,7 +133,7 @@ static int load_dyn(const char *path, capnp_dyn_t **out) {
   *out = NULL;
   if (read_file(path, &buf, &n))
     return -1;
-  rc = capnp_dyn_init(out, buf, n);
+  rc = capnp_dyn_init_copy(out, buf, n, 1);
   free(buf);
   return rc;
 }
@@ -1089,7 +1094,7 @@ int main(int argc, char **argv) {
       join_path(groupp, sizeof(groupp), dir, "group-write-grouped.bin");
       if (read_file(plainp, &buf, &n) == 0) {
         reset();
-        if (capnp_dyn_init(&d, buf, n) != 0)
+        if (capnp_dyn_init_copy(&d, buf, n, 1) != 0)
           fail("peak", "plain init");
         else {
           plain_p = pow2();
@@ -1100,7 +1105,7 @@ int main(int argc, char **argv) {
       buf = NULL;
       if (read_file(groupp, &buf, &n) == 0) {
         reset();
-        if (capnp_dyn_init(&d, buf, n) != 0)
+        if (capnp_dyn_init_copy(&d, buf, n, 1) != 0)
           fail("peak", "grouped init");
         else {
           group_p = pow2();
