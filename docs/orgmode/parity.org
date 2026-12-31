@@ -317,7 +317,9 @@ These differences stay because the C++ 1.6.1 behavior is a crash, undefined beha
   A chain of N structs crashes 1.6.1 above about 8300 levels with an 8 MiB stack and decodes with =ulimit -s unlimited=.
   =capnp-eval= runs the conversion on a thread whose stack holds 32 KiB per level.
   It sets the nesting limit of each message to its word count plus 2, because a message without a cycle nests no deeper than it has words.
-  Binary input gets a stack for as many levels as the input has bytes. Text and JSON input gets the largest stack the process can create, because =$Json.flatten= builds a message deeper than its input is long.
+  Binary input gets a stack for as many levels as the input has bytes. Text and JSON input gets a stack for 2 levels per parenthesis, brace or bracket the decoder accepts.
+  A message that =$Json.flatten= fields build deeper than its input is long converts on a second thread sized from a heap walk of its depth.
+  Under a finite =RLIMIT_AS= or =RLIMIT_DATA=, each of those stacks takes at most 1/4 of the limit.
   When the nesting limit is reached, it prints the =*** ERROR CONVERTING PREVIOUS MESSAGE ***= block with "Message is too deeply-nested or contains cycles." and exits 1.
   A canonical conversion prints that description as a single failed line.
   =test/eval_depth.py= checks 4000 and 50000 levels and flattened =Wrap(T)= chains of 9 and 300 from JSON against the 1.6.1 output, and the cycle under a 256 KiB =ulimit -s=.
