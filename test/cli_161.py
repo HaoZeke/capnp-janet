@@ -11,6 +11,7 @@ kj exception in `capnp`, whose text carries C++ source lines and a stack;
 they compare stdout and the exit status, and capnp-eval's stderr must
 contain the listed token. The exit status is the number of failing cases.
 """
+import difflib
 import json
 import os
 import struct
@@ -63,6 +64,98 @@ CASES = [
      b'{"data": [-1]}', "-1"),
 ]
 
+ENCODE = ["encode", SCHEMA, "Root"]
+FROM_JSON = ["convert", "json:binary", SCHEMA, "Root"]
+
+# Errors that `capnp` recovers from: it writes the message, then reports
+# the first error under it and fails the run.
+for _name, _text in [
+    ("unknown-field", b"(x = 1)"),
+    ("u8-256", b"(u8 = 256)"),
+    ("u8-negative", b"(u8 = -1)"),
+    ("u8-hex", b"(u8 = 0x100)"),
+    ("second-line", b"(\n  u8 = 300,\n  i16 = 1)"),
+    ("u8-string", b'(u8 = "a")'),
+    ("bool-int", b"(b = 1)"),
+    ("text-int", b"(text = 5)"),
+    ("list-int", b"(ints = 5)"),
+    ("enum-int", b"(color = 5)"),
+    ("struct-int", b"(child = 5)"),
+    ("data-list", b"(data = [1])"),
+    ("void-int", b"(none = 1)"),
+    ("nested-list", b"(nested = [5])"),
+    ("texts-int", b"(texts = [5])"),
+    ("empty-item", b"(ints = [1, , 2])"),
+    ("two-tokens", b"(ints = [1 2])"),
+    ("field-two-tokens", b"(u8 = 1 2)"),
+    ("empty-value", b"(u8 = )"),
+    ("bad-exponent", b"(f64 = 1e)"),
+    ("not-a-struct", b"(5)"),
+    ("missing-name", b"(1, 2)"),
+    ("u8-float", b"(u8 = -1.5)"),
+    ("too-negative", b"(i64 = -99999999999999999999)"),
+    ("i16-too-small", b"(i16 = -40000)"),
+    ("nested-unknown", b"(child = (x = 1))"),
+    ("first-error-only", b"(x = 1, u8 = 256)"),
+    ("second-message", b"(u8 = 1)\n(u8 = 256)\n(\n  x = 2)"),
+    ("backtick-wrong-type", b"(u8 = `1\n)"),
+    ("trailing-space", b"(u8 = 300 )"),
+    ("concat", b'(u8 = "a" "b")'),
+    ("after-comment", b"# c\n(u8 = 256)"),
+    ("list-element", b"(bools = [true, 1])"),
+]:
+    CASES.append(("text-error-" + _name, "exact", ENCODE, _text, None))
+
+for _name, _text in [
+    ("u8-256", b'{"u8": 256}'),
+    ("u8-negative", b'{"u8": -1}'),
+    ("u8-fraction", b'{"u8": 1.5}'),
+    ("u8-word", b'{"u8": "x"}'),
+    ("i64-word", b'{"i64": "x"}'),
+    ("f32-word", b'{"f32": "x"}'),
+    ("u8-empty", b'{"u8": ""}'),
+    ("f32-empty", b'{"f32": ""}'),
+    ("i16-empty", b'{"i16": ""}'),
+    ("u8-string-300", b'{"u8": "300"}'),
+    ("u8-string-negative", b'{"u8": "-1"}'),
+    ("i64-string-huge", b'{"i64": "99999999999999999999"}'),
+    ("i64-string-2p63", b'{"i64": "9223372036854775808"}'),
+    ("i16-string-40000", b'{"i16": "40000"}'),
+    ("i16-string-tail", b'{"i16": "12abc"}'),
+    ("u32-string-2p32", b'{"u32": "4294967296"}'),
+    ("u8-string-tail", b'{"u8": "12abc"}'),
+    ("i64-1e19", b'{"i64": 1e19}'),
+    ("i64-minus-1e19", b'{"i64": -1e19}'),
+    ("u32-1e300", b'{"u32": 1e300}'),
+    ("i16-40000", b'{"i16": 40000}'),
+    ("i16-fraction", b'{"i16": -2.25}'),
+    ("u32-small-fraction", b'{"u32": 0.000001}'),
+    ("f64-bad-exponent", b'{"f64": 1e}'),
+    ("texts-number", b'{"texts": 5}'),
+    ("ints-word", b'{"ints": ["x"]}'),
+    ("nested-child", b'{"child": {"u8": 999}}'),
+    ("first-error-only", b'{"u8": 256, "i16": 1.5}'),
+    ("second-message", b'{"u8": 1}\n{"u8": -1}\n{"i16": 0.5}'),
+]:
+    CASES.append(("json-error-" + _name, "exact", FROM_JSON, _text, None))
+
+CASES += [
+    ("binary-512-segments", "exact", ["convert", "--quiet", "binary:json", SCHEMA, "Root"],
+     frame_segments(512), None),
+    ("binary-empty-segment", "exact", ["convert", "binary:json", SCHEMA, "Root"],
+     frame(), None),
+    ("binary-truncated", "exact", ["convert", "--quiet", "binary:json", SCHEMA, "Root"],
+     struct.pack("<II", 0, 2) + b"\0" * 8, None),
+    ("binary-list-root", "exact", ["convert", "--quiet", "binary:json", SCHEMA, "Root"],
+     frame(1), None),
+    ("binary-root-out-of-bounds", "exact",
+     ["convert", "--quiet", "binary:json", SCHEMA, "Root"], frame(1 << 32), None),
+    ("packed-truncated", "status", ["convert", "--quiet", "packed:json", SCHEMA, "Root"],
+     b"\x10\x01\x00", "premature EOF"),
+    ("flat-list-root", "exact", ["convert", "--quiet", "flat:json", SCHEMA, "Root"],
+     struct.pack("<Q", 1), None),
+]
+
 
 def run(argv, stdin):
     p = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -99,7 +192,9 @@ def compare(build):
         if so.hex() != e["stdout"]:
             why.append("stdout differs")
         if mode == "exact" and se != e["stderr"]:
-            why.append("stderr differs:\n--- 1.6.1\n%s--- capnp-eval\n%s" % (e["stderr"], se))
+            diff = list(difflib.unified_diff(
+                e["stderr"].splitlines(), se.splitlines(), "1.6.1", "capnp-eval", lineterm=""))
+            why.append("stderr differs:\n" + "\n".join(diff[:24]))
         if mode == "status" and token not in se:
             why.append("stderr does not name %r: %r" % (token, se))
         if why:

@@ -155,6 +155,10 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
                                                      size_t len, uint8_t **out,
                                                      size_t *out_len,
                                                      int *soft);
+/* The kj description and code location of the first error the last
+ * decode_*_recover call went on after, or "" when there was none. */
+CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_desc(void);
+CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_loc(void);
 /* Canonical copy of @root, a struct, list, or null. A corrupt pointer is
  * written as null and sets *soft, and a section is truncated by its raw
  * words. The result may not be canonical then; callers check. A list root

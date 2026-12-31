@@ -183,7 +183,61 @@ fail:
 typedef struct {
   int soft;
   int fatal;
+  /* The first soft error of the message being converted, which
+   * ParseErrorCatcher prints after the message. */
+  int pending;
+  char desc[1024];
+  char loc[64];
 } conv_err_t;
+
+static void conv_note(conv_err_t *e, const char *desc, const char *loc) {
+  e->soft = 1;
+  if (e->pending)
+    return;
+  e->pending = 1;
+  snprintf(e->desc, sizeof(e->desc), "%s", desc);
+  snprintf(e->loc, sizeof(e->loc), "%s", loc);
+}
+
+/* The library reports a reader error by kind only, so these name the
+ * kind with the kj text of its most common check. */
+static void conv_note_rc(conv_err_t *e, int rc) {
+  switch (rc) {
+  case CAPNP_ERR_BOUNDS:
+    conv_note(e, "Message contains an out-of-bounds pointer.",
+              "capnp/layout.c++");
+    break;
+  case CAPNP_ERR_KIND:
+    conv_note(e, "Schema mismatch: Message contains a pointer of the wrong "
+                 "kind.",
+              "capnp/layout.c++");
+    break;
+  case CAPNP_ERR_DEPTH:
+    conv_note(e, "Message is too deeply-nested or contains cycles.  See "
+                 "capnp::ReaderOptions.",
+              "capnp/layout.c++");
+    break;
+  case CAPNP_ERR_TRAVERSAL:
+    conv_note(e, "Exceeded message traversal limit.  See "
+                 "capnp::ReaderOptions.",
+              "capnp/arena.c++:153");
+    break;
+  case CAPNP_ERR_SEGMENT:
+    conv_note(e, "Message contains far pointer to unknown segment.",
+              "capnp/layout.c++");
+    break;
+  default:
+    conv_note(e, "Message is invalid.", "capnp/layout.c++");
+    break;
+  }
+}
+
+/* getRoot on a message whose segment 0 is empty (capnp/message.c++). */
+#define NO_ROOT_DESC                                                         \
+  "expected segment != nullptr && segment->checkObject("                     \
+  "segment->getStartPtr(), ONE * WORDS); Message did not contain a root "    \
+  "pointer."
+#define NO_ROOT_LOC "capnp/message.c++:99"
 
 /* Records a reader error; nonzero when the conversion cannot go on. */
 static int conv_failed(conv_err_t *e, int rc) {
@@ -191,8 +245,25 @@ static int conv_failed(conv_err_t *e, int rc) {
     e->fatal = 1;
     return -1;
   }
-  e->soft = 1;
+  conv_note_rc(e, rc);
   return 0;
+}
+
+/* ParseErrorCatcher::release in capnp.c++, after each message. */
+static void conv_report(conv_err_t *e) {
+  if (!e->pending)
+    return;
+  fflush(stdout);
+  fprintf(stderr,
+          "*** ERROR CONVERTING PREVIOUS MESSAGE ***\n"
+          "The following error occurred while converting the message above.\n"
+          "This probably means the input data is invalid/corrupted.\n"
+          "Exception description: %s\n"
+          "Code location: %s\n"
+          "*** END ERROR ***\n",
+          e->desc, e->loc);
+  fflush(stderr);
+  e->pending = 0;
 }
 
 static void store_null(capnp_builder_t *b, uint32_t seg, size_t word) {
@@ -481,7 +552,7 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
       break;
     }
     if (soft) {
-      e->soft = 1;
+      conv_note_rc(e, 0);
       if (!is_canonical(bytes, len))
         break;
     }
@@ -517,6 +588,32 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
   return rc;
 }
 
+/* The readStructPointer check (capnp/layout.c++) a near root pointer
+ * fails. A far root keeps the generic text. */
+static void note_root_error(conv_err_t *e, const capnp_message_t *m, int rc) {
+  uint64_t w = capnp_load_le64(m->segs[0].data);
+  unsigned kind = (unsigned)(w & 3u);
+  if (kind == 1u || kind == 3u) {
+    char desc[200];
+    snprintf(desc, sizeof(desc),
+             "expected ref->kind() == WirePointer::STRUCT [%u == 0]; Schema "
+             "mismatch: Message contains non-struct pointer where struct "
+             "pointerwas expected.",
+             kind);
+    conv_note(e, desc, "capnp/layout.c++:2198");
+  } else if (kind == 0u && rc == CAPNP_ERR_BOUNDS) {
+    conv_note(e,
+              "expected boundsCheck(segment, ptr, ref->structRef.wordSize()); "
+              "Message contained out-of-bounds struct pointer. This usually "
+              "indicates that the input data was corrupted, used a different "
+              "encoding than specified (e.g. packed vs. non-packed), or was "
+              "not a Cap'n Proto message to begin with. Note that this error "
+              "is NOT due to a schema mismatch; the input is invalid "
+              "regardless of schema.",
+              "capnp/layout.c++:2204");
+  }
+}
+
 /* getRoot<AnyStruct>(): a root that cannot be read as a struct reads as
  * an empty one after a recoverable error. */
 static int message_root(capnp_message_t *view, const capnp_message_t *m,
@@ -531,6 +628,8 @@ static int message_root(capnp_message_t *view, const capnp_message_t *m,
     return 0;
   if (rc == CAPNP_OK)
     rc = CAPNP_ERR_KIND;
+  if (rc != CAPNP_ERR_IO && m->nsegs > 0 && m->segs[0].words > 0)
+    note_root_error(e, m, rc);
   if (conv_failed(e, rc))
     return -1;
   memset(root, 0, sizeof(*root));
@@ -552,10 +651,18 @@ static int convert_message(capnp_dyn_t *dyn, const char *type_name,
 static int write_converted_message(capnp_dyn_t *dyn, const char *type_name,
                                    const capnp_message_t *m, int to_fmt,
                                    int pretty, size_t seg_words) {
-  conv_err_t e = {0, 0};
+  conv_err_t e;
+  memset(&e, 0, sizeof(e));
   if (convert_message(dyn, type_name, m, to_fmt, pretty, seg_words, &e))
     return -1;
   return e.soft ? -1 : 0;
+}
+
+static void take_stream_soft(kj_stream_t *st, conv_err_t *e) {
+  if (!st->soft_pending)
+    return;
+  conv_note(e, st->soft_desc, st->soft_loc ? st->soft_loc : "");
+  st->soft_pending = 0;
 }
 
 /* SEGMENT_WORD_COUNT_BITS in capnp/common.h. */
@@ -583,13 +690,19 @@ static int read_stream_message(kj_stream_t *st, int packed,
   kj_stream_read(st, packed, first, 8, 8, NULL);
   if (st->fatal)
     return -1;
+  take_stream_soft(st, e);
   nseg = capnp_load_le32(first) + 1u;
   s0 = capnp_load_le32(first + 4);
   /* C++ takes the total from the first size before it recovers from too
    * many segments, so it still reads that many words. */
   total = s0;
   if (capnp_load_le32(first) >= 511u) {
-    e->soft = 1;
+    char desc[96];
+    snprintf(desc, sizeof(desc),
+             "expected firstWord[0].get() < 511 [%u < 511]; Message has too "
+             "many segments.",
+             (unsigned)capnp_load_le32(first));
+    conv_note(e, desc, "capnp/serialize.c++:196");
     nseg = 1;
     s0 = 0;
   }
@@ -649,7 +762,7 @@ static int read_stream_message(kj_stream_t *st, int packed,
   }
   /* getRoot recovers from an empty segment 0 as an empty struct. */
   if (s0 == 0) {
-    e->soft = 1;
+    conv_note(e, NO_ROOT_DESC, NO_ROOT_LOC);
     segs[0].data = null_root;
     segs[0].words = 1;
   }
@@ -672,6 +785,7 @@ static int read_stream_message(kj_stream_t *st, int packed,
     free(buf);
     return -1;
   }
+  take_stream_soft(st, e);
   *body = buf;
   return 0;
 }
@@ -728,7 +842,7 @@ static int read_flat_packed(const uint8_t *in, size_t len, uint8_t **out,
     return -1;
   }
   if (st.soft)
-    e->soft = 1;
+    conv_note(e, st.soft_desc, st.soft_loc ? st.soft_loc : "");
   *out = buf;
   *out_len = words * CAPNP_WORD_BYTES;
   return 0;
@@ -930,7 +1044,8 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                        int quiet) {
   size_t in_len = 0;
   char *in_buf;
-  conv_err_t e = {0, 0};
+  conv_err_t e;
+  memset(&e, 0, sizeof(e));
   capnp_dyn_set_max_depth(INT_MAX);
   in_buf = read_all(stdin, &in_len);
   if (!in_buf)
@@ -961,6 +1076,8 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       int late_fatal = 0, rc;
       if (read_stream_message(&st, from_fmt == FMT_PACKED, &m, &body,
                               &late_fatal, &e)) {
+        fprintf(stderr, "capnp-eval: %s\n",
+                st.fatal ? "premature EOF" : "message cannot be read");
         free(in_buf);
         return 1;
       }
@@ -968,6 +1085,8 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       rc = convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words, &e);
       capnp_message_free(&m);
       free(body);
+      if (!rc)
+        conv_report(&e);
       if (rc || late_fatal) {
         free(in_buf);
         return 1;
@@ -1004,7 +1123,7 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       static const uint8_t null_root[CAPNP_WORD_BYTES];
       seg.data = null_root;
       seg.words = 1;
-      e.soft = 1;
+      conv_note(&e, NO_ROOT_DESC, NO_ROOT_LOC);
     }
     if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK) {
       free(raw);
@@ -1026,6 +1145,7 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       free(raw);
       return 1;
     }
+    conv_report(&e);
     capnp_message_free(&m);
     free(raw);
     return e.soft ? 1 : 0;
@@ -1051,7 +1171,7 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                              dyn, type_name, in_buf + cstart, clen,
                              &msg_bytes, &mlen, &soft);
       if (soft)
-        e.soft = 1;
+        conv_note(&e, capnp_dyn_soft_desc(), capnp_dyn_soft_loc());
       if (rc != CAPNP_OK ||
           capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
         if (rc != CAPNP_OK && capnp_dyn_error(dyn)[0])
@@ -1068,6 +1188,7 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
         free(in_buf);
         return 1;
       }
+      conv_report(&e);
       capnp_message_free(&m);
     }
     free(in_buf);

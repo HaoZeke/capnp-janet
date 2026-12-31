@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <float.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7383,7 +7384,124 @@ static int strtod_n(const char *s, size_t len, double *out) {
   return rc;
 }
 
-static int soft_error(void);
+/* `capnp convert` goes on after a recoverable kj error in a text or
+ * JSON value, using what kj substitutes or dropping the value, and fails
+ * the run at the end. With dec_recover unset such an error fails the
+ * decode. The first error of a decode keeps the description and the
+ * code location kj gives it, which `capnp` prints under the message. */
+static _Thread_local int dec_recover;
+static _Thread_local int dec_soft;
+static _Thread_local char dec_soft_desc[1024];
+static _Thread_local char dec_soft_loc[64];
+/* The text decode input, which ValueTranslator spans count from. */
+static _Thread_local const char *dec_text;
+
+static int soft_error(void) {
+  if (!dec_recover)
+    return -1;
+  dec_soft = 1;
+  return 0;
+}
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static int soft_fail(const char *loc, const char *fmt, ...) {
+  if (!dec_recover)
+    return -1;
+  if (!dec_soft) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(dec_soft_desc, sizeof(dec_soft_desc), fmt, ap);
+    va_end(ap);
+    snprintf(dec_soft_loc, sizeof(dec_soft_loc), "%s", loc);
+  }
+  dec_soft = 1;
+  return 0;
+}
+
+/* Line and columns as ThrowingErrorReporter (serialize-text.c++) counts
+ * them: the line is 1-based and a column counts from the newline before
+ * it, so it is 0-based on the first line only. */
+static void text_span_pos(size_t a, size_t b, unsigned *line, size_t *ca,
+                          size_t *cb) {
+  size_t i, line_start = 0;
+  *line = 1;
+  for (i = 0; dec_text && i < a; i++) {
+    if (dec_text[i] == '\n') {
+      ++*line;
+      line_start = i;
+    }
+  }
+  *ca = a - line_start;
+  *cb = b - line_start;
+}
+
+/* A ValueTranslator error over bytes [a, b) of the text input. */
+static int soft_text(size_t a, size_t b, const char *msg) {
+  char loc[48];
+  unsigned line;
+  size_t ca, cb;
+  if (!dec_recover)
+    return -1;
+  if (dec_soft || !dec_text) {
+    dec_soft = 1;
+    return 0;
+  }
+  text_span_pos(a, b, &line, &ca, &cb);
+  snprintf(loc, sizeof(loc), "(capnp text input):%u", line);
+  return soft_fail(loc, "%zu-%zu: %s", ca, cb, msg);
+}
+
+static int soft_text_node(const vnode_t *v, const char *msg) {
+  if (!dec_recover)
+    return -1;
+  if (!v || !v->src || !dec_text) {
+    dec_soft = 1;
+    return 0;
+  }
+  return soft_text((size_t)(v->src - dec_text),
+                   (size_t)(v->src - dec_text) + v->src_n, msg);
+}
+
+/* NUL-terminated copy of s[0..n), as kj::String holds it. NULL when
+ * memory runs out. */
+static char *kj_cstr(const char *s, size_t n, char *small, size_t cap) {
+  char *buf = small;
+  if (n >= cap) {
+    buf = (char *)malloc(n + 1);
+    if (!buf)
+      return NULL;
+  }
+  if (n)
+    memcpy(buf, s, n);
+  buf[n] = 0;
+  return buf;
+}
+
+/* kj::parseDouble failing on s (kj/string.c++). */
+static int soft_kj_double(const char *s, size_t n) {
+  char small[128];
+  char *buf, *endp = NULL;
+  int rc;
+  if (!dec_recover)
+    return -1;
+  if (n == 0)
+    return soft_fail("kj/string.c++:591",
+                     "expected s != nullptr [ != nullptr]; String does not "
+                     "contain valid number; s = ");
+  buf = kj_cstr(s, n, small, sizeof(small));
+  if (!buf)
+    return soft_error();
+  (void)strtod(buf, &endp);
+  rc = soft_fail("kj/string.c++:595",
+                 "expected endPtr == s.end() [%s == ]; String does not "
+                 "contain valid floating number; s = %s",
+                 endp ? endp : "", buf);
+  if (buf != small)
+    free(buf);
+  return rc;
+}
 
 static vnode_t *parse_json_num(scan_t *sc) {
   size_t start = sc->i;
@@ -7419,7 +7537,7 @@ static vnode_t *parse_json_num(scan_t *sc) {
   /* kj lexes an exponent without digits; `parseAs<double>` then
    * recovers with 0. */
   if (strtod_n(sc->s + start, len, &dv)) {
-    if (soft_error())
+    if (soft_kj_double(sc->s + start, len))
       return NULL;
     dv = 0;
   }
@@ -7843,9 +7961,53 @@ static size_t text_item_end(const scan_t *sc) {
  * ParseListItems does (compiler/parser.c++). An item that does not
  * parse, or is empty, becomes an unnamed VK_UNKNOWN after a recoverable
  * error. The lexer drops one trailing empty item. */
+/* Bytes from the first token of the item at sc->i to the end of its
+ * last token, as ParseListItems reports a parse error over them. */
+static void text_item_span(const scan_t *sc, size_t end, size_t *a,
+                           size_t *b) {
+  scan_t t = *sc;
+  t.n = end;
+  tskip(&t);
+  *a = *b = t.i;
+  for (;;) {
+    tskip(&t);
+    if (t.i >= t.n)
+      return;
+    if (text_string_start((unsigned char)t.s[t.i])) {
+      buf_t bb;
+      int r;
+      memset(&bb, 0, sizeof(bb));
+      r = parse_text_quoted_one(&t, &bb);
+      free(bb.data);
+      if (r) {
+        *b = end;
+        return;
+      }
+    } else {
+      t.i++;
+    }
+    *b = t.i;
+  }
+}
+
+/* Offset just past the bracket that closes the one at @open. */
+static size_t text_group_close(const scan_t *sc, size_t open) {
+  scan_t t = *sc;
+  t.i = open + 1;
+  for (;;) {
+    size_t e = text_item_end(&t);
+    if (e >= t.n)
+      return t.n;
+    if (t.s[e] != ',')
+      return e + 1;
+    t.i = e + 1;
+  }
+}
+
 static vnode_t *parse_text_items(scan_t *sc, int tuple) {
   vnode_t *arr = new_vnode(tuple ? VK_OBJ : VK_LIST);
   int commas = 0;
+  size_t open = sc->i;
   if (!arr)
     return NULL;
   sc->i++; /* consume '(' or '[' */
@@ -7904,17 +8066,25 @@ static vnode_t *parse_text_items(scan_t *sc, int tuple) {
       return NULL;
     }
     if (!val || tpeek(&sub) != 0) {
+      size_t a, b;
+      int bad_rc;
       free_vnode(val);
       key_free(key);
       key = NULL;
-      if (soft_error() || !(val = new_vnode(VK_UNKNOWN))) {
+      text_item_span(sc, end, &a, &b);
+      if (sc->s != dec_text)
+        bad_rc = soft_error();
+      else if (a == b)
+        bad_rc = soft_text(open, text_group_close(sc, open),
+                           "Parse error: Empty list item.");
+      else
+        bad_rc = soft_text(a, b, "Parse error.");
+      if (bad_rc || !(val = new_vnode(VK_UNKNOWN))) {
         free_vnode(arr);
         return NULL;
       }
     }
     val->key = key;
-    if (key)
-      val->src = sc->s;
     if (push_vnode(arr, val)) {
       free_vnode(val);
       free_vnode(arr);
@@ -8134,7 +8304,7 @@ static vnode_t *parse_text_number(scan_t *sc, int neg) {
     /* kj lexes an exponent without digits; `parseAs<double>` then
      * recovers with 0, which a unary minus negates. */
     if (strtod_n(sc->s + start, len, &dv)) {
-      if (soft_error())
+      if (soft_kj_double(sc->s + start, len))
         return NULL;
       dv = 0;
     }
@@ -8182,9 +8352,34 @@ static vnode_t *parse_text_base(scan_t *sc);
 
 /* An expression with its suffixes. A member access or application can
  * only be resolved as an external constant, so it is VK_EXTERN. */
+static vnode_t *parse_text_expr_raw(scan_t *sc);
+
+/* Each value keeps the bytes it was parsed from. A negative number keeps
+ * those after the minus, as the compiler parser locates it. */
 static vnode_t *parse_text_expr(scan_t *sc) {
+  size_t start;
+  vnode_t *v;
+  tskip(sc);
+  start = sc->i;
+  v = parse_text_expr_raw(sc);
+  if (v && sc->s && sc->i >= start) {
+    if (!v->ident && start < sc->i && sc->s[start] == '-' &&
+        (v->kind == VK_INT || v->kind == VK_UINT || v->kind == VK_FLOAT)) {
+      scan_t t = *sc;
+      t.i = start + 1;
+      tskip(&t);
+      start = t.i;
+    }
+    v->src = sc->s + start;
+    v->src_n = sc->i - start;
+  }
+  return v;
+}
+
+static vnode_t *parse_text_expr_raw(scan_t *sc) {
   vnode_t *v = parse_text_base(sc);
   while (v) {
+    size_t at = sc->i;
     int c = tpeek(sc);
     if (c == '.' && text_dot(sc)) {
       char id[128];
@@ -8199,6 +8394,7 @@ static vnode_t *parse_text_expr(scan_t *sc) {
       v = params ? new_vnode(VK_EXTERN) : NULL;
       free_vnode(params);
     } else {
+      sc->i = at;
       break;
     }
   }
@@ -8240,13 +8436,16 @@ static vnode_t *parse_text_base(scan_t *sc) {
   if (text_string_start(c)) {
     buf_t b;
     vnode_t *v;
+    size_t last_end = sc->i;
     memset(&b, 0, sizeof(b));
     while (text_string_start(tpeek(sc))) {
       if (parse_text_quoted_one(sc, &b)) {
         free(b.data);
         return NULL;
       }
+      last_end = sc->i;
     }
+    sc->i = last_end;
     if (!b.data)
       b.data = (char *)calloc(1, 1);
     if (!b.data)
@@ -8331,58 +8530,6 @@ static vnode_t *parse_text_base(scan_t *sc) {
 }
 /* --- Builder from AST (vnode_t) --- */
 
-/* `capnp convert` goes on after a recoverable kj error in a text or
- * JSON value, using what kj substitutes or dropping the value, and fails
- * the run at the end. With dec_recover unset such an error fails the
- * decode. */
-static _Thread_local int dec_recover;
-static _Thread_local int dec_soft;
-
-static int soft_error(void) {
-  if (!dec_recover)
-    return -1;
-  dec_soft = 1;
-  return 0;
-}
-
-static int parse_str_i64(const char *s, size_t n, int64_t min_v, int64_t max_v,
-                         int64_t *out) {
-  char *endp = NULL;
-  const char *p = s;
-  int base = 10;
-  long long v;
-  if (!s || n == 0 || memchr(s, 0, n) != NULL)
-    return -1;
-  if (*p == '-')
-    p++;
-  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-    base = 16;
-  errno = 0;
-  v = strtoll(s, &endp, base);
-  if (endp != s + n || errno == ERANGE || v < min_v || v > max_v)
-    return -1;
-  *out = (int64_t)v;
-  return 0;
-}
-
-static int parse_str_u64(const char *s, size_t n, uint64_t max_v,
-                         uint64_t *out) {
-  char *endp = NULL;
-  const char *p = s;
-  int base = 10;
-  unsigned long long v;
-  if (!s || n == 0 || s[0] == '-' || memchr(s, 0, n) != NULL)
-    return -1;
-  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-    base = 16;
-  errno = 0;
-  v = strtoull(s, &endp, base);
-  if (endp != s + n || errno == ERANGE || v > max_v)
-    return -1;
-  *out = (uint64_t)v;
-  return 0;
-}
-
 static int parse_str_f64(const char *s, size_t n, double *out) {
   char *endp = NULL;
   double v;
@@ -8442,6 +8589,84 @@ static uint16_t f2u16_host(double d) {
 #endif
 }
 
+/* checkRoundTripFromFloat (capnp/dynamic.c++) failing a bound. */
+static int soft_float_range(double value, const char *op, const char *bound,
+                            double limit, const char *line) {
+  char loc[40], vs[40], ls[40];
+  if (!dec_recover)
+    return -1;
+  fmt_f64(value, vs, sizeof(vs));
+  fmt_f64(limit, ls, sizeof(ls));
+  snprintf(loc, sizeof(loc), "capnp/dynamic.c++:%s", line);
+  return soft_fail(loc,
+                   "expected value %s U(%s) [%s %s %s]; Value out-of-range "
+                   "for requested type.; value = %s",
+                   op, bound, vs, op, ls, vs);
+}
+
+/* checkRoundTripFromFloat failing its round trip. */
+static int soft_float_trunc(double result, double value) {
+  char rs[40], vs[40];
+  if (!dec_recover)
+    return -1;
+  fmt_f64(result, rs, sizeof(rs));
+  fmt_f64(value, vs, sizeof(vs));
+  return soft_fail("capnp/dynamic.c++:1759",
+                   "expected U(result) == value [%s == %s]; Value "
+                   "out-of-range for requested type.; value = %s",
+                   rs, vs, vs);
+}
+
+/* kj parseSigned or parseUnsigned (kj/string.c++) on a JSON string.
+ * 0 when it parses, 1 after a recoverable error with *out 0, -1 when the
+ * decode fails. */
+static int kj_parse_int(const vnode_t *v, int is_signed, uint64_t *out) {
+  char small[128];
+  char *buf, *endp = NULL;
+  const char *p;
+  int base, rc = 0, range, ok = 0;
+  unsigned long long u = 0;
+  *out = 0;
+  if (v->slen == 0 || !v->str)
+    return soft_fail(is_signed ? "kj/string.c++:39" : "kj/string.c++:61",
+                     "expected s != nullptr [ != nullptr]; String does not "
+                     "contain valid number; s = ");
+  buf = kj_cstr(v->str, v->slen, small, sizeof(small));
+  if (!buf)
+    return -1;
+  p = buf[0] == '-' ? buf + 1 : buf;
+  base = p[0] == '0' && (p[1] == 'x' || p[1] == 'X') ? 16 : 10;
+  errno = 0;
+  if (is_signed)
+    u = (unsigned long long)strtoll(buf, &endp, base);
+  else
+    u = strtoull(buf, &endp, base);
+  range = errno == ERANGE;
+  if (endp != buf + v->slen)
+    rc = soft_fail(is_signed ? "kj/string.c++:43" : "kj/string.c++:65",
+                   "expected endPtr == s.end() [%s == ]; String does not "
+                   "contain valid number; s = %s",
+                   endp ? endp : "", buf);
+  else if (range)
+    rc = soft_fail(is_signed ? "kj/string.c++:44" : "kj/string.c++:66",
+                   "expected errno != ERANGE [%d != %d]; Value out-of-range; "
+                   "s = %s",
+                   ERANGE, ERANGE, buf);
+  else if (!is_signed && buf[0] == '-')
+    rc = soft_fail("kj/string.c++:69",
+                   "expected s[0] != '-' [- != -]; Value out-of-range; s = %s",
+                   buf);
+  else
+    ok = 1;
+  if (ok)
+    *out = (uint64_t)u;
+  if (buf != small)
+    free(buf);
+  if (ok)
+    return 0;
+  return rc ? -1 : 1;
+}
+
 static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
                         uint64_t *out_bits) {
   int64_t smin = 0, smax = 0;
@@ -8485,11 +8710,11 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
   if (v->kind == VK_INT && v->ival < 0) {
     if (!is_signed) {
       *out_bits = 0;
-      return soft_error();
+      return soft_text_node(v, "Integer value out of range.");
     }
     if (v->ival < smin) {
       *out_bits = (uint64_t)smin;
-      return soft_error();
+      return soft_text_node(v, "Integer value out of range.");
     }
     *out_bits = (uint64_t)v->ival;
     return 0;
@@ -8498,60 +8723,66 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
     uint64_t u = v->kind == VK_INT ? (uint64_t)v->ival : v->uval;
     uint64_t max = is_signed ? (uint64_t)smax : umax;
     *out_bits = u > max ? max : u;
-    return u > max ? soft_error() : 0;
+    return u > max ? soft_text_node(v, "Integer value out of range.") : 0;
   }
   /* JSON numbers are doubles, converted by checkRoundTripFromFloat:
    * clamped to the range, then truncated, then checked for a round trip. */
   if (json && v->kind == VK_FLOAT) {
     double d = v->fval;
-    if (is_signed) {
-      int64_t iv;
-      if (!(d >= (double)smin)) {
-        *out_bits = (uint64_t)smin;
-        return soft_error();
-      }
-      if (!(d <= (double)smax)) {
-        *out_bits = (uint64_t)smax;
-        return soft_error();
-      }
-      iv = f2i64_host(d);
-      *out_bits = (uint64_t)iv;
-      return (double)iv == d ? 0 : soft_error();
-    } else {
-      uint64_t uv;
-      if (!(d >= 0.0)) {
-        *out_bits = 0;
-        return soft_error();
-      }
-      if (!(d <= (double)umax)) {
-        *out_bits = umax;
-        return soft_error();
-      }
-      uv = f2u64_host(d);
-      *out_bits = uv;
-      return (double)uv == d ? 0 : soft_error();
+    double lo = is_signed ? (double)smin : 0.0;
+    double hi = is_signed ? (double)smax : (double)umax;
+    double back;
+    if (!(d >= lo)) {
+      *out_bits = is_signed ? (uint64_t)smin : 0;
+      return soft_float_range(d, ">=", "MIN", lo, "1752");
     }
+    if (!(d <= hi)) {
+      *out_bits = is_signed ? (uint64_t)smax : umax;
+      return soft_float_range(d, "<=", "MAX", hi, "1755");
+    }
+    if (is_signed) {
+      int64_t iv = f2i64_host(d);
+      *out_bits = (uint64_t)iv;
+      back = (double)iv;
+    } else {
+      uint64_t uv = f2u64_host(d);
+      *out_bits = uv;
+      back = (double)uv;
+    }
+    if (back == d)
+      return 0;
+    return soft_float_trunc(back, d);
   }
   /* Strings go through kj parseAs<int64_t> or parseAs<uint64_t>, which
    * read a bad number as 0, and then wrap to the field's width. */
   if (json && v->kind == VK_STR) {
-    if (is_signed) {
-      int64_t iv = 0;
-      if (parse_str_i64(v->str, v->slen, INT64_MIN, INT64_MAX, &iv)) {
-        *out_bits = 0;
-        return soft_error();
-      }
-      *out_bits = (uint64_t)iv;
-      return iv < smin || iv > smax ? soft_error() : 0;
-    } else {
-      uint64_t uv = 0;
-      if (parse_str_u64(v->str, v->slen, UINT64_MAX, &uv)) {
-        *out_bits = 0;
-        return soft_error();
-      }
-      *out_bits = uv;
-      return uv > umax ? soft_error() : 0;
+    uint64_t raw = 0;
+    int prc = kj_parse_int(v, is_signed, &raw);
+    if (prc) {
+      *out_bits = 0;
+      return prc < 0 ? -1 : 0;
     }
+    *out_bits = raw;
+    if (is_signed) {
+      int64_t iv = (int64_t)raw;
+      int64_t wrapped;
+      if (iv >= smin && iv <= smax)
+        return 0;
+      wrapped = which == TY_I8    ? (int64_t)(int8_t)(uint8_t)raw
+                : which == TY_I16 ? (int64_t)(int16_t)(uint16_t)raw
+                                  : (int64_t)(int32_t)(uint32_t)raw;
+      return soft_fail("capnp/dynamic.c++:1739",
+                       "expected U(result) == value [%lld == %lld]; Value "
+                       "out-of-range for requested type.; value = %lld",
+                       (long long)wrapped, (long long)iv, (long long)iv);
+    }
+    if (raw <= umax)
+      return 0;
+    return soft_fail("capnp/dynamic.c++:1739",
+                     "expected U(result) == value [%llu == %llu]; Value "
+                     "out-of-range for requested type.; value = %llu",
+                     (unsigned long long)(raw & umax),
+                     (unsigned long long)raw, (unsigned long long)raw);
   }
   return -1;
 }
@@ -8587,7 +8818,7 @@ static int vnode_to_float(const vnode_t *v, uint16_t which, int json,
   } else if (json && v->kind == VK_STR) {
     if (parse_str_f64(v->str, v->slen, &dv)) {
       dv = 0.0;
-      if (soft_error())
+      if (soft_kj_double(v->str, v->slen))
         return -1;
     }
   } else {
@@ -9054,6 +9285,59 @@ static int text_verdict(capnp_dyn_t *d, uint16_t which, uint16_t list_depth,
   return TV_SKIP;
 }
 
+/* ValueTranslator::makeTypeName: a named type is its display name
+ * after the scope prefix. */
+static void text_type_name(const capnp_dyn_t *d, uint16_t which,
+                           uint16_t list_depth, uint64_t type_id, char *buf,
+                           size_t n) {
+  static const char *const prim[] = {
+      "Void",   "Bool",   "Int8",   "Int16",   "Int32",   "Int64", "UInt8",
+      "UInt16", "UInt32", "UInt64", "Float32", "Float64", "Text",  "Data"};
+  const char *base = "AnyPointer";
+  size_t len = 0;
+  uint16_t k;
+  if (which <= TY_DATA) {
+    base = prim[which];
+  } else if (which == TY_ENUM || which == TY_STRUCT || which == TY_IFACE) {
+    uint32_t i, cnt = d && d->nodes_list.kind == CAPNP_PK_LIST
+                          ? capnp_list_len(&d->nodes_list)
+                          : 0;
+    base = "";
+    for (i = 0; i < cnt; i++) {
+      capnp_ptr_t node;
+      const char *full, *shortn;
+      if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK ||
+          capnp_get_u64(&node, 0, 0) != type_id)
+        continue;
+      name_parts(&node, &full, &shortn);
+      base = shortn;
+      break;
+    }
+  }
+  buf[0] = 0;
+  for (k = 0; k < list_depth && len + 6 < n; k++)
+    len += (size_t)snprintf(buf + len, n - len, "List(");
+  if (len < n)
+    len += (size_t)snprintf(buf + len, n - len, "%s", base);
+  for (k = 0; k < list_depth && len < n; k++)
+    len += (size_t)snprintf(buf + len, n - len, ")");
+}
+
+/* The recoverable error for a text value text_verdict skips. */
+static int text_skip(const capnp_dyn_t *d, uint16_t which,
+                     uint16_t list_depth, uint64_t type_id, const vnode_t *v) {
+  char name[200], msg[240];
+  if (!dec_recover)
+    return -1;
+  if (v->kind == VK_UNKNOWN)
+    return soft_error();
+  if (v->kind == VK_INT && v->neg_big)
+    return soft_text_node(v, "Integer is too big to be negative.");
+  text_type_name(d, which, list_depth, type_id, name, sizeof(name));
+  snprintf(msg, sizeof(msg), "Type mismatch; expected %s.", name);
+  return soft_text_node(v, msg);
+}
+
 /* For a text list element: 1 to fill it, 0 to leave it default after a
  * recoverable error, -1 to fail. JSON elements are always filled. */
 static int text_elem(capnp_dyn_t *d, const rtype_t *rt, const vnode_t *kv,
@@ -9065,7 +9349,7 @@ static int text_elem(capnp_dyn_t *d, const rtype_t *rt, const vnode_t *kv,
   if (tv == TV_FATAL)
     return -1;
   if (tv == TV_SKIP)
-    return soft_error() ? -1 : 0;
+    return text_skip(d, rt->which, rt->list_depth, rt->type_id, kv) ? -1 : 0;
   return 1;
 }
 
@@ -9079,7 +9363,9 @@ static int build_list_from_vnode(capnp_dyn_t *d, const rtype_t *elem_rt,
   if (depth > value_depth || !v)
     return -1;
   /* JsonCodec reads a non-array as an empty list, recoverably. */
-  if (v->kind != VK_LIST && (!json || soft_error()))
+  if (v->kind != VK_LIST &&
+      (!json ||
+       soft_fail("capnp/compat/json.c++:501", "Expected list value")))
     return -1;
   n = v->kind == VK_LIST ? v->count : 0;
   if (elem_rt->list_depth > 0) {
@@ -10610,7 +10896,7 @@ static void dyn_err_no_field(capnp_dyn_t *d, const vnode_t *kv,
   size_t i, line_start = 0, a, b, at, n;
   if (!d)
     return;
-  if (!kv || !kv->key || !kv->src || !key) {
+  if (!kv || !kv->key || !dec_text || !key) {
     dyn_err_text(d, "unknown field", key ? key : "", key ? strlen(key) : 0);
     return;
   }
@@ -10625,7 +10911,7 @@ static void dyn_err_no_field(capnp_dyn_t *d, const vnode_t *kv,
   }
   n = strlen(key);
   for (i = 0; i < at; i++) {
-    if (kv->src[i] == '\n')
+    if (dec_text[i] == '\n')
       line_start = i;
   }
   a = at - line_start;
@@ -10653,7 +10939,7 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
       if (tv == TV_FATAL)
         return -1;
       if (tv == TV_SKIP)
-        return soft_error();
+        return text_skip(d, TY_STRUCT, 0, st->id, v);
       return build_field_from_vnode(d, st, &st->fields[0], env, v, body, 0,
                                     depth + 1);
     }
@@ -10673,7 +10959,20 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
       const dyn_field_t *f;
       f = find_field(st, key);
       if (!f) {
-        if (soft_error()) {
+        int rc;
+        uint32_t at = 0xffffffffu;
+        if (kv->key)
+          memcpy(&at, kv->key - 4, 4);
+        if (!kv->key) {
+          rc = soft_text_node(kv, "Missing field name.");
+        } else if (at != 0xffffffffu) {
+          char msg[200];
+          snprintf(msg, sizeof(msg), "Struct has no field named '%s'.", key);
+          rc = soft_text(at, at + strlen(key), msg);
+        } else {
+          rc = soft_error();
+        }
+        if (rc) {
           dyn_err_no_field(d, kv, key);
           return -1;
         }
@@ -10688,8 +10987,11 @@ static int build_struct_from_vnode(capnp_dyn_t *d,
           return -1;
         tv = text_verdict(d, ft.which, ft.list_depth, ft.type_id, &ft.brand,
                           kv);
+        if (tv == TV_SKIP &&
+            text_skip(d, ft.which, ft.list_depth, ft.type_id, kv))
+          tv = TV_FATAL;
         free_rtype(&ft);
-        if (tv == TV_FATAL || (tv == TV_SKIP && soft_error())) {
+        if (tv == TV_FATAL) {
           if (!d->err[0])
             dyn_err_text(d, "bad value", key, strlen(key));
           return -1;
@@ -10831,7 +11133,10 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
     }
     root_v = parse_text_expr(&sc);
     if (!root_v || sc.fatal || tpeek(&sc) != 0 ||
-        (root_v->kind != VK_OBJ && soft_error())) {
+        (root_v->kind != VK_OBJ &&
+         soft_fail("capnp/serialize-text.c++:134",
+                   "expected expression.isTuple(); Input does not contain "
+                   "a struct."))) {
       dyn_err_scan(d, "text", &sc);
       free_vnode(root_v);
       free_rtype(&rt);
@@ -10878,7 +11183,11 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
 int capnp_dyn_decode_text(capnp_dyn_t *d, const char *type_name,
                           const char *text, size_t len, uint8_t **out,
                           size_t *out_len) {
-  return decode_root_impl(d, type_name, text, len, 0, out, out_len);
+  int rc;
+  dec_text = text;
+  rc = decode_root_impl(d, type_name, text, len, 0, out, out_len);
+  dec_text = NULL;
+  return rc;
 }
 
 int capnp_dyn_decode_json(capnp_dyn_t *d, const char *type_name,
@@ -10893,8 +11202,12 @@ int capnp_dyn_decode_json_recover(capnp_dyn_t *d, const char *type_name,
   int rc;
   dec_recover = 1;
   dec_soft = 0;
+  dec_soft_desc[0] = 0;
+  dec_soft_loc[0] = 0;
+  dec_text = NULL;
   rc = decode_root_impl(d, type_name, text, len, 1, out, out_len);
   dec_recover = 0;
+  dec_text = NULL;
   if (soft)
     *soft = dec_soft;
   return rc;
@@ -10906,12 +11219,20 @@ int capnp_dyn_decode_text_recover(capnp_dyn_t *d, const char *type_name,
   int rc;
   dec_recover = 1;
   dec_soft = 0;
+  dec_soft_desc[0] = 0;
+  dec_soft_loc[0] = 0;
+  dec_text = text;
   rc = decode_root_impl(d, type_name, text, len, 0, out, out_len);
   dec_recover = 0;
+  dec_text = NULL;
   if (soft)
     *soft = dec_soft;
   return rc;
 }
+const char *capnp_dyn_soft_desc(void) { return dec_soft_desc; }
+
+const char *capnp_dyn_soft_loc(void) { return dec_soft_loc; }
+
 /* --- capnp eval implementation --- */
 
 enum { EV_BITS = 1, EV_PTR = 2, EV_TEXT_SLICE = 3, EV_DATA_SLICE = 4 };
