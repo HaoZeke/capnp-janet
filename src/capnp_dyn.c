@@ -3705,6 +3705,14 @@ static int rs_start(const capnp_ptr_t *typ, const brand_env_t *env,
         for (i = 0; i < env->nscopes; i++) {
           if (env->scopes[i].scope_id == sid) {
             if (pidx < env->scopes[i].nbinds) {
+              /* Only the JSON walk nests bindings this deep, so the
+               * overflow reports as its spent budget. */
+              if (lists > (uint32_t)UINT16_MAX -
+                              env->scopes[i].binds[pidx].list_depth) {
+                if (bind_copies != UINT32_MAX)
+                  bind_copies = 0;
+                return -1;
+              }
               if (clone_rtype(&env->scopes[i].binds[pidx], dest))
                 return -1;
               dest->list_depth = (uint16_t)(dest->list_depth + lists);

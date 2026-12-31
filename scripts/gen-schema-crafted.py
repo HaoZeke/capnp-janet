@@ -80,10 +80,14 @@ class Msg:
 class Req:
     """A request whose root holds a composite list of n nodes."""
 
-    def __init__(self, n):
+    def __init__(self, n, pad=0):
+        # A pad is a list of pad null pointers in a root slot past the
+        # fields CodeGeneratorRequest has, which no reader follows.
         self.m = Msg()
-        root = self.m.struct(0, (0, 2))
+        root = self.m.struct(0, (0, 5 if pad else 2))
         self.nodes = self.m.comp(root, n, NODE)
+        if pad:
+            self.m.lptr(root + 4, self.m.alloc(pad), PTR, pad)
 
     def ptr(self, s, size, i):
         return s + size[0] + i
@@ -449,6 +453,56 @@ def super_list_elem(kind):
     return make
 
 
+def generic_list_chain(levels, per, pad=0):
+    # Struct R holds S0(Text). Each Sk(T) holds S(k+1)(List^per(T)), and
+    # the last one holds T, so the binding at level k has k * per lists.
+    def make():
+        r = Req(levels + 2, pad)
+        ids = [0x9100 + k for k in range(levels + 1)]
+
+        def slot(n, name):
+            r.m.put_at(n, 24, "H", 1)
+            (f,) = r.members(n, 1, FIELD)
+            r.field_name(f, name, 0)
+            return r.m.struct(r.ptr(f, FIELD, 2), TYPE), f
+
+        def bind(t, sid, elem):
+            r.m.put_at(t, 0, "H", TY_STRUCT)
+            r.m.put_at(t, 8, "Q", sid)
+            b = r.m.struct(r.ptr(t, TYPE, 0), (0, 1))
+            (sc,) = r.m.comp(b, 1, (2, 1))
+            r.m.put_at(sc, 0, "Q", sid)
+            (bd,) = r.m.comp(sc + 2, 1, (1, 1))
+            r.m.put_at(bd, 0, "H", 1)
+            return r.m.struct(bd + 1, TYPE) if elem else bd
+
+        n = r.node(0, 0x9000, "g:R", ND_STRUCT)
+        t, f = slot(n, "r")
+        bt = bind(t, ids[0], True)
+        r.m.put_at(bt, 0, "H", 12)
+        r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        for k, sid in enumerate(ids):
+            n = r.node(k + 1, sid, "g:S%d" % k, ND_STRUCT)
+            r.m.put_at(n, 36, "B", 1)
+            (p,) = r.m.comp(r.ptr(n, NODE, 5), 1, (0, 1))
+            r.m.text(p, "T")
+            t, f = slot(n, "f")
+            v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+            if k < levels:
+                r.m.put_at(v, 0, "H", TY_STRUCT)
+                t = bind(t, ids[k + 1], True)
+                for _ in range(per):
+                    r.m.put_at(t, 0, "H", TY_LIST)
+                    t = r.m.struct(r.ptr(t, TYPE, 0), TYPE)
+            else:
+                r.m.put_at(v, 0, "H", 18)
+            r.m.put_at(t, 0, "H", 18)
+            r.m.put_at(t, 8, "H", 1)
+            r.m.put_at(t, 16, "Q", sid)
+        return r.bytes()
+    return make
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -495,10 +549,24 @@ CASES = {
     "json-enumerant-anns-struct": json_ann(enumerant=("struct",)),
     "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
     "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),
+    "generic-list-chain": generic_list_chain(3, 250),
+}
+
+
+# Too large to keep in the tree. test_dyn.sh writes them with --write.
+LARGE = {
+    # The JSON walk reads about 8.6 million types to reach level 262,
+    # where the binding passes 65535 lists. The pad raises the walk
+    # budget past that.
+    "generic-list-chain-wrap": generic_list_chain(263, 250, pad=9000000),
 }
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--write":
+        with open(sys.argv[3], "wb") as f:
+            f.write(LARGE[sys.argv[2]]())
+        return 0
     check = len(sys.argv) > 1 and sys.argv[1] == "--check"
     os.makedirs(OUT, exist_ok=True)
     bad = 0

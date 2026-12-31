@@ -450,4 +450,15 @@ done
 "$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
 "$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
 
+# Each generic level below binds its parameter in 250 more lists.
+# A binding past 65535 lists fails the JSON walk like a spent binding
+# budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read
+# the 9 million word request under its default traversal limit.
+"$BIN" json-trip "$CRAFTED/generic-list-chain.bin" R '{}' '{}'
+if command -v python3 >/dev/null; then
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write generic-list-chain-wrap "$TMP/wrap.bin"
+  "$BIN" json-trip "$TMP/wrap.bin" R '{}' \
+    "error:too many generic type bindings for JSON; typeName = g:S262"
+fi
+
 echo "ok dyn"

@@ -655,6 +655,7 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_dyn.sh'],
     depends: [test_dyn],
     workdir: meson.project_source_root(),
+    timeout: 300,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
