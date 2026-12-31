@@ -926,6 +926,98 @@ def tail_req(tail, pad):
     return make
 
 
+BRAND = (0, 1)
+SCOPE = (2, 1)
+BINDING = (1, 1)
+TY_IFACE, TY_ANY = 17, 18
+
+
+def odd_type(r, t, how):
+    # Fill Type struct t. "<kind>-<ptr>" is a struct, enum or interface
+    # type whose brand pointer is the not_struct ptr. "bind-<how>" is a
+    # struct type whose brand binds 1 type of how.
+    m = r.m
+    if how.startswith("bind-"):
+        m.put_at(t, 0, "H", TY_STRUCT)
+        m.put_at(t, 8, "Q", 0x7777)
+        bind_brand(r, r.ptr(t, TYPE, 0), how[5:])
+    else:
+        kind, ptr = how.split("-")
+        m.put_at(t, 0, "H", {"enum": TY_ENUM, "struct": TY_STRUCT,
+                             "iface": TY_IFACE}[kind])
+        m.put_at(t, 8, "Q", 0x7778)
+        not_struct(r, r.ptr(t, TYPE, 0), ptr)
+
+
+def bind_brand(r, at, how):
+    # A brand at pointer word at with 1 scope that binds 1 type of how,
+    # or the not_struct how itself.
+    if how in ("text", "eight"):
+        not_struct(r, at, how)
+        return
+    b = r.m.struct(at, BRAND)
+    (sc,) = r.m.comp(b, 1, SCOPE)
+    r.m.put_at(sc, 0, "Q", 0x7777)
+    (bd,) = r.m.comp(r.ptr(sc, SCOPE, 0), 1, BINDING)
+    r.m.put_at(bd, 0, "H", 1)
+    t = r.m.struct(r.ptr(bd, BINDING, 0), TYPE)
+    if how == "int32":
+        r.m.put_at(t, 0, "H", 4)
+    else:
+        odd_type(r, t, how)
+
+
+def odd_slot(node, how, lists=0, which=0, dwords=1):
+    # A field, const or annotation whose type, under lists List levels,
+    # is the odd_type how. The value matches the outer type.
+    def make():
+        r = Req(1)
+        if node == ND_STRUCT:
+            n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+            r.m.put_at(n, 14, "H", dwords)
+            r.m.put_at(n, 24, "H", 1)
+            (f,) = r.members(n, 1, FIELD)
+            r.field_name(f, "x", 0)
+            r.m.put_at(f, 8, "H", which)
+            tat, vat = r.ptr(f, FIELD, 2), r.ptr(f, FIELD, 3)
+        else:
+            n = r.node(0, 0x7001, "a:N", node)
+            tat = r.ptr(n, NODE, 3)
+            vat = r.ptr(n, NODE, 4) if node == ND_CONST else None
+        t = r.m.struct(tat, TYPE)
+        for _ in range(lists):
+            r.m.put_at(t, 0, "H", TY_LIST)
+            t = r.m.struct(r.ptr(t, TYPE, 0), TYPE)
+        odd_type(r, t, how)
+        if vat is not None:
+            tw = TY_LIST if lists else struct.unpack_from("<H", r.m.b, 8 * t)[0]
+            v = r.m.struct(vat, VALUE)
+            r.m.put_at(v, 0, "H", tw if tw <= TY_ANY else 0)
+        return r.bytes()
+    return make
+
+
+def iface_brand(where, how):
+    # Interface I1 whose superclass brand, or whose 1 method's param or
+    # result brand, is the bind_brand how.
+    def make():
+        r = Req(2)
+        r.node(0, 0x7002, "a:I0", ND_IFACE)
+        i1 = r.node(1, 0x7003, "a:I1", ND_IFACE)
+        if where == "super":
+            (sup,) = r.m.comp(r.ptr(i1, NODE, 4), 1, (1, 1))
+            r.m.put_at(sup, 0, "Q", 0x7002)
+            bind_brand(r, sup + 1, how)
+        else:
+            (mt,) = r.members(i1, 1, METHOD)
+            r.m.text(r.ptr(mt, METHOD, 0), "m")
+            r.m.put_at(mt, 8, "Q", 0x7101)
+            r.m.put_at(mt, 16, "Q", 0x7102)
+            bind_brand(r, r.ptr(mt, METHOD, 2 if where == "param" else 3), how)
+        return r.bytes()
+    return make
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -986,6 +1078,19 @@ CASES = {
     "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
     "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),
     "generic-list-chain": generic_list_chain(3, 250),
+    # validate(Type) reads the brand of a struct, enum or interface type.
+    "brand-field-enum-eight-list": odd_slot(ND_STRUCT, "enum-eight"),
+    "brand-field-list-struct-text": odd_slot(ND_STRUCT, "struct-text", lists=1),
+    "brand-field-bind-enum-eight-list": odd_slot(ND_STRUCT, "bind-enum-eight"),
+    "brand-const-iface-text": odd_slot(ND_CONST, "iface-text"),
+    "brand-ann-enum-text": odd_slot(ND_ANN, "enum-text"),
+    "brand-ann-list-bind-struct-eight-list": odd_slot(ND_ANN, "bind-struct-eight", lists=1),
+    "brand-param-text": iface_brand("param", "text"),
+    "brand-result-eight-list": iface_brand("result", "eight"),
+    "brand-param-bind-enum-text": iface_brand("param", "enum-text"),
+    # Listed in load-161-gaps.tsv.
+    "brand-field-enum-eight-list-offset": odd_slot(ND_STRUCT, "enum-eight", dwords=0),
+    "brand-result-bind-int32": iface_brand("result", "int32"),
 }
 
 

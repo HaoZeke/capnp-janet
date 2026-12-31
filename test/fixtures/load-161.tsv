@@ -29,6 +29,17 @@ rpc-restore-unterminated.bin	err	expected ref->kind() == WirePointer::LIST [0 ==
 rpc-restore-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 schema-crafted/ann-type-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/ann-type-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-ann-enum-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-ann-list-bind-struct-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-const-iface-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-bind-enum-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-enum-eight-list-offset.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-enum-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-list-struct-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-param-bind-enum-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-param-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-result-bind-int32.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int32 = void)
+schema-crafted/brand-result-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/damage-non-struct-pointer.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
@@ -149,6 +160,7 @@ schema-parity/kind-scopes.bin	ok
 schema-parity/kind-struct-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 17258543597875836294; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = tmp/sl/h-before/schemas/h.capnp:Small
 schema-parity/name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [X == 
 schema-parity/name-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/request-enum-brand-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-parity/schema-loader-probe.bin	err	expected node.which() == expectedKind [1 == 3]; expected a different kind of node for this ID; id = 12289; (uint)expectedKind = 3; (uint)node.which() = 1; node.getDisplayName() = probe.capnp:NotIface
 schema-parity/scope-d0-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
 schema-parity/scope-d1-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.

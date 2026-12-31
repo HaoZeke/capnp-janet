@@ -2997,40 +2997,24 @@ static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
   return capnp_get_u16(s, off, 0);
 }
 
-/* validate(Type) for the type ids it names. A list is followed to its
- * element type at the nesting the size walk read it with. Brand
- * bindings are not checked here. */
+static int schema_deep(const capnp_dyn_t *d);
+
+static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth);
+
+/* validate(Type): the type ids it names and the brands on them. The
+ * validator reads its unchecked copy, so these reads are not charged.
+ * Returns 0, 1 (schema), or -1 (alloc). */
 static int validate_type_kind(schema_walk_t *w, capnp_ptr_t typ) {
-  int deep = schema_deep(w->d);
+  free_read_t fr;
+  int rc, deep = schema_deep(w->d);
+  if (typ.kind != CAPNP_PK_STRUCT)
+    return 0;
   if (typ.depth_left < deep)
     typ.depth_left = deep;
-  for (;;) {
-    uint16_t tw, expect;
-    if (typ.kind != CAPNP_PK_STRUCT)
-      return 0;
-    tw = schema_u16(&typ, 0);
-    if (tw == TY_LIST) {
-      free_read_t fr;
-      int rc;
-      free_read_begin(w->d, &fr);
-      rc = capnp_get_struct_ptr(&typ, 0, &typ);
-      if (rc != CAPNP_OK)
-        fault_text(w);
-      free_read_end(w->d, &fr);
-      if (rc != CAPNP_OK)
-        return 1;
-      continue;
-    }
-    if (tw == TY_STRUCT)
-      expect = ND_STRUCT;
-    else if (tw == TY_ENUM)
-      expect = ND_ENUM;
-    else if (tw == TY_IFACE)
-      expect = ND_IFACE;
-    else
-      return 0;
-    return validate_type_id(w, capnp_get_u64(&typ, 8, 0), expect);
-  }
+  free_read_begin(w->d, &fr);
+  rc = walk_tb(w, typ, 0, 0);
+  free_read_end(w->d, &fr);
+  return rc;
 }
 
 static int validate_field_kinds(schema_walk_t *w, const dyn_struct_t *st) {
@@ -3346,6 +3330,32 @@ __attribute__((hot)) static int validate_brand(schema_walk_t *w, const capnp_ptr
   return walk_tb(w, *brand, 1, depth);
 }
 
+/* validate(method.getParamBrand()) and the result brand, read from the
+ * validator's unchecked copy. */
+static int method_brand_bad(schema_walk_t *w, const capnp_ptr_t *m,
+                            uint16_t idx) {
+  free_read_t fr;
+  capnp_ptr_t br;
+  int rc;
+  free_read_begin(w->d, &fr);
+  rc = capnp_getp(m, idx, &br);
+  if (rc != CAPNP_OK) {
+    fault_text(w);
+    rc = 1;
+  } else if (br.kind == CAPNP_PK_NULL) {
+    rc = 0;
+  } else if (br.kind != CAPNP_PK_STRUCT) {
+    capnp_load_set(&w->d->msg, CAPNP_FAULT_NEED_STRUCT, 0, 0,
+                   br.kind == CAPNP_PK_LIST ? CAPNP_WK_LIST : CAPNP_WK_CAP);
+    fault_text(w);
+    rc = 1;
+  } else {
+    rc = validate_brand(w, &br, 0);
+  }
+  free_read_end(w->d, &fr);
+  return rc;
+}
+
 /* Text of the fault the pointer reader recorded. totalSize's wording
  * wins where it throws before getList. */
 __attribute__((hot)) static void fault_text(schema_walk_t *w) {
@@ -3578,7 +3588,11 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     saw[co] = 1;
     rc = validate_type_id(w, capnp_get_u64(&m, 8, 0), ND_STRUCT);
     if (!rc)
+      rc = method_brand_bad(w, &m, 2);
+    if (!rc)
       rc = validate_type_id(w, capnp_get_u64(&m, 16, 0), ND_STRUCT);
+    if (!rc)
+      rc = method_brand_bad(w, &m, 3);
     if (rc)
       return rc;
   }

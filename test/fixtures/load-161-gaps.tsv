@@ -1,4 +1,8 @@
 # Open differences from load-161.tsv: <path>\t<capnp_dyn_init_ex description>.
-# 1.6.1 rejects these 2 damaged requests, and this library loads them.
-schema-crafted/damage-non-struct-pointer.bin	ok
+# 1.6.1 rejects this damaged request, and this library loads it.
 schema-crafted/damage-unreachable-branch.bin	ok
+# 1.6.1 checks the type and brand of a slot before its offset. This
+# library checks the offset of every slot first.
+schema-crafted/brand-field-enum-eight-list-offset.bin	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 0; dataSizeInBits = 0; pointerCount = 1
+# 1.6.1 prints the bound type after the pointer type check.
+schema-crafted/brand-result-bind-int32.bin	generic type parameter must be a pointer type
