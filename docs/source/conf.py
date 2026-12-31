@@ -8,7 +8,7 @@ from xml.sax.saxutils import escape
 project = "capnp-janet"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
-release = "0.3.4"
+release = "0.3.5"
 
 extensions = [
     "sphinx_copybutton",

@@ -8,6 +8,56 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.3.5] - 2026-12-31
+
+[0.3.5]: https://github.com/HaoZeke/capnp-janet/tree/v0.3.5
+
+### Added
+
+- `capnp/list-get-field-<kind>` reads one data field of a struct-list element, and `capnp/struct-list-set-<kind>` writes one, for bool, i8, u8, i16, u16, i32, u32, i64, u64, f32 and f64.
+  Each call gives the value or bytes and the checks of `capnp/get-<kind>` on `capnp/list-getp`, or `capnp/set-<kind>` on `capnp/struct-list-at`, without a pointer value per element.
+  Summing field 0 of a 16384-element `List(Item)` took 1.10 ms of CPU time against 3.10 ms for the two-call form in 0.3.4, and filling it took 2.00 ms against 3.95 ms.
+- `capnp_view.h` adds a struct-list reader view: `capnp_struct_list_view_open` checks a list once, and the inline `capnp_struct_list_view_get_*` getters check only the index, the field offset, and that the message was not freed or parsed again.
+  Each getter returns the value `capnp_list_get_struct` and `capnp_get_*` return for that element, and the default past the end, outside the data section, or on a stale view.
+  Reading 1 field from each of 16384 structs of 1 data word through the view, parse to free, took 18.9 us of CPU time.
+  The inline `capnp_list_getp` and `capnp_get_u64` took 49.7 us, and 0.3.4 took 97.8 us.
+  A view of an earlier parse is refused also when the new buffer has the same address and size.
+  `capnp_struct_list_view_open` does not write to the message, so threads can open views on one message without a lock, and on a message in read-only memory.
+
+### Changed
+
+- After a parse, the high 32 bits of `capnp_message_t.ready` hold a stamp, and only the low 32 bits keep the value `capnp_message_init` stores.
+  A stamp repeats only after 2^20 blocks of 4096 stamps, which 2^20 threads that each parse once also use up.
+  `capnp_message_init` and `capnp_message_free` store the same values as before.
+- `capnp/list-get-<kind>` reads an index that is an integral number in range without a call into Janet, and passes any other value to the checked getter, so the panic is unchanged.
+  A loop of `capnp/list-get-u64` over 262144 elements took 16.4 ms of CPU time against 17.5 ms in 0.3.4.
+- `capnp_get_u8` to `capnp_get_bool`, `capnp_list_get_struct`, `capnp_list_getp` and `capnp_builder_set_u8` to `capnp_builder_set_bool` are inline in the public headers for the common case, as the primitive list readers already were.
+  Every other case calls the exported symbol, which keeps its body, so results, error codes, written bytes and the poisoned-message flag are unchanged.
+  Only a call uses the inline body, and the name without a call is the exported function.
+  Reading 1 field from each of 16384 structs of 1 data word through `capnp_list_getp` and `capnp_get_u64`, parse to free, took 49.7 us of CPU time.
+  0.3.4 took 97.8 us and Cap'n Proto C++ 1.4.0 took 62.6 us.
+  Building and serializing that list took 73.9 us against 95.3 us in 0.3.4.
+  Cap'n Proto C++ 1.4.0 took 94.1 us in the same process, and 53.1 us against 74.4 us for this release when the process loads no input files.
+  Code compiled against the older headers keeps calling the exported symbols.
+
+### Fixed
+
+- `capnp_dyn_eval`, `capnp_dyn_eval_ex`, `capnp_dyn_eval_struct` and `capnp-eval eval` start a path such as `c.a` at the constant `c`.
+  Before, a file that declared another constant after `c` gave that constant's value, or "could not evaluate".
+  A top-level constant is now chosen over a nested constant with the same short name, as in `capnp eval`. ([#11](https://github.com/HaoZeke/capnp-janet/issues/11))
+- A restorer passed to `capnp/rpc-restore` that throws no longer forces a garbage collection inside `capnp/rpc-handle`.
+  That collection could free the connection and other values a host held in C while the reply was still being written.
+- A type name or an eval path that names a top-level struct or enum resolves to it when a nested type has the same short name, as in `capnp eval` and `capnp convert`.
+  Before, `S.x` printed the default of a nested `H.S`, and `capnp-eval convert text:json file.capnp S` encoded as `H.S` and dropped the fields `H.S` lacks.
+- `(native path)` with 1 argument returns the module table with every binding.
+  The loader no longer runs a garbage collection that freed that table while Janet was still filling it, which hung, aborted, or corrupted the heap.
+- `capnp/get-f32`, `capnp/get-f64`, `capnp/list-get-f32`, `capnp/list-get-f64`, the matching methods and generated getters return Janet's NaN for every NaN read from a message.
+  Before, a NaN with a payload, such as a field holding -1.75 read with the default -2.25, reached Janet as a tagged value and could crash the interpreter.
+  The C library returns the same bits as before, and the wire bytes are unchanged.
+- `capnp_list_get_u8` and the other primitive list readers in `capnp_message.h` redirect to their inline bodies through function-like macros.
+  Taking the address of one, or calling it in parentheses, gives the exported function again, with the same address in every file, and a struct member with the same name compiles.
+
+
 ## [0.3.4] - 2026-12-30
 
 [0.3.4]: https://github.com/HaoZeke/capnp-janet/tree/v0.3.4

@@ -12,8 +12,8 @@ authors:
     email: rgoswami@ieee.org
     orcid: "https://orcid.org/0000-0002-2393-8056"
 license: MIT
-version: 0.3.4
-date-released: "2026-12-30"
+version: 0.3.5
+date-released: "2026-12-31"
 repository-code: "https://github.com/HaoZeke/capnp-janet"
 url: "https://capnp-janet.rgoswami.me"
 keywords:
