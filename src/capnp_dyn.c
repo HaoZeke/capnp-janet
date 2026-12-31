@@ -15137,10 +15137,14 @@ int capnp_dyn_path_node(capnp_dyn_t *d, const char *expr, uint64_t *id,
 
 #define USES_MAX_NODES 4096u
 #define USES_MAX_LIST 64
+/* Type reads of 1 walk. Brand pointers may share targets, so the bound
+ * types of a request can be far more than its words. */
+#define USES_MAX_STEPS 65536u
 
 typedef struct {
   uint64_t id[USES_MAX_NODES];
   uint32_t n;
+  uint32_t steps;
 } uses_t;
 
 static void uses_push(uses_t *u, uint64_t id) {
@@ -15153,11 +15157,46 @@ static void uses_push(uses_t *u, uint64_t id) {
     u->id[u->n++] = id;
 }
 
-static void uses_type(uses_t *u, const capnp_ptr_t *type) {
-  capnp_ptr_t t = *type;
+static void uses_type(uses_t *u, const capnp_ptr_t *type, int depth);
+
+/* The types a brand binds. An inherit scope and an unbound binding name
+ * none. */
+static void uses_brand(uses_t *u, const capnp_ptr_t *brand, int depth) {
+  capnp_ptr_t scopes, scope, binds, bnd, typ;
+  uint32_t i, j, n, nb;
+  if (depth >= USES_MAX_LIST || brand->kind != CAPNP_PK_STRUCT ||
+      capnp_getp(brand, 0, &scopes) != CAPNP_OK ||
+      scopes.kind != CAPNP_PK_LIST)
+    return;
+  n = capnp_list_len(&scopes);
+  for (i = 0; i < n; i++) {
+    if (capnp_list_get_struct(&scopes, i, &scope) != CAPNP_OK ||
+        scope.kind != CAPNP_PK_STRUCT || schema_u16(&scope, 8) != 0 ||
+        capnp_getp(&scope, 0, &binds) != CAPNP_OK ||
+        binds.kind != CAPNP_PK_LIST)
+      continue;
+    nb = capnp_list_len(&binds);
+    for (j = 0; j < nb; j++) {
+      if (capnp_list_get_struct(&binds, j, &bnd) != CAPNP_OK ||
+          bnd.kind != CAPNP_PK_STRUCT || schema_u16(&bnd, 0) != 1 ||
+          capnp_getp(&bnd, 0, &typ) != CAPNP_OK)
+        continue;
+      uses_type(u, &typ, depth + 1);
+    }
+  }
+}
+
+/* A struct, enum or interface type uses its node and the types its brand
+ * binds, which 1.6.1 loads with it. */
+static void uses_type(uses_t *u, const capnp_ptr_t *type, int depth) {
+  capnp_ptr_t t = *type, brand;
   int k;
   for (k = 0; k < USES_MAX_LIST && t.kind == CAPNP_PK_STRUCT; k++) {
-    uint16_t which = schema_u16(&t, 0);
+    uint16_t which;
+    if (u->steps >= USES_MAX_STEPS)
+      return;
+    u->steps++;
+    which = schema_u16(&t, 0);
     if (which == 14) {
       capnp_ptr_t el;
       if (capnp_getp(&t, 0, &el) != CAPNP_OK)
@@ -15165,13 +15204,34 @@ static void uses_type(uses_t *u, const capnp_ptr_t *type) {
       t = el;
       continue;
     }
-    if (which >= 15 && which <= 17)
+    if (which >= 15 && which <= 17) {
       uses_push(u, capnp_get_u64(&t, 8, 0));
+      if (capnp_getp(&t, 0, &brand) == CAPNP_OK)
+        uses_brand(u, &brand, depth);
+    }
     return;
   }
 }
 
-int capnp_dyn_node_uses(capnp_dyn_t *d, uint64_t id,
+/* The declarations of the annotations in list @idx of @st, which the
+ * JSON codec of 1.6.1 loads with their types. */
+static void uses_annotations(uses_t *u, const capnp_ptr_t *st, uint16_t idx) {
+  capnp_ptr_t list, ann, brand;
+  uint32_t i, n;
+  if (capnp_getp(st, idx, &list) != CAPNP_OK || list.kind != CAPNP_PK_LIST)
+    return;
+  n = capnp_list_len(&list);
+  for (i = 0; i < n; i++) {
+    if (capnp_list_get_struct(&list, i, &ann) != CAPNP_OK ||
+        ann.kind != CAPNP_PK_STRUCT)
+      continue;
+    uses_push(u, capnp_get_u64(&ann, 0, 0));
+    if (capnp_getp(&ann, 1, &brand) == CAPNP_OK)
+      uses_brand(u, &brand, 0);
+  }
+}
+
+int capnp_dyn_node_uses(capnp_dyn_t *d, uint64_t id, int json,
                         void (*cb)(void *ctx, uint64_t file, const char *path,
                                    size_t len),
                         void *ctx) {
@@ -15184,6 +15244,7 @@ int capnp_dyn_node_uses(capnp_dyn_t *d, uint64_t id,
   if (!u)
     return -1;
   u->n = 0;
+  u->steps = 0;
   uses_push(u, id);
   for (k = 0; k < u->n; k++) {
     capnp_ptr_t node, up, list, type;
@@ -15207,6 +15268,8 @@ int capnp_dyn_node_uses(capnp_dyn_t *d, uint64_t id,
         name[strlen(fname)] == ':')
       cb(ctx, capnp_get_u64(&up, 0, 0), name + strlen(fname) + 1,
          strlen(name + strlen(fname) + 1));
+    if (json)
+      uses_annotations(u, &node, 2);
     switch (schema_u16(&node, 12)) {
     case ND_STRUCT:
       if (capnp_getp(&node, 3, &list) == CAPNP_OK &&
@@ -15216,16 +15279,30 @@ int capnp_dyn_node_uses(capnp_dyn_t *d, uint64_t id,
           capnp_ptr_t field;
           if (capnp_list_get_struct(&list, f, &field) != CAPNP_OK)
             continue;
+          if (json)
+            uses_annotations(u, &field, 1);
           if (schema_u16(&field, 8) == 1)
             uses_push(u, capnp_get_u64(&field, 16, 0));
           else if (capnp_getp(&field, 2, &type) == CAPNP_OK)
-            uses_type(u, &type);
+            uses_type(u, &type, 0);
+        }
+      }
+      break;
+    case ND_ENUM:
+      if (json && capnp_getp(&node, 3, &list) == CAPNP_OK &&
+          list.kind == CAPNP_PK_LIST) {
+        uint32_t e, ne = capnp_list_len(&list);
+        for (e = 0; e < ne; e++) {
+          capnp_ptr_t en;
+          if (capnp_list_get_struct(&list, e, &en) == CAPNP_OK)
+            uses_annotations(u, &en, 1);
         }
       }
       break;
     case ND_CONST:
+    case ND_ANN:
       if (capnp_getp(&node, 3, &type) == CAPNP_OK)
-        uses_type(u, &type);
+        uses_type(u, &type, 0);
       break;
     default:
       break;

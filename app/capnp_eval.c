@@ -2853,9 +2853,10 @@ static void mark_uses(void *ctx, uint64_t file, const char *path,
 /* The compiler reports an error in a node when it loads it. A path or
  * root type loads its node and the nodes its fields and const type use,
  * so a statement the mirror left out of one of those, or the declaration
- * of the name the path stops at, prints its error. 1 when there was
+ * of the name the path stops at, prints its error. With @json, the JSON
+ * codec also loads the annotations of those nodes. 1 when there was
  * one. */
-static int report_blanked(capnp_dyn_t *dyn, const char *expr) {
+static int report_blanked(capnp_dyn_t *dyn, const char *expr, int json) {
   uses_ctx_t u;
   uint64_t id = 0;
   size_t stop = 0, i, plen;
@@ -2868,7 +2869,7 @@ static int report_blanked(capnp_dyn_t *dyn, const char *expr) {
   if (r < 0)
     return 0;
   memset(&u, 0, sizeof(u));
-  capnp_dyn_node_uses(dyn, id, mark_uses, &u);
+  capnp_dyn_node_uses(dyn, id, json, mark_uses, &u);
   plen = strcspn(expr + stop, ".[");
   for (i = 0; r == 1 && u.path && i < blanks.n; i++) {
     blank_t *b = &blanks.b[i];
@@ -2911,7 +2912,7 @@ static int type_blank_hit;
  * why it does not name a struct. */
 static int type_in_scope(capnp_dyn_t **dyn, const char *schema_path,
                          const char **import_dirs, int nimports,
-                         const char *type_name) {
+                         const char *type_name, int json) {
   int is_struct = 0, r;
   size_t bad = 0, i;
   if (type_name[0] == '.') {
@@ -2945,7 +2946,7 @@ static int type_in_scope(capnp_dyn_t **dyn, const char *schema_path,
         compile_imports(schema_path, import_dirs, nimports, dyn) == 0)
       r = capnp_dyn_type_path(*dyn, type_name, &is_struct, &bad);
   }
-  type_blank_hit = report_blanked(*dyn, type_name);
+  type_blank_hit = report_blanked(*dyn, type_name, json);
   if (r == 0 && !is_struct) {
     fprintf(stderr, "capnp-eval: %s: Type is not a struct.\n", type_name);
     return 0;
@@ -3069,8 +3070,8 @@ int main(int argc, char **argv) {
       if (compile_schema(pos_args[2], import_dirs, nimports, &dyn))
         return 1;
       type_name = pos_args[3];
-      if (!type_in_scope(&dyn, pos_args[2], import_dirs, nimports,
-                         type_name)) {
+      if (!type_in_scope(&dyn, pos_args[2], import_dirs, nimports, type_name,
+                         from_fmt == FMT_JSON || to_fmt == FMT_JSON)) {
         capnp_dyn_free(dyn);
         return 1;
       }
@@ -3092,8 +3093,8 @@ int main(int argc, char **argv) {
     subcommand = pos_args[0];
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
-    if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports,
-                       pos_args[2])) {
+    if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports, pos_args[2],
+                       0)) {
       capnp_dyn_free(dyn);
       return 1;
     }
@@ -3114,8 +3115,8 @@ int main(int argc, char **argv) {
     subcommand = pos_args[0];
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
-    if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports,
-                       pos_args[2])) {
+    if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports, pos_args[2],
+                       0)) {
       capnp_dyn_free(dyn);
       return 1;
     }
@@ -3156,7 +3157,7 @@ int main(int argc, char **argv) {
       capnp_dyn_free(dyn);
       return 1;
     }
-    blank_hit = report_blanked(dyn, expr);
+    blank_hit = report_blanked(dyn, expr, eval_fmt == FMT_JSON);
     if (eval_fmt == FMT_TEXT || eval_fmt == FMT_JSON) {
       char *text = NULL;
       size_t text_len = 0;

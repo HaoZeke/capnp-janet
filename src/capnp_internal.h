@@ -237,9 +237,11 @@ CAPNP_JANET_HIDDEN int capnp_dyn_path_node(capnp_dyn_t *d, const char *expr,
                                            uint64_t *id, size_t *stop);
 /* Calls @cb with the file id and the dotted path in that file of node
  * @id and of each struct, enum, interface and group its fields or its
- * const type use, directly or not. */
+ * const type use, directly or not, with the types their brands bind.
+ * With @json, also each annotation on those nodes, their fields and
+ * enumerants, and the annotation's type. */
 CAPNP_JANET_HIDDEN int capnp_dyn_node_uses(
-    capnp_dyn_t *d, uint64_t id,
+    capnp_dyn_t *d, uint64_t id, int json,
     void (*cb)(void *ctx, uint64_t file, const char *path, size_t len),
     void *ctx);
 /* Id of requested file @i, and in *nimports the number of its imports.

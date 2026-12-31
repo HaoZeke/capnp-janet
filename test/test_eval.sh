@@ -271,6 +271,54 @@ printf '(d = 3)' >"$TMP/in.bin"
 for type in M.D.DS MD.DS; do
   same_run encode -I"$B/inc" "$B/lib/main.capnp" "$type"
 done
+# capnp 1.6.1 loads the types a brand binds with the type that uses them,
+# and its JSON codec loads the annotations of the nodes it reaches with
+# their types, so a compiler error in one of them exits 1.
+G="$TMP/generic"
+mkdir -p "$G"
+cat >"$G/lib.capnp" <<'EOF'
+@0xd1c3a2b4e5f607b0;
+struct Box(T) { v @0 :T; }
+struct Bad { z @0 :Nope; }
+struct AnnT { z @0 :Nope; }
+annotation onField(field) :AnnT;
+annotation onStruct(struct) :AnnT;
+annotation onEnumerant(enumerant) :AnnT;
+enum Color { red @0 $onEnumerant(()); }
+struct Gen { b @0 :Box(Bad); }
+struct GenList { b @0 :Box(List(Box(Bad))); }
+struct Ann { a @0 :Int32 $onField(()); }
+struct AnnS $onStruct(()) { a @0 :Int32; }
+struct AnnE { c @0 :Color; }
+EOF
+printf '@0xd1c3a2b4e5f607b1;\nusing L = import "lib.capnp";\n' >"$G/main.capnp"
+# 1.6.1 prints a field whose type has an error as null in JSON, where
+# capnp-eval leaves it out, so only the exit status and the error match.
+same_exit() {
+  local ref=0 ours=0
+  capnp "$@" <"$TMP/in.bin" >/dev/null 2>"$TMP/ref.err" || ref=$?
+  "$BIN" "$@" <"$TMP/in.bin" >/dev/null 2>"$TMP/ours.err" || ours=$?
+  if [[ $ref != "$ours" ]] ||
+    [[ "$(head -1 "$TMP/ref.err")" != "$(head -1 "$TMP/ours.err")" ]]; then
+    echo "capnp-eval $*: exit $ours, capnp exit $ref" >&2
+    cat "$TMP/ref.err" "$TMP/ours.err" >&2
+    exit 1
+  fi
+}
+for run in 'L.Gen (b = (v = ()))' 'L.GenList (b = (v = [(v = ())]))'; do
+  printf '%s' "${run#* }" >"$TMP/in.bin"
+  same_exit encode "$G/main.capnp" "${run%% *}"
+  same_exit convert text:json "$G/main.capnp" "${run%% *}"
+  printf '()' >"$TMP/in.bin"
+  same_exit convert text:json "$G/main.capnp" "${run%% *}"
+done
+for type in L.Ann L.AnnS L.AnnE; do
+  printf '()' >"$TMP/in.bin"
+  same_run encode "$G/main.capnp" "$type"
+  same_exit convert text:json "$G/main.capnp" "$type"
+  printf '{}' >"$TMP/in.bin"
+  same_exit convert json:binary "$G/main.capnp" "$type"
+done
 # A const with a type mismatch prints the compiler error and exits 1.
 # capnp 1.6.1 then prints the type's default value, "", on stdout, while
 # capnp-eval reports the const as not defined, so only the exit status
