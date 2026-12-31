@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define CAPNP_WIRE_MAX_SEGMENT_WORDS ((size_t)((1u << 29) - 1u))
 #define CAPNP_MSG_READY 0xC4A7019E11D0ULL
@@ -202,6 +203,75 @@ static uint32_t stamp_block_take(void) {
 }
 #endif
 static _Thread_local uint32_t stamp_next, stamp_end;
+
+/* The hash indexes of the schema loader take 1 seed per process, so a
+ * request cannot be built to put its ids or names in 1 probe chain. Every
+ * index is lookup-only, so the seed changes no result. With no atomics, 2
+ * threads could draw 2 seeds for 1 index, so the seed stays fixed. */
+#if defined(__STDC_NO_ATOMICS__) && !defined(_MSC_VER) &&                     \
+    !defined(__GNUC__) && !defined(__clang__)
+uint64_t capnp_hash_seed(void) { return 0x9e3779b97f4a7c15ull; }
+#else
+static uint32_t seed_draw(const void *where) {
+  int here;
+  uint64_t s = (uint64_t)time(NULL) ^ (uint64_t)clock() << 32 ^
+               (uint64_t)(uintptr_t)&here ^ (uint64_t)(uintptr_t)where << 16;
+#ifdef TIME_UTC
+  struct timespec t;
+  if (timespec_get(&t, TIME_UTC))
+    s ^= (uint64_t)t.tv_nsec << 24 ^ (uint64_t)t.tv_sec;
+#endif
+  s ^= s >> 33;
+  s *= 0xff51afd7ed558ccdull;
+  s ^= s >> 33;
+  return (uint32_t)(s ^ s >> 32) | 1u;
+}
+#if defined(__STDC_NO_ATOMICS__)
+#if defined(_MSC_VER)
+static volatile long hash_seed_v;
+static uint32_t hash_seed_get(void) {
+  long s = _InterlockedCompareExchange(&hash_seed_v, 0, 0);
+  if (!s) {
+    long n = (long)seed_draw((const void *)&hash_seed_v);
+    s = _InterlockedCompareExchange(&hash_seed_v, n, 0);
+    if (!s)
+      s = n;
+  }
+  return (uint32_t)s;
+}
+#else
+static uint32_t hash_seed_v;
+static uint32_t hash_seed_get(void) {
+  uint32_t s = __atomic_load_n(&hash_seed_v, __ATOMIC_RELAXED);
+  if (!s) {
+    uint32_t n = seed_draw((const void *)&hash_seed_v);
+    if (__atomic_compare_exchange_n(&hash_seed_v, &s, n, 0, __ATOMIC_RELAXED,
+                                    __ATOMIC_RELAXED))
+      s = n;
+  }
+  return s;
+}
+#endif
+#else
+static atomic_uint_least32_t hash_seed_v;
+static uint32_t hash_seed_get(void) {
+  uint_least32_t s = atomic_load_explicit(&hash_seed_v, memory_order_relaxed);
+  if (!s) {
+    uint_least32_t n = seed_draw((const void *)&hash_seed_v);
+    if (atomic_compare_exchange_strong_explicit(&hash_seed_v, &s, n,
+                                                memory_order_relaxed,
+                                                memory_order_relaxed))
+      s = n;
+  }
+  return (uint32_t)s;
+}
+#endif
+
+uint64_t capnp_hash_seed(void) {
+  uint64_t s = (uint64_t)hash_seed_get() * 0x9e3779b97f4a7c15ull;
+  return s ^ s >> 29;
+}
+#endif
 
 /* A parse writes a fresh stamp into the high 32 bits of ready, so a view
  * of an earlier parse is stale even when the new buffer has the same

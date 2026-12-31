@@ -320,6 +320,65 @@ def ann_alias(nf, na):
     return make
 
 
+def unfmix64(k):
+    # Inverse of the murmur3 fmix64 finalizer.
+    m = (1 << 64) - 1
+    k ^= k >> 33
+    k = (k * pow(0xc4ceb9fe1a85ec53, -1, 1 << 64)) & m
+    k ^= k >> 33
+    k = (k * pow(0xff51afd7ed558ccd, -1, 1 << 64)) & m
+    return k ^ (k >> 33)
+
+
+def flood_ids(n, hostile):
+    # n structs shaped as many_nodes("structs", n). Hostile ids all give
+    # 0 in the low 32 bits of an unseeded fmix64, so they share 1 probe
+    # chain in such an index. Plain ids are 0xE000 + k.
+    def make():
+        ids = [unfmix64((k + 1) << 32) if hostile else 0xE000 + k
+               for k in range(n)]
+        r = Req(n + 1)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        for k, sid in enumerate(ids):
+            s = r.node(k + 1, sid, "h:G%d" % k, ND_STRUCT)
+            (f,) = r.members(s, 1, FIELD)
+            r.m.put_at(s, 24, "H", 1)
+            r.m.text(r.ptr(f, FIELD, 0), "f")
+            t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(t, 0, "H", TY_STRUCT)
+            r.m.put_at(t, 8, "Q", ids[-1])
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        return r.bytes()
+    return make
+
+
+def flood_names(n, hostile):
+    # Struct B with n Void fields. Hostile names have an unseeded 64-bit
+    # FNV-1a whose low bits, masked to a table of 2n to 4n slots, fall in
+    # the first 256 slots. Plain names are the first n candidates.
+    def make():
+        cap = 16
+        while cap // 2 < n:
+            cap *= 2
+        names, i = [], 0
+        while len(names) < n:
+            nm = "n%x" % i
+            i += 1
+            h = 14695981039346656037
+            for c in nm.encode():
+                h = ((h ^ c) * 1099511628211) & ((1 << 64) - 1)
+            if not hostile or h & (cap - 1) < 256:
+                names.append(nm)
+        r = Req(2)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        s = r.node(1, 0x5555, "a:B", ND_STRUCT)
+        for k, f in enumerate(r.members(s, n, FIELD)):
+            r.m.put_at(f, 0, "H", k)
+            r.m.text(r.ptr(f, FIELD, 0), names[k])
+        return r.bytes()
+    return make
+
+
 def nodes_as_pointers(elems):
     # The request's node list is a list of pointers.
     def make():
@@ -692,6 +751,12 @@ LARGE = {
     # 1.6.1 loads the first and fails the second on the traversal limit.
     "ann-alias-json-3964": ann_alias(3964, 300),
     "ann-alias-json-3965": ann_alias(3965, 300),
+    # 1.6.1 loads each of these in time linear in its size. Each hostile
+    # request is built against an unseeded index hash.
+    "flood-ids": flood_ids(16000, True),
+    "plain-ids": flood_ids(16000, False),
+    "flood-names": flood_names(8000, True),
+    "plain-names": flood_names(8000, False),
 }
 
 

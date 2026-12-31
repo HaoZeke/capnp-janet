@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef CAPNP_ASAN
 /* AddressSanitizer owns malloc. The hook frees those blocks with the
  * system allocator, so it stays out. The other checks still run. */
@@ -1074,7 +1075,41 @@ done:
   return rc;
 }
 
+/* Prints the shortest of count loads of req in nanoseconds. */
+static int cmd_load_time(const char *req, const char *count) {
+  uint8_t *buf = NULL;
+  size_t len = 0;
+  long i, n = strtol(count, NULL, 10);
+  long long best = -1;
+  if (load_file(req, &buf, &len))
+    return 1;
+  for (i = 0; i < n; i++) {
+    capnp_dyn_t *d = NULL;
+    struct timespec a, b;
+    long long ns;
+    int rc;
+    timespec_get(&a, TIME_UTC);
+    rc = capnp_dyn_init(&d, buf, len);
+    timespec_get(&b, TIME_UTC);
+    capnp_dyn_free(d);
+    if (rc != CAPNP_OK) {
+      fprintf(stderr, "%s: load gave rc %d\n", req, rc);
+      free(buf);
+      return 1;
+    }
+    ns = (long long)(b.tv_sec - a.tv_sec) * 1000000000LL +
+         (b.tv_nsec - a.tv_nsec);
+    if (best < 0 || ns < best)
+      best = ns;
+  }
+  free(buf);
+  printf("%lld\n", best);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 4 && strcmp(argv[1], "load-time") == 0)
+    return cmd_load_time(argv[2], argv[3]);
   if (argc >= 3 && strcmp(argv[1], "oom-load") == 0)
     return cmd_oom_load(argc - 2, argv + 2);
   if (argc == 5 && strcmp(argv[1], "oom-call") == 0)

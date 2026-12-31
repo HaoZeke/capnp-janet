@@ -287,6 +287,8 @@ CAPNP_JANET_HIDDEN int capnp_amp_rest(capnp_message_t *m);
 CAPNP_JANET_HIDDEN int capnp_amp_over(capnp_message_t *m);
 /* Drop pending amplification. Used between schema nodes. */
 CAPNP_JANET_HIDDEN void capnp_amp_clear(capnp_message_t *m);
+/* Seed for the hash indexes of the schema loader. 1 value per process. */
+CAPNP_JANET_HIDDEN uint64_t capnp_hash_seed(void);
 
 /* Pointer `idx` as a struct, PointerReader::getStruct. A null pointer is
  * the default empty struct. Any other kind is a schema mismatch. */

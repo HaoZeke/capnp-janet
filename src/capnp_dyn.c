@@ -346,7 +346,7 @@ static uint64_t brand_mix(uint64_t h, uint64_t v) {
 }
 
 static uint64_t brand_hash(const brand_scope_t *sc, uint32_t ns) {
-  uint64_t h = ns;
+  uint64_t h = ns ^ capnp_hash_seed();
   uint32_t i, j;
   for (i = 0; i < ns; i++) {
     h = brand_mix(h, sc[i].scope_id);
@@ -620,7 +620,7 @@ static const void *path_key(const brand_env_t *b) {
 }
 
 static uint32_t path_hash(uint64_t id, const void *key) {
-  uint64_t h = brand_mix(id, (uint64_t)(uintptr_t)key);
+  uint64_t h = brand_mix(id ^ capnp_hash_seed(), (uint64_t)(uintptr_t)key);
   h ^= h >> 33;
   h *= 0xc4ceb9fe1a85ec53ull;
   h ^= h >> 29;
@@ -809,12 +809,24 @@ typedef struct {
 } id_map_t;
 
 static uint32_t id_hash(uint64_t k) {
+  k ^= capnp_hash_seed();
   k ^= k >> 33;
   k *= 0xff51afd7ed558ccdull;
   k ^= k >> 33;
   k *= 0xc4ceb9fe1a85ec53ull;
   k ^= k >> 33;
   return (uint32_t)k;
+}
+
+/* FNV-1a from a seeded basis. Its low bits mix poorly, and the lowest
+ * bit does not depend on the basis, so the sum is mixed before a table
+ * masks it. */
+static uint32_t name_hash(const char *name) {
+  uint64_t h = 14695981039346656037ull ^ capnp_hash_seed();
+  const unsigned char *c;
+  for (c = (const unsigned char *)name; *c; c++)
+    h = (h ^ *c) * 1099511628211ull;
+  return id_hash(h);
 }
 
 static void id_map_free(id_map_t *m) {
@@ -1582,12 +1594,8 @@ static void name_set_free(name_set_t *ns) {
 
 /* 1 when name is already in the set; otherwise adds it and gives 0. */
 static int name_set_seen(name_set_t *ns, const char *name) {
-  uint64_t h = 14695981039346656037ull;
-  const unsigned char *c;
   uint32_t i;
-  for (c = (const unsigned char *)name; *c; c++)
-    h = (h ^ *c) * 1099511628211ull;
-  for (i = (uint32_t)h & ns->mask; ns->slot[i]; i = (i + 1u) & ns->mask) {
+  for (i = name_hash(name) & ns->mask; ns->slot[i]; i = (i + 1u) & ns->mask) {
     if (strcmp(ns->slot[i], name) == 0)
       return 1;
   }
@@ -7530,12 +7538,6 @@ static flat_name_set_t *flat_name_find(const flat_name_cache_t *c,
   return (flat_name_set_t *)&c->items[sl->count - 1u];
 }
 
-static uint32_t flat_nm_hash(const char *name) {
-  uint32_t h = 2166136261u;
-  for (; *name; name++)
-    h = (h ^ (unsigned char)*name) * 16777619u;
-  return h;
-}
 
 static int flat_nm_find(const flat_nms_t *s, const char *name) {
   uint32_t i;
@@ -7546,7 +7548,7 @@ static int flat_nm_find(const flat_nms_t *s, const char *name) {
     }
     return -1;
   }
-  for (i = flat_nm_hash(name) & (s->icap - 1u); s->idx[i];
+  for (i = name_hash(name) & (s->icap - 1u); s->idx[i];
        i = (i + 1u) & (s->icap - 1u)) {
     if (strcmp(s->items[s->idx[i] - 1u].name, name) == 0)
       return (int)(s->idx[i] - 1u);
@@ -7556,7 +7558,7 @@ static int flat_nm_find(const flat_nms_t *s, const char *name) {
 
 static void flat_nm_slot(flat_nms_t *s, uint32_t item) {
   uint32_t i;
-  for (i = flat_nm_hash(s->items[item].name) & (s->icap - 1u); s->idx[i];
+  for (i = name_hash(s->items[item].name) & (s->icap - 1u); s->idx[i];
        i = (i + 1u) & (s->icap - 1u))
     ;
   s->idx[i] = item + 1u;
@@ -12126,7 +12128,8 @@ typedef struct {
 } claim_memo_t;
 
 static uint32_t claim_hash(const claim_hit_t *h) {
-  uint64_t x = brand_mix(h->id, (uint64_t)(uintptr_t)h->brand);
+  uint64_t x =
+      brand_mix(h->id ^ capnp_hash_seed(), (uint64_t)(uintptr_t)h->brand);
   x = brand_mix(x, (uint64_t)(uintptr_t)h->key);
   x = brand_mix(x, (uint64_t)(uintptr_t)h->disc);
   x = brand_mix(x, (uint64_t)(uintptr_t)h->udecl);
