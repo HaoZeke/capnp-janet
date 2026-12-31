@@ -2238,6 +2238,7 @@ typedef struct {
 static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
   r->left = d->msg.traversal_left;
   r->load = *load_ids(d);
+  d->msg.traversal_left = UINT64_MAX;
 }
 
 static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
@@ -2245,9 +2246,15 @@ static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
   *load_ids(d) = r->load;
 }
 
+static int schema_deep(const capnp_dyn_t *d);
+
 /* validate(Type) for the type ids it names. A list is followed to its
- * element type. Brand bindings are not checked here. */
+ * element type at the nesting the size walk read it with. Brand
+ * bindings are not checked here. */
 static int validate_type_kind(schema_walk_t *w, capnp_ptr_t typ) {
+  int deep = schema_deep(w->d);
+  if (typ.depth_left < deep)
+    typ.depth_left = deep;
   for (;;) {
     uint16_t tw, expect;
     if (typ.kind != CAPNP_PK_STRUCT)
@@ -2258,9 +2265,11 @@ static int validate_type_kind(schema_walk_t *w, capnp_ptr_t typ) {
       int rc;
       free_read_begin(w->d, &fr);
       rc = capnp_getp(&typ, 0, &typ);
+      if (rc != CAPNP_OK)
+        fault_text(w);
       free_read_end(w->d, &fr);
       if (rc != CAPNP_OK)
-        return 0;
+        return 1;
       continue;
     }
     if (tw == TY_STRUCT)

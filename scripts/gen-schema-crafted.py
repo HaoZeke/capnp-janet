@@ -23,6 +23,7 @@ TY_LIST, TY_ENUM, TY_STRUCT = 14, 15, 16
 NODE = (5, 6)
 FIELD = (3, 4)
 TYPE = (3, 1)
+VALUE = (2, 1)
 ENUMERANT = (1, 2)
 METHOD = (3, 5)
 
@@ -131,8 +132,74 @@ def ref_group_enum():
     return r.bytes()
 
 
+def list_of_struct(r, at, depth, sid):
+    """Type List^depth(Struct sid) at pointer word at."""
+    for _ in range(depth):
+        t = r.m.struct(at, TYPE)
+        r.m.put_at(t, 0, "H", TY_LIST)
+        at = r.ptr(t, TYPE, 0)
+    t = r.m.struct(at, TYPE)
+    r.m.put_at(t, 0, "H", TY_STRUCT)
+    r.m.put_at(t, 8, "Q", sid)
+
+
+def deep_list_kind(depth):
+    # Struct S has 1 pointer field of type List^depth(Struct E), and E is
+    # an enum. The default value is a null list.
+    def make():
+        r = Req(2)
+        r.node(0, 0xA001, "l:E", ND_ENUM)
+        s = r.node(1, 0xA002, "l:S", ND_STRUCT)
+        r.m.put_at(s, 24, "H", 1)
+        (f,) = r.members(s, 1, FIELD)
+        r.field_name(f, "x", 0)
+        list_of_struct(r, r.ptr(f, FIELD, 2), depth, 0xA001)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def const_deep_list_kind(depth):
+    # Const c has type List^depth(Struct E) and a null list value.
+    def make():
+        r = Req(2)
+        r.node(0, 0xA001, "l:E", ND_ENUM)
+        c = r.node(1, 0xA003, "l:c", ND_CONST)
+        list_of_struct(r, r.ptr(c, NODE, 3), depth, 0xA001)
+        v = r.m.struct(r.ptr(c, NODE, 4), VALUE)
+        r.m.put_at(v, 0, "H", TY_LIST)
+        return r.bytes()
+    return make
+
+
+def wide_list_kind_near_limit():
+    # Struct S has 1 field of type List(Struct E), and E is an enum. Both
+    # Type structs have 20 data words. A void list of 8388520 elements
+    # under E spends the traversal limit down to 88 words more than the
+    # load needs, fewer than 1 more read of a 21-word Type.
+    r = Req(2)
+    e = r.node(0, 0xA001, "l:E", ND_ENUM)
+    r.m.lptr(r.ptr(e, NODE, 1), r.m.alloc(0), VOID, 8388608 - 88)
+    s = r.node(1, 0xA002, "l:S", ND_STRUCT)
+    r.m.put_at(s, 24, "H", 1)
+    (f,) = r.members(s, 1, FIELD)
+    r.field_name(f, "x", 0)
+    t = r.m.struct(r.ptr(f, FIELD, 2), (20, 1))
+    r.m.put_at(t, 0, "H", TY_LIST)
+    t = r.m.struct(t + 20, (20, 1))
+    r.m.put_at(t, 0, "H", TY_STRUCT)
+    r.m.put_at(t, 8, "Q", 0xA001)
+    v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+    r.m.put_at(v, 0, "H", TY_LIST)
+    return r.bytes()
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
+    "list70-struct-is-enum": deep_list_kind(70),
+    "const-list70-struct-is-enum": const_deep_list_kind(70),
+    "list-struct-is-enum-near-limit": wide_list_kind_near_limit,
 }
 
 
