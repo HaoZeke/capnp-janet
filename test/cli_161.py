@@ -154,6 +154,15 @@ CASES += [
      b"\x10\x01\x00", "premature EOF"),
     ("flat-list-root", "exact", ["convert", "--quiet", "flat:json", SCHEMA, "Root"],
      struct.pack("<Q", 1), None),
+    ("eval-index", "exact", ["eval", SCHEMA, "nums[1]"], b"", None),
+    ("eval-index-2p32", "status", ["eval", SCHEMA, "nums[4294967296]"], b"",
+     "nums[4294967296]"),
+    ("eval-index-2p32-plus-1", "status", ["eval", SCHEMA, "nums[4294967297]"], b"",
+     "nums[4294967297]"),
+    ("eval-index-2p64-plus-1", "exact", ["eval", SCHEMA, "nums[18446744073709551617]"], b"",
+     None),
+    ("eval-index-2p64-minus-1", "status", ["eval", SCHEMA, "nums[18446744073709551615]"], b"",
+     "nums[18446744073709551615]"),
 ]
 
 

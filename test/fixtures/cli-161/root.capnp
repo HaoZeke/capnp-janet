@@ -36,3 +36,5 @@ enum Color {
   green @1;
   blue @2;
 }
+
+const nums :List(UInt32) = [1, 2, 3];

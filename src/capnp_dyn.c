@@ -11634,19 +11634,20 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
         return CAPNP_ERR_KIND;
       }
     } else if (*p == '[') {
-      char *end = NULL;
-      unsigned long idx;
+      uint64_t idx = 0;
       p++;
       if (!isdigit((unsigned char)*p)) {
         free_ev(ev);
         return CAPNP_ERR_KIND;
       }
-      idx = strtoul(p, &end, 10);
-      if (end == p || *end != ']') {
+      /* The compiler lexer reads an integer literal modulo 2^64. */
+      while (isdigit((unsigned char)*p))
+        idx = idx * 10u + (uint64_t)(*p++ - '0');
+      if (*p != ']' || idx > UINT32_MAX) {
         free_ev(ev);
         return CAPNP_ERR_KIND;
       }
-      p = end + 1;
+      p++;
       if (ev_step_index(ev, (uint32_t)idx)) {
         free_ev(ev);
         return CAPNP_ERR_KIND;

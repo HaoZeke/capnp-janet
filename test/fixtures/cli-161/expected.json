@@ -24,6 +24,31 @@
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected n >= minBytes [8 >= 16]; Premature EOF\nCode location: kj/io.c++:54\n*** END ERROR ***\n",
   "stdout": "7b227538223a20302c2022693136223a20302c2022753332223a20302c2022693634223a202230222c2022663332223a20302c2022663634223a20302c202262223a2066616c73652c2022636f6c6f72223a2022726564222c20226e6f6e65223a206e756c6c7d0a"
  },
+ "eval-index": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "320a"
+ },
+ "eval-index-2p32": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-2p32-plus-1": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-2p64-minus-1": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-index-2p64-plus-1": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "320a"
+ },
  "flat-list-root": {
   "ok": false,
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.\nCode location: capnp/layout.c++:2198\n*** END ERROR ***\n",
