@@ -2971,7 +2971,10 @@ int main(int argc, char **argv) {
   catch_crashes();
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
-    if (strcmp(a, "--short") == 0) {
+    if (strcmp(a, "--help") == 0) {
+      printf("usage: capnp-eval [eval|convert|decode|encode] ...\n");
+      return 0;
+    } else if (strcmp(a, "--short") == 0) {
       pretty = 0;
     } else if (strcmp(a, "--flat") == 0) {
       flag_flat = 1;
