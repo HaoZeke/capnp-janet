@@ -69,6 +69,176 @@
   "stderr": "",
   "stdout": ""
  },
+ "eval-deep-child": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "390a"
+ },
+ "eval-deep-item-label": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "2261220a"
+ },
+ "eval-deep-path": {
+  "ok": true,
+  "stderr": "",
+  "stdout": "330a"
+ },
+ "eval-err-const-no-member": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-const-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-const-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-const-struct-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-data-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-elem-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-enum-type": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-enumerant": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-field-out-of-bounds": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-interface-missing": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-interface-type": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-item-no-member": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-list-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-nested-elem-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-nested-out-of-bounds": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-nested-struct-type": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-no-member": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-null-list-out-of-bounds": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-octal-wrap": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-struct-elem-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-struct-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-struct-type": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-after-subscript": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-digit": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-empty-part": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-leading-dot": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-negative": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-space": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-syntax-trailing-dot": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-text-not-list": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-err-text-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
  "eval-flat-not-struct": {
   "ok": false,
   "stderr": "",
@@ -168,6 +338,11 @@
   "ok": true,
   "stderr": "",
   "stdout": "370a"
+ },
+ "eval-union-inactive": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/dynamic.c++:141: failed: expected isSetInUnion(field); Tried to get() a union member which is not currently initialized.; field.getProto().getName() = name; schema.getProto().getDisplayName() = test/fixtures/cli-161/root.capnp:Root\n",
+  "stdout": ""
  },
  "flat-list-root": {
   "ok": false,

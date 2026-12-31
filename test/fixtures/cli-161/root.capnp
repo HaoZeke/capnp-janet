@@ -51,3 +51,7 @@ interface Iface {
     const sc :UInt8 = 5;
   }
 }
+
+const deep :Root = (ints = [1, 2], nested = [[1, 2], [3]],
+                    items = [(id = 4, label = "a")], text = "hi", num = 6,
+                    child = (u8 = 9));

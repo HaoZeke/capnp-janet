@@ -12427,37 +12427,6 @@ static void free_ev(ev_t *ev) {
     free_rtype(&ev->rt);
 }
 
-static int find_schema_node_by_name(capnp_dyn_t *d, const char *name,
-                                    uint16_t which, capnp_ptr_t *node) {
-  uint32_t i, n = capnp_list_len(&d->nodes_list);
-  int short_hit = 0;
-  capnp_ptr_t by_short;
-  memset(&by_short, 0, sizeof(by_short));
-  /* A scoped name such as H.c matches only its own node. A bare name
-   * matches a nested node only when no node has that scoped name. */
-  for (i = 0; i < n; i++) {
-    const char *full, *shortn;
-    capnp_ptr_t cand;
-    if (capnp_list_getp(&d->nodes_list, i, &cand) != CAPNP_OK)
-      continue;
-    if (schema_u16(&cand, 12) != which)
-      continue;
-    name_parts(&cand, &full, &shortn);
-    if (strcmp(full, name) == 0) {
-      *node = cand;
-      return CAPNP_OK;
-    }
-    if (!short_hit && strcmp(shortn, name) == 0) {
-      by_short = cand;
-      short_hit = 1;
-    }
-  }
-  if (!short_hit)
-    return CAPNP_ERR_KIND;
-  *node = by_short;
-  return CAPNP_OK;
-}
-
 static int ev_from_value(capnp_dyn_t *d, const capnp_ptr_t *value,
                          const capnp_ptr_t *type, const brand_env_t *env,
                          ev_t *ev) {
@@ -12743,120 +12712,278 @@ static int read_ident_eval(const char **pp, char *out, size_t n) {
   return 0;
 }
 
+/* The `capnp eval` message for the last failed path, or "". */
+static _Thread_local char eval_msg[512];
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+static int eval_fail(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(eval_msg, sizeof(eval_msg), fmt, ap);
+  va_end(ap);
+  return CAPNP_ERR_KIND;
+}
+
+#define EVAL_MAX_PARTS 64
+#define EVAL_MAX_SUBS 16
+
+typedef struct {
+  char name[160];
+  uint64_t subs[EVAL_MAX_SUBS];
+  int nsubs;
+} eval_part_t;
+
+/* kj::parse::integer: 0x hex, octal after a leading 0, or decimal, each
+ * read modulo 2^64. */
+static int eval_integer(const char **pp, uint64_t *out) {
+  const char *p = *pp;
+  uint64_t v = 0;
+  if (p[0] == '0' && p[1] == 'x') {
+    p += 2;
+    if (!isxdigit((unsigned char)*p))
+      return -1;
+    while (isxdigit((unsigned char)*p)) {
+      int c = *p++;
+      v = v * 16u + (uint64_t)(isdigit(c) ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+  } else if (p[0] == '0') {
+    p++;
+    while (*p >= '0' && *p <= '7')
+      v = v * 8u + (uint64_t)(*p++ - '0');
+  } else if (*p >= '1' && *p <= '9') {
+    while (isdigit((unsigned char)*p))
+      v = v * 10u + (uint64_t)(*p++ - '0');
+  } else {
+    return -1;
+  }
+  *out = v;
+  *pp = p;
+  return 0;
+}
+
+/* The path grammar of CompilerMain::evalConst (compiler/capnp.c++). */
+static int eval_parse(const char *p, eval_part_t *parts, int *nparts) {
+  int n = 0;
+  while (*p) {
+    eval_part_t *pt;
+    if (n == EVAL_MAX_PARTS)
+      return -1;
+    pt = &parts[n++];
+    pt->nsubs = 0;
+    if (read_ident_eval(&p, pt->name, sizeof(pt->name)))
+      return -1;
+    while (*p == '[') {
+      p++;
+      if (pt->nsubs == EVAL_MAX_SUBS || eval_integer(&p, &pt->subs[pt->nsubs]))
+        return -1;
+      pt->nsubs++;
+      if (*p++ != ']')
+        return -1;
+    }
+    if (*p == '.') {
+      p++;
+      if (!*p)
+        return -1;
+    } else if (*p) {
+      return -1;
+    }
+  }
+  *nparts = n;
+  return 0;
+}
+
+static int eval_node(capnp_dyn_t *d, uint64_t id, capnp_ptr_t *node) {
+  uint32_t i, n = capnp_list_len(&d->nodes_list);
+  for (i = 0; i < n; i++) {
+    if (capnp_list_getp(&d->nodes_list, i, node) == CAPNP_OK &&
+        node->kind == CAPNP_PK_STRUCT && capnp_get_u64(node, 0, 0) == id)
+      return 0;
+  }
+  return -1;
+}
+
+/* Compiler::lookup of a nested node by name. */
+static int eval_child(capnp_dyn_t *d, uint64_t scope, const char *name,
+                      uint64_t *child) {
+  capnp_ptr_t node, nested;
+  uint32_t i, n;
+  if (eval_node(d, scope, &node) ||
+      capnp_getp(&node, 1, &nested) != CAPNP_OK ||
+      nested.kind != CAPNP_PK_LIST)
+    return -1;
+  n = capnp_list_len(&nested);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t nn;
+    const char *nm = NULL;
+    size_t nl = 0;
+    if (capnp_list_get_struct(&nested, i, &nn) != CAPNP_OK ||
+        capnp_get_text(&nn, 0, &nm, &nl) != CAPNP_OK)
+      continue;
+    if (strlen(name) == nl && memcmp(nm, name, nl) == 0) {
+      *child = capnp_get_u64(&nn, 0, 0);
+      return 0;
+    }
+  }
+  return -1;
+}
+
+static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
+  capnp_ptr_t root, files, file;
+  if (capnp_root(&d->msg, &root) != CAPNP_OK ||
+      capnp_getp(&root, 1, &files) != CAPNP_OK ||
+      files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
+      capnp_list_getp(&files, 0, &file) != CAPNP_OK ||
+      file.kind != CAPNP_PK_STRUCT)
+    return -1;
+  *id = capnp_get_u64(&file, 0, 0);
+  return 0;
+}
+
+static int ev_is_struct(const ev_t *ev) {
+  return ev->kind == EV_PTR && ev->rt.list_depth == 0 &&
+         ev->rt.which == TY_STRUCT;
+}
+
+static void eval_subs_text(char *buf, size_t n, const eval_part_t *pt,
+                           int upto) {
+  int k;
+  size_t used = 0;
+  buf[0] = 0;
+  for (k = 0; k < upto && used < n; k++) {
+    int w = snprintf(buf + used, n - used, "%s%llu", k ? "][" : "",
+                     (unsigned long long)pt->subs[k]);
+    if (w < 0)
+      break;
+    used += (size_t)w;
+  }
+}
+
 static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
-  const char *p = expr;
-  char prefix[160];
-  char ident[160];
-  capnp_ptr_t node, value, type;
-  dyn_struct_t *st = NULL;
-  int found = 0;
+  eval_part_t *parts;
+  int nparts = 0, pos = 0, stopped = 0, rc = CAPNP_ERR_KIND;
+  uint64_t scope;
+  capnp_ptr_t node;
+  const char *full, *shortn;
 
   memset(ev, 0, sizeof(*ev));
-  if (read_ident_eval(&p, prefix, sizeof(prefix)))
-    return CAPNP_ERR_KIND;
-
-  /* Longest prefix matching a CONST or STRUCT node. An interface only
-   * scopes the names under it. */
-  for (;;) {
-    found = 0;
-    st = NULL;
-    if (find_schema_node_by_name(d, prefix, ND_CONST, &node) == CAPNP_OK) {
-      found = ND_CONST;
-    } else if ((st = find_struct_by_simple_name(d, prefix)) != NULL) {
-      found = ND_STRUCT;
+  eval_msg[0] = 0;
+  parts = (eval_part_t *)malloc(sizeof(eval_part_t) * EVAL_MAX_PARTS);
+  if (!parts)
+    return CAPNP_ERR_ALLOC;
+  if (eval_parse(expr, parts, &nparts)) {
+    rc = eval_fail("invalid syntax");
+    goto out;
+  }
+  if (eval_file_id(d, &scope))
+    goto out;
+  for (; pos < nparts; pos++) {
+    uint64_t child;
+    if (eval_child(d, scope, parts[pos].name, &child))
+      break;
+    scope = child;
+    if (parts[pos].nsubs > 0) {
+      stopped = 1;
+      break;
     }
-    if (*p == '.') {
-      const char *save = p;
-      char next_id[160];
-      char trial[320];
-      capnp_ptr_t scope;
-      p++;
-      if (read_ident_eval(&p, next_id, sizeof(next_id)) == 0 &&
-          strlen(prefix) + 1 + strlen(next_id) < sizeof(prefix)) {
-        snprintf(trial, sizeof(trial), "%s.%s", prefix, next_id);
-        if (find_schema_node_by_name(d, trial, ND_CONST, &node) == CAPNP_OK ||
-            find_struct_by_simple_name(d, trial) != NULL ||
-            find_schema_node_by_name(d, trial, ND_IFACE, &scope) == CAPNP_OK) {
-          memcpy(prefix, trial, strlen(trial) + 1);
-          continue;
-        }
-      }
-      p = save;
-    }
+  }
+  if (eval_node(d, scope, &node))
+    goto out;
+  name_parts(&node, &full, &shortn);
+  switch (schema_u16(&node, 12)) {
+  case ND_CONST: {
+    capnp_ptr_t value, type;
+    if (capnp_getp(&node, 4, &value) != CAPNP_OK ||
+        capnp_getp(&node, 3, &type) != CAPNP_OK ||
+        ev_from_value(d, &value, &type, NULL, ev))
+      goto out;
     break;
   }
-
-  if (found == ND_CONST) {
-    if (capnp_getp(&node, 4, &value) != CAPNP_OK ||
-        capnp_getp(&node, 3, &type) != CAPNP_OK)
-      return CAPNP_ERR_KIND;
-    if (ev_from_value(d, &value, &type, NULL, ev))
-      return CAPNP_ERR_KIND;
-  } else if (found == ND_STRUCT && st) {
-    if (*p != '.')
-      return CAPNP_ERR_KIND;
+  case ND_STRUCT:
+    if (pos == nparts) {
+      rc = eval_fail("'%s' cannot be evaluated.", shortn);
+      goto out;
+    }
     ev->kind = EV_PTR;
     ev->rt.which = TY_STRUCT;
-    ev->rt.type_id = st->id;
-    memset(&ev->ptr, 0, sizeof(ev->ptr));
-  } else {
-    return CAPNP_ERR_KIND;
+    ev->rt.type_id = capnp_get_u64(&node, 0, 0);
+    break;
+  default:
+    if (stopped)
+      rc = eval_fail("'%s' is not a list.", shortn);
+    else if (pos != nparts)
+      rc = eval_fail("'%s' is not defined.", parts[pos].name);
+    else
+      rc = eval_fail("'%s' cannot be evaluated.", shortn);
+    goto out;
   }
 
-  while (*p) {
-    if (*p == '.') {
-      p++;
-      if (read_ident_eval(&p, ident, sizeof(ident))) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
+  for (; pos < nparts; pos++) {
+    const eval_part_t *pt = &parts[pos];
+    int k;
+    if (!stopped) {
+      if (!ev_is_struct(ev)) {
+        rc = eval_fail("'%s' is not a struct.", parts[pos - 1].name);
+        goto out_ev;
       }
-      if (ev_step_field(d, ev, ident)) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-    } else if (*p == '[') {
-      uint64_t idx = 0;
-      p++;
-      if (!isdigit((unsigned char)*p)) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-      /* The compiler lexer reads a decimal, 0x hex or leading-0 octal
-       * literal modulo 2^64. */
-      if (p[0] == '0' && p[1] == 'x') {
-        p += 2;
-        if (!isxdigit((unsigned char)*p)) {
-          free_ev(ev);
-          return CAPNP_ERR_KIND;
+      {
+        dyn_struct_t *st = find_struct_id(d, ev->rt.type_id);
+        dyn_field_t *f = find_field(st, pt->name);
+        uint16_t active = 0xffff;
+        capnp_ptr_t sn;
+        if (!f) {
+          rc = eval_fail("'%s' has no member '%s'.", parts[pos - 1].name,
+                         pt->name);
+          goto out_ev;
         }
-        while (isxdigit((unsigned char)*p)) {
-          int c = *p++;
-          idx = idx * 16u + (uint64_t)(isdigit(c) ? c - '0'
-                                                  : (c | 0x20) - 'a' + 10);
+        if (f->disc != 0xffff && st->disc_count) {
+          struct_which(&ev->ptr, st, &active);
+          if (f->disc != active && eval_node(d, st->id, &sn) == 0) {
+            const char *disp = node_text(&sn, 0);
+            rc = eval_fail("capnp/dynamic.c++:141: failed: expected "
+                           "isSetInUnion(field); Tried to get() a union member "
+                           "which is not currently initialized.; "
+                           "field.getProto().getName() = %s; "
+                           "schema.getProto().getDisplayName() = %s",
+                           pt->name, disp ? disp : "");
+            goto out_ev;
+          }
         }
-      } else if (p[0] == '0') {
-        while (*p >= '0' && *p <= '7')
-          idx = idx * 8u + (uint64_t)(*p++ - '0');
-      } else {
-        while (isdigit((unsigned char)*p))
-          idx = idx * 10u + (uint64_t)(*p++ - '0');
       }
-      if (*p != ']' || idx > UINT32_MAX) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-      p++;
-      if (ev_step_index(ev, (uint32_t)idx)) {
-        free_ev(ev);
-        return CAPNP_ERR_KIND;
-      }
-    } else {
-      free_ev(ev);
-      return CAPNP_ERR_KIND;
+      if (ev_step_field(d, ev, pt->name))
+        goto out_ev;
     }
+    for (k = 0; k < pt->nsubs; k++) {
+      char subs[EVAL_MAX_SUBS * 24];
+      uint32_t len;
+      if (ev->kind != EV_PTR || ev->rt.list_depth == 0) {
+        eval_subs_text(subs, sizeof(subs), pt, k);
+        rc = k > 0 ? eval_fail("'%s[%s]' is not a list.", pt->name, subs)
+                   : eval_fail("'%s' is not a list.", pt->name);
+        goto out_ev;
+      }
+      len = ev->ptr.kind == CAPNP_PK_LIST ? capnp_list_len(&ev->ptr) : 0;
+      if (pt->subs[k] >= len) {
+        eval_subs_text(subs, sizeof(subs), pt, k + 1);
+        rc = eval_fail("'%s[%s]' is out-of-bounds.", pt->name, subs);
+        goto out_ev;
+      }
+      if (ev_step_index(ev, (uint32_t)pt->subs[k]))
+        goto out_ev;
+    }
+    stopped = 0;
   }
+  free(parts);
   return CAPNP_OK;
+out_ev:
+  free_ev(ev);
+out:
+  free(parts);
+  return rc;
 }
+
+const char *capnp_dyn_eval_msg(void) { return eval_msg; }
 
 static int format_ev(capnp_dyn_t *d, const ev_t *ev, int json, int pretty,
                      char **out, size_t *len) {

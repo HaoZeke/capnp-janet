@@ -155,6 +155,11 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
                                                      size_t len, uint8_t **out,
                                                      size_t *out_len,
                                                      int *soft);
+/* The `capnp eval` message for the last eval path that failed, such as
+ * "'nums[8]' is out-of-bounds.", or "". A message that starts with
+ * "capnp/" is the "<location>: failed: <description>" line of an
+ * uncaught exception in 1.6.1. */
+CAPNP_JANET_HIDDEN const char *capnp_dyn_eval_msg(void);
 /* capnp_dyn_error() after eval of a value that has no message form. */
 #define CAPNP_DYN_EVAL_NOT_STRUCT \
   "not a struct; binary output is only available on structs"

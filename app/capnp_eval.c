@@ -1480,7 +1480,11 @@ static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
 }
 
 static void report_eval_failure(capnp_dyn_t *dyn, const char *expr) {
-  if (strcmp(capnp_dyn_error(dyn), CAPNP_DYN_EVAL_NOT_STRUCT) == 0)
+  if (strncmp(capnp_dyn_eval_msg(), "capnp/", 6) == 0)
+    fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_eval_msg());
+  else if (capnp_dyn_eval_msg()[0])
+    fprintf(stderr, "capnp-eval: %s: %s\n", expr, capnp_dyn_eval_msg());
+  else if (strcmp(capnp_dyn_error(dyn), CAPNP_DYN_EVAL_NOT_STRUCT) == 0)
     fprintf(stderr, "capnp-eval: %s: %s\n", expr, CAPNP_DYN_EVAL_NOT_STRUCT);
   else
     fprintf(stderr, "capnp-eval: could not evaluate %s\n", expr);
