@@ -6623,8 +6623,14 @@ static int encode_json_float(buf_t *b, double v) {
 
 /* JsonCodec::encode builds a JsonValue message first, and a JsonValue
  * array element takes 3 words. initStructListPointer fails when the
- * array needs more words than 1 segment holds. */
-#define JSON_ARRAY_MAX_ELEMS (((1u << 29) - 2u) / 3u)
+ * elements need more words than 1 segment holds. When the elements and
+ * the list tag fill a segment exactly, allocate fails instead, because
+ * the new segment also needs a landing pad word. */
+#define JSON_ARRAY_MAX_ELEMS (((1u << 29) - 3u) / 3u)
+#define JSON_ARRAY_FILLS_SEGMENT (((1u << 29) - 2u) / 3u)
+#define JSON_ARRAY_NO_LANDING_PAD                                              \
+  "capnp/layout.c++:505: failed: requested object size exceeds maximum "      \
+  "segment size"
 #define JSON_ARRAY_TOO_BIG                                                     \
   "capnp/layout.c++:1234: failed: total size of struct list is larger than "  \
   "max segment size"
@@ -6632,7 +6638,8 @@ static int encode_json_float(buf_t *b, double v) {
 static int json_array_fits(capnp_dyn_t *d, size_t n) {
   if (n <= JSON_ARRAY_MAX_ELEMS)
     return 1;
-  dyn_set_err(d, JSON_ARRAY_TOO_BIG);
+  dyn_set_err(d, n <= JSON_ARRAY_FILLS_SEGMENT ? JSON_ARRAY_NO_LANDING_PAD
+                                               : JSON_ARRAY_TOO_BIG);
   return 0;
 }
 

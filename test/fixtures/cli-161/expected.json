@@ -439,6 +439,11 @@
   "stderr": "",
   "stdout": "7b22686578223a22227d0a"
  },
+ "json-array-void-no-landing-pad": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/layout.c++:505: failed: requested object size exceeds maximum segment size\n",
+  "stdout": ""
+ },
  "json-array-void-too-big": {
   "ok": false,
   "stderr": "capnp-eval: capnp/layout.c++:1234: failed: total size of struct list is larger than max segment size\n",
