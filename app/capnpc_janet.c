@@ -527,6 +527,9 @@ static void emit_node_annotations(FILE *out, const capnp_ptr_t *node,
                                   const char *name);
 static void emit_annotation_list(FILE *out, const char *title,
                                  const capnp_ptr_t *list);
+static void emit_parameters(FILE *out, const capnp_ptr_t *node,
+                            const char *sname);
+static void janet_quote(FILE *out, const char *s, size_t n);
 
 #define MAX_IFACE_WALK 64
 #define MAX_IFACE_METHODS 1024
@@ -604,6 +607,76 @@ static void emit_methods(FILE *out, const capnp_ptr_t *node,
   }
 }
 
+/* One dispatch entry per interface in the superclass closure of `node`,
+ * as the dispatchCall switch of capnpc-c++ has 1 case per interface id.
+ * Each entry holds the interface name for the unimplemented texts and,
+ * by ordinal, the method name and the result struct shape. */
+static void emit_dispatch_entries(FILE *out, const capnp_ptr_t *node,
+                                  const capnp_ptr_t *nodes, uint64_t *seen,
+                                  int *nseen) {
+  capnp_ptr_t methods, supers;
+  uint64_t id = capnp_get_u64(node, 0, 0);
+  uint32_t i, count;
+  const char *name;
+  int k;
+
+  if (capnp_get_u16(node, 12, 0xffff) != NODE_IFACE)
+    return;
+  for (k = 0; k < *nseen; k++)
+    if (seen[k] == id)
+      return;
+  if (*nseen == MAX_IFACE_WALK)
+    return;
+  seen[(*nseen)++] = id;
+
+  name = get_text(node, 0);
+  fprintf(out, "\n   (int/u64 \"0x%016llx\") [", (unsigned long long)id);
+  janet_quote(out, name, strlen(name));
+  fputs(" @{", out);
+  count = capnp_getp(node, 3, &methods) == CAPNP_OK ? capnp_list_len(&methods) : 0;
+  for (i = 0; i < count; i++) {
+    capnp_ptr_t m;
+    int rdw, rpw;
+    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK)
+      continue;
+    struct_shape(nodes, capnp_get_u64(&m, 16, 0), &rdw, &rpw);
+    fprintf(out, "%s%u [:%s %d %d]", i ? " " : "", i, get_text(&m, 0), rdw,
+            rpw);
+  }
+  fputs("}]", out);
+
+  count = capnp_getp(node, 4, &supers) == CAPNP_OK ? capnp_list_len(&supers) : 0;
+  for (i = 0; i < count; i++) {
+    capnp_ptr_t sc, base;
+    if (capnp_list_get_struct(&supers, i, &sc) == CAPNP_OK &&
+        node_by_id(nodes, capnp_get_u64(&sc, 0, 0), &base))
+      emit_dispatch_entries(out, &base, nodes, seen, nseen);
+  }
+}
+
+/* Shared by every <Interface>-server of a module. The texts and the
+ * exception type are those of Capability::Server::internalUnimplemented. */
+static const char dispatch_helper[] =
+    "\n(defn- dispatch-call* [table name impl interface-id method-id params"
+    " results]\n"
+    "  (def iface (in table interface-id))\n"
+    "  (def method (and iface (in (iface 1) method-id)))\n"
+    "  (def f (and method (in impl (method 0))))\n"
+    "  (cond\n"
+    "    (nil? iface)\n"
+    "    (do (capnp/rpc-fail 3 (string \"Requested interface not implemented.;"
+    " actualInterfaceName = \" name \"; requestedTypeId = \" interface-id))"
+    " 1)\n"
+    "    (nil? method)\n"
+    "    (do (capnp/rpc-fail 3 (string \"Method not implemented.; interfaceName"
+    " = \" (iface 0) \"; typeId = \" interface-id \"; methodId = \""
+    " method-id)) 1)\n"
+    "    (nil? f)\n"
+    "    (do (capnp/rpc-fail 3 (string \"Method not implemented.; interfaceName"
+    " = \" (iface 0) \"; typeId = \" interface-id \"; methodName = \""
+    " (method 0) \"; methodId = \" method-id)) 1)\n"
+    "    (f params (capnp/alloc-struct results (method 1) (method 2)))))\n";
+
 /* Emit an interface's id, its direct superclass ids, and one entry per
  * method it can be called with.
  *
@@ -611,11 +684,12 @@ static void emit_methods(FILE *out, const capnp_ptr_t *node,
  * interface, which ordinal, and how big the parameter struct is. Emitting
  * them keeps those out of every call site. */
 static void emit_interface(FILE *out, const capnp_ptr_t *node,
-                           const capnp_ptr_t *nodes) {
+                           const capnp_ptr_t *nodes, int *helper_done) {
   char iname[256];
   capnp_ptr_t supers, methods;
   uint32_t i, count;
   method_walk_t *w;
+  int nseen = 0;
 
   if (capnp_get_u16(node, 12, 0xffff) != NODE_IFACE)
     return;
@@ -636,16 +710,32 @@ static void emit_interface(FILE *out, const capnp_ptr_t *node,
     }
     fprintf(out, "])\n");
   }
+  emit_parameters(out, node, iname);
   emit_node_annotations(out, node, iname);
-  /* Method.annotations is pointer 1. */
+  /* Method.annotations is pointer 1, implicitParameters pointer 4. */
   count = capnp_getp(node, 3, &methods) == CAPNP_OK ? capnp_list_len(&methods) : 0;
   for (i = 0; i < count; i++) {
-    capnp_ptr_t m, anns;
+    capnp_ptr_t m, anns, params;
     char mname[128], title[512];
-    if (node_elem(&methods, i, &m) != CAPNP_OK ||
-        capnp_getp(&m, 1, &anns) != CAPNP_OK)
+    if (node_elem(&methods, i, &m) != CAPNP_OK)
       continue;
     janet_field_ident(get_text(&m, 0), mname, sizeof(mname));
+    if (capnp_getp(&m, 4, &params) == CAPNP_OK &&
+        params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0) {
+      uint32_t j, np = capnp_list_len(&params);
+      fprintf(out, "(def %s-%s-parameters @[", iname, mname);
+      for (j = 0; j < np; j++) {
+        capnp_ptr_t param;
+        char pname[128];
+        if (capnp_list_getp(&params, j, &param) != CAPNP_OK)
+          continue;
+        janet_ident(get_text(&param, 0), pname, sizeof(pname));
+        fprintf(out, " \"%s\"", pname);
+      }
+      fprintf(out, "])\n");
+    }
+    if (capnp_getp(&m, 1, &anns) != CAPNP_OK)
+      continue;
     snprintf(title, sizeof(title), "%s-%s-annotations", iname, mname);
     emit_annotation_list(out, title, &anns);
   }
@@ -659,8 +749,39 @@ static void emit_interface(FILE *out, const capnp_ptr_t *node,
     fprintf(out, "(def %s-methods\n  {", iname);
     emit_methods(out, node, nodes, w);
     fprintf(out, "})\n");
+    fprintf(out,
+            "(defn %s-call [conn cap-id method &opt fill]\n"
+            "  (def m (in %s-methods method))\n"
+            "  (unless m (errorf \"%s has no method %%v\" method))\n"
+            "  (capnp/rpc-call conn cap-id (m :interface-id) (m :ordinal)\n"
+            "                  (m :params-dwords) (m :params-pwords)\n"
+            "                  ;(if fill [fill] [])))\n",
+            iname, iname, iname);
   }
   free(w);
+
+  if (!*helper_done) {
+    fputs(dispatch_helper, out);
+    *helper_done = 1;
+  }
+  {
+    uint64_t seen[MAX_IFACE_WALK];
+    fprintf(out, "(def %s-dispatch\n  @{", iname);
+    emit_dispatch_entries(out, node, nodes, seen, &nseen);
+    fprintf(out, "})\n");
+  }
+  fprintf(out,
+          "(defn %s-server [impl]\n"
+          "  (fn [interface-id method-id params results]\n"
+          "    (dispatch-call* %s-dispatch ",
+          iname, iname);
+  {
+    const char *dname = get_text(node, 0);
+    janet_quote(out, dname, strlen(dname));
+  }
+  fputs(" impl interface-id method-id\n"
+        "                    params results)))\n",
+        out);
 }
 
 static int type_is_parameter(const capnp_ptr_t *typ, uint64_t *scope,
@@ -690,7 +811,6 @@ static int parameter_name(const capnp_ptr_t *nodes, uint64_t scope,
   return 1;
 }
 
-static void janet_quote(FILE *out, const char *s, size_t n);
 
 /* Janet numbers are doubles. Past 2^53 a literal would round, so the
  * value is boxed. */
@@ -1743,6 +1863,7 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
   capnp_ptr_t file_node;
   const char *file_name = NULL;
   const char *failed_at = filename;
+  int dispatch_helper_done = 0;
   size_t file_name_len = 0;
   if (node_by_id(nodes, file_id, &file_node)) {
     file_name = get_text(&file_node, 0);
@@ -1768,7 +1889,7 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
     else if (which == NODE_ENUM)
       emit_enum(out, &node);
     else if (which == NODE_IFACE)
-      emit_interface(out, &node, nodes);
+      emit_interface(out, &node, nodes, &dispatch_helper_done);
     else if (which == NODE_CONST)
       emit_const(out, &node);
     else if (which == NODE_ANNOTATION)

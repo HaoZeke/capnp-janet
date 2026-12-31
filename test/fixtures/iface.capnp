@@ -8,3 +8,6 @@ interface Derived extends(Mid, Other) {
   pong @0 () -> ();
   ping @1 () -> ();
 }
+
+# A generic interface with a generic method.
+interface Store(K) { get @0 [V] (key :K) -> (value :V); }

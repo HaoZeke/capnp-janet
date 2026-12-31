@@ -495,6 +495,20 @@ Inherited methods, when the schema has superclasses, carry
 the interface id of the interface that declares the method.
 =test/generated_iface.janet= checks that table.
 
+=(Adder-call conn cap-id :add fill)= sends a call with the id, ordinal
+and parameter sizes from =Adder-methods=. An unknown method name panics.
+=(Adder-server impl)= returns an =rpc-serve= handler. =impl= maps each
+method name, such as =:add=, to =(fn [params results] ...)=. The
+handler allocates the result struct at the method's size and passes it
+as =results=. It dispatches the interface and every superclass, as the
+=dispatchCall= that =capnpc-c++= writes does. A superclass method
+with the same name as an own method uses the same function. An
+interface id the server does not have, a method ordinal it does not
+have, or a method missing from =impl= fails the call with the
+=Unimplemented= texts of C++ 1.6.1. A generic method =m [T]= of
+interface =I= gets =I-m-parameters=, and a generic interface gets
+=I-generic= and =I-parameters=.
+
 ** What stays on the C vat
 
 =capnp/rpc-call= is =capnp_rpc_send_call=. Promise pipelining, capability
