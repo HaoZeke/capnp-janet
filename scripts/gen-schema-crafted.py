@@ -805,7 +805,7 @@ def tail_req(tail, pad):
     # it loads leaves no traversal limit past the tail, and 1 more fails.
     def make():
         nt = {"enum": 2, "slots": 1, "dup-method": 2, "kind": 2,
-              "scope-kind": 2}[tail]
+              "scope-kind": 2, "group-scope": 2, "ph-kind": 2}[tail]
         r = Req(TAIL_ALIAS + 1 + nt)
         tag = None
         for i in range(TAIL_ALIAS):
@@ -857,6 +857,29 @@ def tail_req(tail, pad):
                 r.m.text(r.ptr(m, METHOD, 0), "m" + LONG)
                 r.m.put_at(m, 8, "Q", 0xC002)
                 r.m.put_at(m, 16, "Q", 0xC002)
+        elif tail == "group-scope":
+            # Struct T with a group field naming C003, then group z:<LONG>
+            # whose scope is z:P instead of T.
+            t = r.node(i, 0xC002, "z:T", ND_STRUCT)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "g", 0)
+            r.m.put_at(f, 8, "H", 1)
+            r.m.put_at(f, 16, "Q", 0xC003)
+            r.set_group(r.node(i + 1, 0xC003, "z:" + LONG, ND_STRUCT,
+                               scope=0xBFFF))
+        elif tail == "ph-kind":
+            # Struct T whose field type names C001 before it loads, then
+            # C001 as enum z:<LONG>.
+            t = r.node(i, 0xC002, "z:T", ND_STRUCT)
+            r.m.put_at(t, 24, "H", 1)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "s", 0)
+            ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(ty, 0, "H", TY_STRUCT)
+            r.m.put_at(ty, 8, "Q", 0xC001)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H",
+                       TY_STRUCT)
+            r.node(i + 1, 0xC001, "z:" + LONG, ND_ENUM)
         elif tail == "scope-kind":
             # Enum z:<LONG>, then group z:G whose scope id names it.
             r.node(i, 0xC001, "z:" + LONG, ND_ENUM)
@@ -978,10 +1001,13 @@ for _k in (127, 128):
 # Each tail-<name>-over request has 1 more pad word and fails on the
 # traversal limit.
 TAIL_PAD = {"enum": 109941, "slots": 127038, "dup-method": 129983,
-            "kind": 130003, "scope-kind": 130009}
+            "kind": 130003, "scope-kind": 130009, "group-scope": 130010,
+            "ph-kind": 130003}
 for _t, _p in TAIL_PAD.items():
     LARGE["tail-%s" % _t] = tail_req(_t, _p)
     LARGE["tail-%s-over" % _t] = tail_req(_t, _p + 1)
+# 1.6.1 still fails the copy of the group node 8 pad words past the limit.
+LARGE["tail-group-scope-over8"] = tail_req("group-scope", 130018)
 
 
 def main():

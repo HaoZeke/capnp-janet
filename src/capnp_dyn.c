@@ -3641,6 +3641,18 @@ static void kind_change(char *err, size_t n, uint16_t have, uint16_t want) {
            (unsigned)have, (unsigned)want);
 }
 
+/* A rejection under the short name of the node. */
+static void note_node_reject(capnp_dyn_t *d, const capnp_ptr_t *node,
+                             uint64_t id, const char *msg) {
+  free_read_t fr;
+  const char *dname, *colon;
+  free_read_begin(d, &fr);
+  dname = node_text(node, 0);
+  colon = strrchr(dname, ':');
+  note_reject(d, colon ? colon + 1 : dname, id, msg);
+  free_read_end(d, &fr);
+}
+
 /* The name check is not part of the size walk, so that read is given back.
  * A walk that has spent the limit leaves no words for the name. The name
  * is read on the counter from before the walk, and the walk's counter is
@@ -3724,34 +3736,10 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     }
     which = schema_u16(&node, 12);
     id = capnp_get_u64(&node, 0, 0);
-    /* A placeholder that is not a struct is the schema-group kind change.
-     * Record it and leave the node out before the size walk. */
     {
       struct capnp_load_st *ld = load_ids(d);
       if (ld)
         ld->load_i = i;
-    }
-    if (!group_node_consistent(d, &node)) {
-      const char *dname = node_text(&node, 0);
-      const char *colon = strrchr(dname, ':');
-      note_reject(d, colon ? colon + 1 : dname, id,
-                  "group node does not belong to the struct that references it");
-      if (out)
-        snprintf(err, sizeof(err),
-                 "expected loader.isGroupScopeConsistent(node); group node "
-                 "does not belong to the struct that references it");
-      continue;
-    }
-    if (is_ph(d, id) && which != ND_STRUCT) {
-      const char *dname = node_text(&node, 0);
-      const char *colon = strrchr(dname, ':');
-      char msg[384];
-      snprintf(msg, sizeof(msg),
-               "expected node.which() == replacement.which() [%u == %u]; "
-               "kind of declaration changed",
-               (unsigned)ND_STRUCT, (unsigned)which);
-      note_reject(d, colon ? colon + 1 : dname, id, msg);
-      continue;
     }
     w.node = &node;
     name_budget = d->msg.traversal_left;
@@ -3767,6 +3755,27 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
         rejected = 1;
       } else
         capnp_load_held(node.msg, 1);
+    }
+    /* 1.6.1 copies the node before these checks, so a copy past the
+     * limit fails first. The copy was charged, so the name is free. */
+    if (!rejected && !group_node_consistent(d, &node)) {
+      note_node_reject(d, &node, id,
+                       "group node does not belong to the struct that "
+                       "references it");
+      if (out)
+        snprintf(err, sizeof(err),
+                 "expected loader.isGroupScopeConsistent(node); group node "
+                 "does not belong to the struct that references it");
+      continue;
+    }
+    if (!rejected && is_ph(d, id) && which != ND_STRUCT) {
+      char msg[384];
+      snprintf(msg, sizeof(msg),
+               "expected node.which() == replacement.which() [%u == %u]; "
+               "kind of declaration changed",
+               (unsigned)ND_STRUCT, (unsigned)which);
+      note_node_reject(d, &node, id, msg);
+      continue;
     }
     w.node_i = i;
     if (!rejected && node.kind == CAPNP_PK_STRUCT && display_name_bad(&w))

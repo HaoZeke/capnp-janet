@@ -521,9 +521,12 @@ fi
 # The same alias structs, then a pad that leaves 1.6.1 no traversal limit
 # past the last node: 20 enumerants with 8001-byte names, 200 slot fields,
 # 2 methods with 1 151-byte name, or a struct type or group scope that
-# names an enum with a 152-byte name. The loader reads each name, Type and
-# Value once, so each loads or gives the 1.6.1 error, names included, and
-# fails on the limit with 1 more pad word.
+# names an enum with a 152-byte name. The last 2 tails are a group with a
+# 152-byte name and the wrong scope, and an enum with that name where a
+# struct placeholder stands. The loader reads each name, Type and Value
+# once, so each loads or gives the 1.6.1 error, names included, and fails
+# on the limit with 1 more pad word. 1.6.1 copies a node before its group
+# scope check, so the group fails on the limit up to 8 pad words over too.
 if command -v python3 >/dev/null; then
   n150=$(printf 'n%.0s' $(seq 150))
   kind="expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 49153; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = z:$n150"
@@ -538,8 +541,15 @@ if command -v python3 >/dev/null; then
     python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$t "$TMP/tail.bin"
     "$BIN" json-trip "$TMP/tail.bin" T '{}' "load-error:$kind"
   done
-  for t in enum slots dup-method kind scope-kind; do
-    python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$t-over "$TMP/tail.bin"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-group-scope "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T '{}' \
+    "load-error:expected loader.isGroupScopeConsistent(node); group node does not belong to the struct that references it"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-ph-kind "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T '{}' \
+    "load-error:expected node.which() == replacement.which() [1 == 2]; kind of declaration changed"
+  for t in enum slots dup-method kind scope-kind group-scope ph-kind group-scope-over8; do
+    [ "$t" = group-scope-over8 ] && w=$t || w=$t-over
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$w "$TMP/tail.bin"
     "$BIN" json-trip "$TMP/tail.bin" T '{}' \
       "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
   done
