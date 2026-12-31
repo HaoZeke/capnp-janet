@@ -12,12 +12,19 @@ instead. The acyclic outputs below match capnp 1.6.1: 4000 levels with the
 default 8 MiB stack, and 50000 levels with `ulimit -s unlimited`, where
 1.6.1 crashes at about 8300 levels with 8 MiB. The exit status is the
 number of failing cases.
+
+A message decoded from JSON can nest deeper than its input is long:
+$Json.flatten turns {"x": 5} into a chain of Wrap(T) structs. Those
+cases compare with `capnp convert json:binary` 1.6.1 output.
 """
+import hashlib
 import os
 import resource
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = os.path.join(ROOT, "test", "fixtures", "eval-depth", "deep.capnp")
@@ -68,6 +75,26 @@ def chain_text(n, via_list):
 
 # The root struct's `c` points back at the root.
 CYCLE = frame([sp(0, 1, 2), 7, sp(-2, 1, 2), 0])
+
+
+def flat_wrap_schema(n):
+    """Root flattens a chain of n Wrap(T) structs, each flattening the next."""
+    lines = ["@0xd4c4b1d9b1c0a006;",
+             'using Json = import "/capnp/compat/json.capnp";',
+             "struct Leaf {", "  x @0 :Int32;", "}",
+             "struct Wrap(T) {", "  v @0 :T $Json.flatten();", "}",
+             "using W0 = Leaf;"]
+    lines += ["using W%d = Wrap(W%d);" % (i, i - 1) for i in range(1, n + 1)]
+    lines += ["struct Root {", "  f @0 :W%d $Json.flatten();" % n, "}"]
+    return "\n".join(lines) + "\n"
+
+
+# sha256 of `capnp convert json:binary` 1.6.1 output on {"x": 5}. The
+# message nests n + 2 levels from an 8 byte input.
+FLAT_WRAP_SHA256 = {
+    9: "68d7e3da7d68a6224c3cb7f5d9d5c577298aa366d678f768ee43e420d88b2d90",
+    300: "ac212fea6920404120b7021c38292cfbb4a0e424c7db2b18983f78702680c2ab",
+}
 
 
 def limit_stack(kib):
@@ -131,6 +158,19 @@ def main():
     check("cycle-canonical", rc == 1 and out == b"" and
           err == "capnp-eval: capnp/layout.c++: failed: " + NEST + "\n",
           err[:200])
+
+    inc = os.path.join(os.path.dirname(os.path.dirname(
+        shutil.which("capnp"))), "include")
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, want in sorted(FLAT_WRAP_SHA256.items()):
+            path = os.path.join(tmp, "wrap%d.capnp" % n)
+            with open(path, "w") as f:
+                f.write(flat_wrap_schema(n))
+            rc, out, err = run("", [ev, "convert", "-I" + inc, "json:binary",
+                                    path, "Root"], b'{"x": 5}')
+            check("flat-wrap-%d-json" % n,
+                  rc == 0 and hashlib.sha256(out).hexdigest() == want and
+                  err == "", err[:200])
 
     # Without the address space for a stack that deep, the conversion
     # ends with the nesting error, or with the 1.6.1 out-of-memory line

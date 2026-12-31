@@ -503,6 +503,15 @@ static int rebuild_message(const capnp_ptr_t *root, size_t seg_words,
 /* Nesting limit of a conversion, set by run_convert. */
 static int depth_cap = INT_MAX;
 
+/* depth_cap, or the word count of @m plus 2 when that is lower. */
+static int message_depth_cap(const capnp_message_t *m) {
+  uint64_t words = 2;
+  uint32_t i;
+  for (i = 0; i < m->nsegs && words < (uint64_t)depth_cap; i++)
+    words += m->segs[i].words;
+  return words < (uint64_t)depth_cap ? (int)words : depth_cap;
+}
+
 /* C++ canonicalize ends with KJ_ASSERT(isCanonical()), which a copy that
  * wrote null for a corrupt pointer can fail. MessageBuilder::isCanonical
  * has no nesting limit and does not require every word to be read. */
@@ -515,7 +524,7 @@ static int is_canonical(const uint8_t *can, size_t clen) {
   if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK)
     return 0;
   m.traversal_left = UINT64_MAX;
-  m.depth_limit = depth_cap;
+  m.depth_limit = message_depth_cap(&m);
   if (capnp_message_is_canonical(&m, &ok) != CAPNP_OK)
     ok = 0;
   capnp_message_free(&m);
@@ -1063,11 +1072,12 @@ static int input_impossible(int fmt, const uint8_t *p, size_t n) {
 }
 
 /* `capnp` lifts the nesting and traversal limits for every conversion,
- * since it is a debugging tool. Only a cycle nests deeper than
- * depth_cap, which the stack of the conversion thread can hold. */
+ * since it is a debugging tool. Every path through a message without a
+ * cycle reads a different nonzero pointer word at each level, so only a
+ * cycle nests deeper than the message has words. */
 static void lift_limits(capnp_message_t *m) {
   m->traversal_left = UINT64_MAX;
-  m->depth_limit = depth_cap;
+  m->depth_limit = message_depth_cap(m);
 }
 
 static int convert_input(capnp_dyn_t *dyn, const char *type_name,
@@ -1113,12 +1123,13 @@ static int depth_for_stack(uint64_t stack, int want) {
 
 /* `capnp` reads a message with no nesting limit, so a cycle or deep
  * enough nesting overflows its stack (capnp 1.6.1 ends with signal 11
- * on a message whose pointer refers back to its own struct). Every path
- * through a message without a cycle reads a different nonzero pointer
- * word at each level, and each such word takes at least 1 input byte,
- * so no acyclic message nests deeper than the input is long. The
- * conversion runs on a thread with a stack for that depth, and reports
- * a nesting error when the depth is reached. */
+ * on a message whose pointer refers back to its own struct). The
+ * conversion runs on a thread with a stack for depth_cap levels, and
+ * reports a nesting error when a limit is reached. A binary message
+ * without a cycle nests no deeper than its input is long, because each
+ * nonzero pointer word takes at least 1 input byte. A message built from
+ * text or JSON can nest deeper than its input, through $Json.flatten,
+ * so that input gets the largest stack the process can create. */
 static int run_convert(capnp_dyn_t *dyn, const char *type_name,
                        int from_fmt, int to_fmt, int pretty, size_t seg_words,
                        int quiet) {
@@ -1139,7 +1150,10 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
   j.pretty = pretty;
   j.seg_words = seg_words;
   j.quiet = quiet;
-  want = j.in_len < (size_t)INT_MAX - 2 ? (int)j.in_len + 2 : INT_MAX;
+  want = j.in_len < (size_t)INT_MAX - 2 && from_fmt != FMT_TEXT &&
+                 from_fmt != FMT_JSON
+             ? (int)j.in_len + 2
+             : INT_MAX;
   if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY &&
       (uint64_t)rl.rlim_cur > lowest)
     lowest = (uint64_t)rl.rlim_cur;
