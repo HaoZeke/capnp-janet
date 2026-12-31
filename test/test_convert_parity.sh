@@ -35,19 +35,28 @@ EOF
 # the reference, and CASTS has to equal it.
 # CONVERT_PARITY_RECORD=1 rewrites CASTS from an x86-64 reference.
 CASTS="$ROOT/test/fixtures/convert-parity-casts.tsv"
+CAST_EXPECTED=61
 declare -A cast_rec=()
+declare -A cast_seen=()
 while IFS=$'\t' read -r c_name c_fmt c_rc c_hex; do
   [[ -z $c_name || $c_name == \#* ]] && continue
+  if [[ -n ${cast_rec["$c_name $c_fmt"]:-} ]]; then
+    echo "FAIL $c_name $c_fmt: duplicate entry in $CASTS" >&2
+    fails=$((fails + 1))
+  fi
   cast_rec["$c_name $c_fmt"]="$c_rc ${c_hex:-}"
 done <"$CASTS"
 probe=$(printf '{"vI64": 9223372036854775808}' |
   capnp convert -I"$INC" json:text "$PARITY" Parity 2>/dev/null || true)
 if [[ $probe == *"vI64 = -9223372036854775808"* ]]; then
   cast_live=1
-else
+elif [[ $probe == *"vI64 = "* ]]; then
   cast_live=0
   echo "note: capnp casts out-of-range JSON numbers unlike x86-64;" \
     "${#cast_rec[@]} cast cases compare with $CASTS" >&2
+else
+  echo "FAIL: capnp cast probe failed" >&2
+  exit 1
 fi
 record=${CONVERT_PARITY_RECORD:-0}
 if ((record)); then
@@ -68,6 +77,9 @@ compare() {
     capnp convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" "$root" \
       <"$TMP/in.bin" >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
     rec=${cast_rec["$name $fmt"]:-}
+    if [[ -n $rec ]]; then
+      cast_seen["$name $fmt"]=1
+    fi
     if [[ -n $rec ]] && ((record)); then
       printf '%s\t%s\t%s\t%s\n' "$name" "$fmt" "$ref_rc" \
         "$(od -An -v -tx1 "$TMP/ref.out" | tr -d ' \n')" >>"$TMP/casts.tsv"
@@ -631,7 +643,17 @@ extra=()
 full=0
 in_fmt=binary
 
-if ((record)); then
+for c_key in "${!cast_rec[@]}"; do
+  if [[ -z ${cast_seen[$c_key]:-} ]]; then
+    echo "FAIL $c_key: unused entry in $CASTS" >&2
+    fails=$((fails + 1))
+  fi
+done
+if [[ ${#cast_seen[@]} -ne $CAST_EXPECTED ]]; then
+  echo "FAIL: expected $CAST_EXPECTED cast entries in $CASTS, matched ${#cast_seen[@]}" >&2
+  fails=$((fails + 1))
+fi
+if ((record && fails == 0)); then
   cp "$TMP/casts.tsv" "$CASTS"
   echo "recorded $(grep -vc '^#' "$CASTS") cast cases in $CASTS"
 fi
