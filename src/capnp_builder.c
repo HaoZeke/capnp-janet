@@ -4259,26 +4259,61 @@ static int zero_slot_fars(capnp_builder_t *b, uint32_t seg, size_t word) {
   return CAPNP_OK;
 }
 
-/* transferPointer, then the source word is zeroed. */
-static int move_ptr(capnp_builder_t *b, uint32_t dseg, size_t dword,
+/* transferPointer with the source word left in place, so a later
+ * failure can return to the old object. The caller zeroes the source
+ * once every pointer has its copy. */
+static int link_ptr(capnp_builder_t *b, uint32_t dseg, size_t dword,
                     uint32_t sseg, size_t sword) {
   uint64_t w = load_w(b, sseg, sword);
   int kind = capnp_wp_kind(w);
-  int tr;
-  if (w == 0) {
-    store_w(b, dseg, dword, 0);
-    return CAPNP_OK;
-  }
-  tr = transfer_across(b, dseg, dword, sseg, sword, w);
-  if (tr < 0)
-    return CAPNP_ERR_ALLOC;
-  if (tr == 0)
-    return CAPNP_OK;
-  if (sseg == dseg && (kind == CAPNP_WK_STRUCT || kind == CAPNP_WK_LIST))
+  if (w && (kind == CAPNP_WK_STRUCT || kind == CAPNP_WK_LIST)) {
+    if (sseg != dseg) {
+      int64_t target = (int64_t)sword + 1 + (int64_t)capnp_wp_offset(w);
+      if (target < 0)
+        return CAPNP_ERR_BOUNDS;
+      if (kind == CAPNP_WK_LIST)
+        return write_list_ptr(b, dseg, dword, sseg, (size_t)target,
+                              capnp_wp_list_esize(w), capnp_wp_list_count(w));
+      return write_struct_ptr(b, dseg, dword, sseg, (size_t)target,
+                              capnp_wp_struct_dwords(w),
+                              capnp_wp_struct_pwords(w));
+    }
     w = retarget_near(w, sword, dword);
+  }
   store_w(b, dseg, dword, w);
-  store_w(b, sseg, sword, 0);
   return CAPNP_OK;
+}
+
+/* The slot word and its landing pad before an upgrade rewrites them. */
+struct slot_keep {
+  uint32_t seg;
+  size_t word;
+  uint64_t w;
+  uint64_t pad[2];
+  struct bref r;
+};
+
+static void slot_keep(capnp_builder_t *b, uint32_t seg, size_t word,
+                      const struct bref *r, struct slot_keep *k) {
+  int i;
+  k->seg = seg;
+  k->word = word;
+  k->w = load_w(b, seg, word);
+  k->r = *r;
+  for (i = 0; i < r->pad_n; i++)
+    k->pad[i] = load_w(b, r->pad_seg, r->pad_word + (size_t)i);
+}
+
+/* Zero the new object and point the slot at the old one again. Words
+ * taken for the new object and its landing pads stay allocated. */
+static void upgrade_undo(capnp_builder_t *b, const struct slot_keep *k,
+                         uint32_t nseg, size_t nword, size_t nwords) {
+  int i;
+  if (nwords)
+    memset(wbytes(b, nseg, nword), 0, nwords * CAPNP_WORD_BYTES);
+  for (i = 0; i < k->r.pad_n; i++)
+    store_w(b, k->r.pad_seg, k->r.pad_word + (size_t)i, k->pad[i]);
+  store_w(b, k->seg, k->word, k->w);
 }
 
 /* Space for an object a pointer in slot_seg will name, zeroed. The
@@ -4348,6 +4383,7 @@ int capnp_builder_get_struct(const capnp_bptr_t *slot, uint16_t dwords,
                              uint16_t *out_pwords) {
   capnp_builder_t *b;
   struct bref r;
+  struct slot_keep k;
   uint16_t odw, opw, ndw, npw, i;
   uint32_t nseg;
   size_t nword;
@@ -4385,17 +4421,17 @@ int capnp_builder_get_struct(const capnp_bptr_t *slot, uint16_t dwords,
   if ((rc = alloc_obj(b, slot->seg, (size_t)ndw + npw, &nseg, &nword)) !=
       CAPNP_OK)
     return rc;
+  slot_keep(b, slot->seg, slot->word, &r, &k);
   zero_ptr_fars(b, slot->seg, slot->word, &r);
-  if ((rc = write_struct_ptr(b, slot->seg, slot->word, nseg, nword, ndw,
-                             npw)) != CAPNP_OK)
-    return rc;
-  if (odw)
+  rc = write_struct_ptr(b, slot->seg, slot->word, nseg, nword, ndw, npw);
+  if (rc == CAPNP_OK && odw)
     memcpy(wbytes(b, nseg, nword), wbytes(b, r.seg, r.word),
            (size_t)odw * CAPNP_WORD_BYTES);
-  for (i = 0; i < opw; i++) {
-    rc = move_ptr(b, nseg, nword + ndw + i, r.seg, r.word + odw + i);
-    if (rc)
-      return rc;
+  for (i = 0; rc == CAPNP_OK && i < opw; i++)
+    rc = link_ptr(b, nseg, nword + ndw + i, r.seg, r.word + odw + i);
+  if (rc) {
+    upgrade_undo(b, &k, nseg, nword, (size_t)ndw + npw);
+    return rc;
   }
   if ((size_t)odw + opw)
     memset(wbytes(b, r.seg, r.word), 0,
@@ -4414,10 +4450,11 @@ done:
 }
 
 /* A new inline composite list in place of the one the slot names. The
- * tag is written; the caller moves the elements. */
+ * tag is written; the caller moves the elements, and on a failure calls
+ * upgrade_undo with `k` over the words before `first`. */
 static int struct_list_at(const capnp_bptr_t *slot, const struct bref *r,
                           uint32_t count, uint16_t dw, uint16_t pw,
-                          uint32_t *seg, size_t *first) {
+                          struct slot_keep *k, uint32_t *seg, size_t *first) {
   capnp_builder_t *b = slot->b;
   uint64_t total = (uint64_t)count * ((uint64_t)dw + pw);
   size_t word;
@@ -4427,10 +4464,13 @@ static int struct_list_at(const capnp_bptr_t *slot, const struct bref *r,
   if ((rc = alloc_obj(b, slot->seg, (size_t)total + 1u, seg, &word)) !=
       CAPNP_OK)
     return rc;
+  slot_keep(b, slot->seg, slot->word, r, k);
   zero_ptr_fars(b, slot->seg, slot->word, r);
   if ((rc = write_list_ptr(b, slot->seg, slot->word, *seg, word,
-                           CAPNP_SZ_COMPOSITE, (uint32_t)total)) != CAPNP_OK)
+                           CAPNP_SZ_COMPOSITE, (uint32_t)total)) != CAPNP_OK) {
+    upgrade_undo(b, k, *seg, word, (size_t)total + 1u);
     return rc;
+  }
   store_w(b, *seg, word, capnp_wp_make_struct((int32_t)count, dw, pw));
   *first = word + 1u;
   return CAPNP_OK;
@@ -4441,6 +4481,7 @@ int capnp_builder_get_struct_list(const capnp_bptr_t *slot, uint16_t dwords,
                                   capnp_blist_t *out) {
   capnp_builder_t *b;
   struct bref r;
+  struct slot_keep k;
   uint32_t count, nseg, i;
   uint16_t odw, opw, ndw, npw, j;
   size_t first, ostep, nstep;
@@ -4472,8 +4513,8 @@ int capnp_builder_get_struct_list(const capnp_bptr_t *slot, uint16_t dwords,
     }
     ndw = odw > dwords ? odw : dwords;
     npw = opw > pwords ? opw : pwords;
-    if ((rc = struct_list_at(slot, &r, count, ndw, npw, &nseg, &first)) !=
-        CAPNP_OK)
+    if ((rc = struct_list_at(slot, &r, count, ndw, npw, &k, &nseg,
+                             &first)) != CAPNP_OK)
       return rc;
     ostep = (size_t)odw + opw;
     nstep = (size_t)ndw + npw;
@@ -4484,9 +4525,12 @@ int capnp_builder_get_struct_list(const capnp_bptr_t *slot, uint16_t dwords,
         memcpy(wbytes(b, nseg, dst), wbytes(b, r.seg, src),
                (size_t)odw * CAPNP_WORD_BYTES);
       for (j = 0; j < opw; j++) {
-        rc = move_ptr(b, nseg, dst + ndw + j, r.seg, src + odw + j);
-        if (rc)
+        rc = link_ptr(b, nseg, dst + ndw + j, r.seg, src + odw + j);
+        if (rc) {
+          upgrade_undo(b, &k, nseg, first - 1u,
+                       1u + (size_t)count * nstep);
           return rc;
+        }
       }
     }
     memset(wbytes(b, r.seg, r.word), 0,
@@ -4495,8 +4539,8 @@ int capnp_builder_get_struct_list(const capnp_bptr_t *slot, uint16_t dwords,
     count = capnp_wp_list_count(r.tag);
     ndw = dwords;
     npw = pwords;
-    if ((rc = struct_list_at(slot, &r, count, ndw, npw, &nseg, &first)) !=
-        CAPNP_OK)
+    if ((rc = struct_list_at(slot, &r, count, ndw, npw, &k, &nseg,
+                             &first)) != CAPNP_OK)
       return rc;
   } else if (esize == CAPNP_SZ_BIT) {
     return CAPNP_ERR_KIND;
@@ -4514,16 +4558,19 @@ int capnp_builder_get_struct_list(const capnp_bptr_t *slot, uint16_t dwords,
       npw = 1;
     if (!is_ptr && ndw < 1)
       ndw = 1;
-    if ((rc = struct_list_at(slot, &r, count, ndw, npw, &nseg, &first)) !=
-        CAPNP_OK)
+    if ((rc = struct_list_at(slot, &r, count, ndw, npw, &k, &nseg,
+                             &first)) != CAPNP_OK)
       return rc;
     nstep = (size_t)ndw + npw;
     for (i = 0; i < count; i++) {
       size_t dst = first + (size_t)i * nstep;
       if (is_ptr) {
-        rc = move_ptr(b, nseg, dst + ndw, r.seg, r.word + i);
-        if (rc)
+        rc = link_ptr(b, nseg, dst + ndw, r.seg, r.word + i);
+        if (rc) {
+          upgrade_undo(b, &k, nseg, first - 1u,
+                       1u + (size_t)count * nstep);
           return rc;
+        }
       } else {
         memcpy(wbytes(b, nseg, dst),
                wbytes(b, r.seg, r.word) + (size_t)i * (obits / 8u),
@@ -4974,10 +5021,17 @@ static int truncate_composite(capnp_orphan_t *o, uint32_t idx,
       memcpy(wbytes(b, n.seg, dst), wbytes(b, o->seg, src),
              (size_t)dw * CAPNP_WORD_BYTES);
     for (j = 0; j < pw; j++)
-      if ((rc = move_ptr(b, n.seg, dst + dw + j, o->seg, src + dw + j)) !=
-          CAPNP_OK)
+      if ((rc = link_ptr(b, n.seg, dst + dw + j, o->seg, src + dw + j)) !=
+          CAPNP_OK) {
+        memset(wbytes(b, n.seg, first.word), 0,
+               (size_t)sw * CAPNP_WORD_BYTES);
+        capnp_builder_orphan_free(&n);
         return rc;
+      }
   }
+  for (i = 0; i < old_n; i++)
+    for (j = 0; j < pw; j++)
+      store_w(b, o->seg, target + (size_t)i * step + dw + j, 0);
   return orphan_replace(o, &n);
 }
 
@@ -5007,9 +5061,15 @@ static int truncate_ptrs(capnp_orphan_t *o, uint32_t idx, uint32_t size) {
                                           &start)) != CAPNP_OK)
     return rc;
   for (i = 0; i < old; i++)
-    if ((rc = move_ptr(b, n.seg, start.word + i, o->seg, o->word + i)) !=
-        CAPNP_OK)
+    if ((rc = link_ptr(b, n.seg, start.word + i, o->seg, o->word + i)) !=
+        CAPNP_OK) {
+      memset(wbytes(b, n.seg, start.word), 0,
+             (size_t)size * CAPNP_WORD_BYTES);
+      capnp_builder_orphan_free(&n);
       return rc;
+    }
+  if (old)
+    memset(wbytes(b, o->seg, o->word), 0, (size_t)old * CAPNP_WORD_BYTES);
   return orphan_replace(o, &n);
 }
 

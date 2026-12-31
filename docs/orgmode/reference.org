@@ -371,11 +371,12 @@ element. A slot outside the used words returns =CAPNP_ERR_BOUNDS=. A null slot t
 struct's full size, as C++ does for a schema default. Where C++ throws a
 schema mismatch, the call returns =CAPNP_ERR_KIND=. A call that fails a
 check leaves the message as it was, apart from a default it already
-copied. When the allocation of the new object of a move fails, the old
-object stays in place. A pointer moved to another segment can need a
-landing pad. If that allocation fails, the call returns
-=CAPNP_ERR_ALLOC=. The slot then names the new object, and the pointers
-not yet moved stay in the old words.
+copied. A pointer moved to another segment can need a landing pad. When
+the allocation of the new object or of a landing pad fails, the call
+returns =CAPNP_ERR_ALLOC= and the slot still names the old object with
+all of its pointers. The words taken for the new object stay allocated
+and zeroed. =capnp_builder_orphan_truncate= keeps the old list in the
+same way.
 
 =capnp_blist_t= describes a list reached from a builder pointer. Its
 fields are =start=, =esize=, =count=, =step_bits=, =data_bits= and

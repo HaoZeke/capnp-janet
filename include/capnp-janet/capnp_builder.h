@@ -207,7 +207,8 @@ CAPNP_JANET_EXPORT int capnp_builder_disown(const capnp_bptr_t *slot,
  * ends its segment the words are given back on a shrink, or taken in
  * place on a growth that fits; otherwise the list moves to a new orphan
  * and the old one is freed. `o` stays the handle and its fields follow
- * the list. `esize`, `elem_dwords` and `elem_pwords` describe the list
+ * the list. An allocation failure during the move returns
+ * CAPNP_ERR_ALLOC with `o` and its list as they were. `esize`, `elem_dwords` and `elem_pwords` describe the list
  * only for a null orphan, which becomes a new list of `count` elements
  * (unchanged at count 0). A struct orphan returns CAPNP_ERR_KIND. */
 CAPNP_JANET_EXPORT int capnp_builder_orphan_truncate(capnp_orphan_t *o,
@@ -226,10 +227,10 @@ CAPNP_JANET_EXPORT int capnp_builder_orphan_truncate_text(capnp_orphan_t *o,
  * Where C++ 1.6.1 throws a schema mismatch these return CAPNP_ERR_KIND;
  * the other errors are CAPNP_ERR_BOUNDS for a pointer or object outside
  * the used words and CAPNP_ERR_ALLOC. A call that fails a check leaves
- * the message as it was, apart from a default it already copied. A
- * landing pad that cannot be allocated while pointers move to another
- * segment leaves the slot on the new object and the pointers not yet
- * moved in the old words. */
+ * the message as it was, apart from a default it already copied. When
+ * the new object or a landing pad for a pointer moved to another
+ * segment cannot be allocated, CAPNP_ERR_ALLOC leaves the slot on the
+ * old object with all of its pointers. */
 
 /* A list reached from a builder pointer, C++ ListBuilder. `start` is the
  * first element, past the tag of a composite list. Element i starts

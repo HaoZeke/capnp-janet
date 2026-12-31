@@ -6,3 +6,5 @@ The new calls are `capnp_builder_get_struct`, `capnp_builder_get_struct_list`, `
 Both write the bytes C++ 1.6.1 writes.
 `capnp_builder_set_root` copies a message read from bytes into a builder for editing.
 `capnp_builder_reader` reads a builder without serializing it, and `capnp_builder_reader_at` reads the object a builder slot names.
+When an allocation fails during a move, the call returns `CAPNP_ERR_ALLOC`.
+The slot then keeps the old object and all of its pointers.

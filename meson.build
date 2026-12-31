@@ -309,6 +309,21 @@ test_builder_edit = executable(
 )
 test('builder_edit', test_builder_edit)
 
+# Linked from the objects so the test can fail the allocator calls.
+test_builder_edit_fail = executable(
+  'test_builder_edit_fail',
+  'test/test_builder_edit_fail.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc],
+  dependencies: [threads],
+  link_args: [
+    '-Wl,--wrap=calloc',
+    '-Wl,--wrap=malloc',
+    '-Wl,--wrap=realloc',
+  ],
+)
+test('builder_edit_fail', test_builder_edit_fail)
+
 test_multiseg = executable(
   'test_multiseg',
   'test/test_multiseg.c',
@@ -1083,6 +1098,7 @@ if bash.found()
     test_lists,
     test_list_evolution,
     test_builder_edit,
+    test_builder_edit_fail,
     test_multiseg,
     test_canonical,
     test_list_depth,
