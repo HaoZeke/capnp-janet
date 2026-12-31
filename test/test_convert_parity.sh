@@ -475,6 +475,42 @@ else
   fails=$((fails + rc))
 fi
 
+# A list of 2^29 - 1 zero-size structs is 3 words on the wire. Its text
+# needs more than 3 GiB, so under a 3 GiB address space both programs end
+# with std::bad_alloc: capnp at once, and capnp-eval used to walk 2^26
+# elements first, which took more than 4 s of CPU time.
+python3 -c 'import struct, sys
+w = [0x0001000000000000, 0x0000000700000001, 0x000000007ffffffc]
+open(sys.argv[1], "wb").write(struct.pack("<II", 0, len(w)) +
+                              b"".join(struct.pack("<Q", x) for x in w))' "$TMP/in.bin"
+printf '%s\n' '@0xe4a8c0ffee260002;' 'struct R { l @0 :List(I); }' \
+  'struct I { a @0 :Int32; t @1 :Text; }' >"$TMP/zl.capnp"
+if grep -q __asan_init "$BIN"; then
+  echo "skip zero-size-list-text: AddressSanitizer cannot start under a" \
+    "3 GiB RLIMIT_AS" >&2
+elif (ulimit -v 3145728 2>/dev/null || exit 0
+  python3 -c 'bytearray(4 << 30)') >/dev/null 2>&1; then
+  echo "skip zero-size-list-text: a 3 GiB RLIMIT_AS is not enforced here" >&2
+else
+  rc=0
+  (
+    ulimit -v 3145728
+    ulimit -t 4
+    fails=0
+    compare "zero-size-list-text" "$TMP/zl.capnp" R text
+    for prog in capnp "$BIN"; do
+      err=$("$prog" convert binary:text "$TMP/zl.capnp" R <"$TMP/in.bin" 2>&1 \
+        >/dev/null) || true
+      if [[ $err != *"std::bad_alloc"* ]]; then
+        echo "FAIL zero-size-list-text: $prog did not end with std::bad_alloc" >&2
+        fails=$((fails + 1))
+      fi
+    done
+    exit "$fails"
+  ) || rc=$?
+  fails=$((fails + rc))
+fi
+
 # Streams read as kj reads them: a short read zero-fills, a packed stream
 # that ends inside a word fails at once, and later segments are read only
 # when a pointer reaches them.

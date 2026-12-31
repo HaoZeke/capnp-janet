@@ -274,7 +274,9 @@ uint64_t capnp_dyn_encode_bytes_copied(void) { return encode_bytes_copied; }
 #define COUNT_COPIED(n) ((void)0)
 #endif
 
-static int buf_add(buf_t *b, const char *s, size_t n) {
+/* Room for @n more bytes, grown as buf_add grows it, so reserving early
+ * ends at the same capacity the appends would reach. */
+static int buf_reserve(buf_t *b, size_t n) {
   if (n > SIZE_MAX - 1u - b->n) {
     encode_oom = 1;
     return -1;
@@ -292,6 +294,12 @@ static int buf_add(buf_t *b, const char *s, size_t n) {
     b->data = p;
     b->cap = c;
   }
+  return 0;
+}
+
+static int buf_add(buf_t *b, const char *s, size_t n) {
+  if (buf_reserve(b, n))
+    return -1;
   if (n)
     memcpy(b->data + b->n, s, n);
   COUNT_COPIED(n);
@@ -5738,6 +5746,33 @@ static int encode_text_enum(buf_t *b, capnp_dyn_t *d, uint64_t enum_id,
   return 0;
 }
 
+/* Bytes @n list elements add to the buffer at the least: each element's
+ * shortest text and the separator or gap before it. Reserving them first
+ * makes a list too long for memory fail before it is walked, as
+ * stringify.c++ fails allocating its array of @n element strings. */
+static size_t tlay_least(const tlay_t *t, const rtype_t *elem_rt,
+                         uint32_t n) {
+  uint64_t piece = 1, first, sep, total;
+  if (elem_rt->list_depth > 0)
+    piece = 2;
+  else if (elem_rt->which == TY_VOID || elem_rt->which == TY_BOOL)
+    piece = 4;
+  else if (elem_rt->which == TY_STRUCT || elem_rt->which == TY_TEXT ||
+           elem_rt->which == TY_DATA)
+    piece = 2;
+  if (t->state == TLAY_INLINE) {
+    first = 0;
+    sep = 2;
+  } else {
+    first = tlay_sep_len(t, 0);
+    sep = tlay_sep_len(t, 1);
+  }
+  total = first + (uint64_t)(n - 1u) * sep + (uint64_t)n * piece;
+  if (total > SIZE_MAX)
+    return SIZE_MAX;
+  return (size_t)total;
+}
+
 static int encode_text_list(buf_t *b, capnp_dyn_t *d,
                             const rtype_t *elem_rt, const capnp_ptr_t *list,
                             int indent, int mode, int depth) {
@@ -5752,6 +5787,8 @@ static int encode_text_list(buf_t *b, capnp_dyn_t *d,
     return buf_ch(b, ']');
   tlay_init(&pl, indent, mode, 0);
   n = capnp_list_len(list);
+  if (n > 0 && buf_reserve(b, tlay_least(&pl, elem_rt, n)))
+    return -1;
   for (i = 0; i < n; i++) {
     if (tlay_open(b, &pl)) {
       tlay_free(&pl);
