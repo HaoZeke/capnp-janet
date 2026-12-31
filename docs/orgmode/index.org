@@ -1,5 +1,5 @@
 #+title: capnp-janet
-#+options: toc:nil num:nil title:nil
+#+options: toc:nil num:nil
 
 #+begin_export rst
 .. raw:: html
