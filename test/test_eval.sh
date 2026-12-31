@@ -273,4 +273,30 @@ for args in "eval $ROOT/schema/codegen-features.capnp answer" \
     exit 1
   fi
 done
+# A const, a field default and an annotation value nested 60 source levels.
+# The values sit past the reader nesting limit of 64 in the request. 1.6.1
+# loads the request and reads a loaded const or default with no nesting
+# limit (recorded with `capnp eval --short deepval.capnp c`, `k.h` and `ka`).
+v="(x = 1)"
+want="(x = 1)"
+for i in $(seq 1 60); do
+  v="(n = $v)"
+  want="(n = $want, x = 0)"
+done
+cat >"$TMP/deepval.capnp" <<SCH
+@0xd1e2f3a4b5c6d7e8;
+struct N { n @0 :N; x @1 :UInt8; }
+const c :N = $v;
+struct H { h @0 :N = $v; }
+const k :H = ();
+annotation a(struct) :N;
+struct A \$a($v) { y @0 :UInt8; }
+const ka :A = (y = 3);
+SCH
+for expr in c k.h ka; do
+  if [[ $expr == ka ]]; then echo "(y = 3)"; else echo "$want"; fi >"$TMP/ref.txt"
+  "$BIN" eval --short "$TMP/deepval.capnp" "$expr" >"$TMP/ours.txt"
+  cmp "$TMP/ref.txt" "$TMP/ours.txt"
+  check "$TMP/deepval.capnp" "$expr" --short
+done
 echo "ok eval"

@@ -1411,13 +1411,19 @@ static int enumerant_annotations(capnp_dyn_t *d, const capnp_ptr_t *ev,
   return 0;
 }
 
-static void load_default(const capnp_ptr_t *value, dyn_field_t *f) {
+static int schema_deep(const capnp_dyn_t *d);
+
+/* C++ reads a default with no nesting limit. The load walk followed the
+ * value to deep levels, and each encoder stops at value_depth. */
+static void load_default(const capnp_ptr_t *value, dyn_field_t *f, int deep) {
   uint16_t which;
   f->def_bits = 0;
   f->has_def_val = 0;
   if (!value || value->kind != CAPNP_PK_STRUCT)
     return;
   f->def_val = *value;
+  if (f->def_val.depth_left < deep)
+    f->def_val.depth_left = deep;
   f->has_def_val = 1;
   which = capnp_get_u16(value, 0, 0xffff);
   switch (which) {
@@ -2461,7 +2467,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           df->type_proto = typ;
           df->has_type_proto = 1;
         }
-        load_default(&val, df);
+        load_default(&val, df, schema_deep(d));
       }
     }
     free(saw);
@@ -2990,8 +2996,6 @@ static void fault_text(schema_walk_t *w);
 static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
   return capnp_get_u16(s, off, 0);
 }
-
-static int schema_deep(const capnp_dyn_t *d);
 
 /* validate(Type) for the type ids it names. A list is followed to its
  * element type at the nesting the size walk read it with. Brand
@@ -14156,8 +14160,12 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
   case ND_CONST: {
     capnp_ptr_t value, type;
     if (capnp_getp(&node, 4, &value) != CAPNP_OK ||
-        capnp_getp(&node, 3, &type) != CAPNP_OK ||
-        ev_from_value(d, &value, &type, NULL, ev))
+        capnp_getp(&node, 3, &type) != CAPNP_OK)
+      goto out;
+    /* A loaded const reads with no nesting limit, as a default does. */
+    if (value.depth_left < schema_deep(d))
+      value.depth_left = schema_deep(d);
+    if (ev_from_value(d, &value, &type, NULL, ev))
       goto out;
     break;
   }
