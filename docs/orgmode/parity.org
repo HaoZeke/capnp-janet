@@ -329,7 +329,7 @@ These differences stay because the C++ 1.6.1 behavior is a crash, undefined beha
   On x86-64 that is CVTTSD2SI, which returns the integer indefinite value, =INT64_MIN= or =INT32_MIN=, for NaN and out-of-range input (Intel SDM volume 2A).
   1.6.1 on x86-64 reads ={"i64": 9223372036854775808}= as -9223372036854775808 and reports the failed round trip, ={"num": 18446744073709551616}= as 0, ={"color": -1}= as 65535 and ={"color": 1e300}= as 0.
   =capnp-eval= and =capnp_dyn= compute those x86-64 results in portable C on every CPU, so s390x and other CPUs that saturate give the same bytes.
-  =convert_parity= runs the json-recover, json-int-cast and json-enum-cast cases on the s390x cross build.
+  =convert_parity= compares these cases with values recorded from 1.6.1 on x86-64 when the local =capnp= casts differently, and on x86-64 it requires those values to equal the live =capnp=.
   =test/cli_161.py= holds the 1.6.1 x86-64 output for these inputs.
 - An uncaught exception in =capnp-eval=.
   =capnp= 1.6.1 prints =*** Uncaught exception ***= with the kj location, the description and a stack trace of addresses from its own binary.

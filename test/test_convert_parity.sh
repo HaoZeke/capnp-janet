@@ -27,18 +27,64 @@ sys.stdout.buffer.write(b"".join(struct.pack("<Q", x) for x in w))
 EOF
 }
 
+# The cases in CASTS cast a JSON number outside the target type, which
+# C++ leaves to the CPU. capnp-eval gives the x86-64 results everywhere,
+# and CASTS holds them as recorded from capnp 1.6.1 on x86-64: name,
+# format, status and output in hex. Where the reference gives other
+# results, those cases compare with CASTS. Elsewhere they compare with
+# the reference, and CASTS has to equal it.
+# CONVERT_PARITY_RECORD=1 rewrites CASTS from an x86-64 reference.
+CASTS="$ROOT/test/fixtures/convert-parity-casts.tsv"
+declare -A cast_rec=()
+while IFS=$'\t' read -r c_name c_fmt c_rc c_hex; do
+  [[ -z $c_name || $c_name == \#* ]] && continue
+  cast_rec["$c_name $c_fmt"]="$c_rc ${c_hex:-}"
+done <"$CASTS"
+probe=$(printf '{"vI64": 9223372036854775808}' |
+  capnp convert -I"$INC" json:text "$PARITY" Parity 2>/dev/null || true)
+if [[ $probe == *"vI64 = -9223372036854775808"* ]]; then
+  cast_live=1
+else
+  cast_live=0
+  echo "note: capnp casts out-of-range JSON numbers unlike x86-64;" \
+    "${#cast_rec[@]} cast cases compare with $CASTS" >&2
+fi
+record=${CONVERT_PARITY_RECORD:-0}
+if ((record)); then
+  ((cast_live)) || { echo "recording needs an x86-64 capnp" >&2; exit 1; }
+  grep '^#' "$CASTS" >"$TMP/casts.tsv"
+fi
+
 # compare NAME SCHEMA ROOT FORMATS: converts $TMP/in.bin from $in_fmt with
 # "${extra[@]}". With full=1 the output has to match on failure too.
 extra=()
 in_fmt=binary
 full=0
 compare() {
-  local name="$1" schema="$2" root="$3" fmts="$4" fmt ref_rc our_rc
+  local name="$1" schema="$2" root="$3" fmts="$4" fmt ref_rc our_rc rec
   for fmt in $fmts; do
     ref_rc=0
     our_rc=0
     capnp convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" "$root" \
       <"$TMP/in.bin" >"$TMP/ref.out" 2>/dev/null || ref_rc=$?
+    rec=${cast_rec["$name $fmt"]:-}
+    if [[ -n $rec ]] && ((record)); then
+      printf '%s\t%s\t%s\t%s\n' "$name" "$fmt" "$ref_rc" \
+        "$(od -An -v -tx1 "$TMP/ref.out" | tr -d ' \n')" >>"$TMP/casts.tsv"
+    elif [[ -n $rec ]]; then
+      printf '%s' "${rec#* }" | python3 -c \
+        'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' \
+        >"$TMP/rec.out"
+      if ((cast_live)); then
+        if [[ ${rec%% *} -ne $ref_rc ]] || ! cmp -s "$TMP/ref.out" "$TMP/rec.out"; then
+          echo "FAIL $name $fmt: $CASTS differs from capnp" >&2
+          fails=$((fails + 1))
+        fi
+      else
+        ref_rc=${rec%% *}
+        cp "$TMP/rec.out" "$TMP/ref.out"
+      fi
+    fi
     "$BIN" convert -I"$INC" "$in_fmt:$fmt" "${extra[@]}" "$schema" "$root" \
       <"$TMP/in.bin" >"$TMP/our.out" 2>/dev/null || our_rc=$?
     if [[ $((ref_rc == 0)) -ne $((our_rc == 0)) ]]; then
@@ -251,7 +297,7 @@ done
 # message and fails the run. Enum numbers are cast without a check, and
 # a number with an empty exponent reads as 0.
 # Casting a double outside the target type is up to the CPU (x86 wraps,
-# s390x saturates), so these compare against C++ built for the same host.
+# s390x saturates); the cases that do it are in CASTS.
 full=1
 for v in '{"vU8": 300}' '{"vI8": -129}' '{"vI32": 1.5}' '{"vI32": "x"}' \
   '{"vI16": "70000"}' '{"vI64": 9223372036854775808}' '{"vI64": -1e19}' \
@@ -585,6 +631,10 @@ extra=()
 full=0
 in_fmt=binary
 
+if ((record)); then
+  cp "$TMP/casts.tsv" "$CASTS"
+  echo "recorded $(grep -vc '^#' "$CASTS") cast cases in $CASTS"
+fi
 if [[ $fails -ne 0 ]]; then
   echo "convert parity: $fails failure(s)" >&2
   exit 1
