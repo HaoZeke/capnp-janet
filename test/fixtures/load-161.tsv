@@ -168,6 +168,50 @@ schema-crafted/super-list-elem-null.bin	ok
 schema-crafted/super-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/text-default-eight-list.bin	ok
 schema-crafted/text-default-struct.bin	ok
+schema-damage/damage003-67a702b13c8b.bin	ok
+schema-damage/damage003-936d82383684.bin	ok
+schema-damage/damage003-a5a59bc52b02.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage003-cd218d7b3d3f.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-damage/damage004-b0ddf676fe76.bin	err	Unknown pointer type.
+schema-damage/damage006-37f8354d069a.bin	err	expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where text was expected.
+schema-damage/damage006-c11d4302cbe4.bin	err	expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where text was expected.
+schema-damage/damage024-51fcfbfa804d.bin	err	Unknown pointer type.
+schema-damage/damage025-19cd8958704e.bin	ok
+schema-damage/damage025-210bbe0bef25.bin	err	Unknown pointer type.
+schema-damage/damage025-26ff7932910d.bin	err	Unknown pointer type.
+schema-damage/damage025-2a14cec3a2f5.bin	err	Unknown pointer type.
+schema-damage/damage025-3c87e1e32640.bin	err	Unknown pointer type.
+schema-damage/damage025-7d6c3d04a95c.bin	err	Unknown pointer type.
+schema-damage/damage025-919ab4ae35d0.bin	err	Unknown pointer type.
+schema-damage/damage025-a0efbb7c4df5.bin	err	Unknown pointer type.
+schema-damage/damage025-d3049b2d2447.bin	err	Unknown pointer type.
+schema-damage/damage025-d62b9dba0673.bin	err	Unknown pointer type.
+schema-damage/damage025-d9a808c35a9a.bin	err	Unknown pointer type.
+schema-damage/damage025-e755cfa624fb.bin	err	Unknown pointer type.
+schema-damage/damage028-0d90dd5443fd.bin	err	Unknown pointer type.
+schema-damage/damage028-685036766ef9.bin	err	Unknown pointer type.
+schema-damage/damage030-3e4033b0e1e3.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage030-6b34653ccc41.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage030-c39d2e60fae5.bin	err	Unknown pointer type.
+schema-damage/damage045-c149e5c641fe.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/damage045-cf9f0b7f9f85.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/damage045-e904a4afe808.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/damage047-26a4ea6de5de.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage048-843202687f64.bin	err	Unknown pointer type.
+schema-damage/damage048-8f670c741175.bin	err	Unknown pointer type.
+schema-damage/damage048-add8d02ec865.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage048-c40386b44b11.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage048-dd4295994b9d.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage049-1abf96ad7c81.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage050-19d26127a73e.bin	err	Unknown pointer type.
+schema-damage/damage050-277bf33cbc4f.bin	err	Unknown pointer type.
+schema-damage/damage050-4d0994309cf3.bin	err	Unknown pointer type.
+schema-damage/damage050-83d5c191e54a.bin	err	Unknown pointer type.
+schema-damage/damage050-aae0b0d756ec.bin	err	Unknown pointer type.
+schema-damage/damage050-c2b43a02681a.bin	err	Unknown pointer type.
+schema-damage/damage050-c43d60ecfa82.bin	err	Unknown pointer type.
+schema-damage/damage053-2e7eb6780d03.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-damage/damage059-e15dbd7d22bc.bin	ok
 schema-damage/field-unknown-which.bin	ok
 schema-damage/size-double-far-pad.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
 schema-damage/size-unknown-pointer.bin	err	Unknown pointer type.

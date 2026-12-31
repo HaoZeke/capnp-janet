@@ -471,6 +471,14 @@ if command -v timeout >/dev/null; then
     "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
 fi
 
+# A segment table that claims more words than the input holds is refused
+# before any node is read. 1.6.1 refuses each one too, but it reads later
+# segments lazily, so its error can name a pointer or the traversal limit
+# first, or "Premature EOF".
+for t in table first later; do
+  "$BIN" json-trip "$ROOT/test/fixtures/schema-damage/truncated-$t.frame" S '{}' "load-error:"
+done
+
 # A field whose union tag is neither slot nor group has no type for
 # 1.6.1 to validate, so a bad List element type under it still loads.
 # Field::getType of that field reaches KJ_UNREACHABLE, which the JSON
@@ -479,6 +487,9 @@ UNREACHABLE='Supposedly-unreachable branch executed.'
 "$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' "error:$UNREACHABLE"
 "$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' "error:$UNREACHABLE"
 "$BIN" json-trip "$ROOT/test/fixtures/schema-damage/field-unknown-which.bin" All '{}' "error:$UNREACHABLE"
+for h in damage025-19cd8958704e damage003-67a702b13c8b damage003-936d82383684 damage059-e15dbd7d22bc; do
+  "$BIN" json-trip "$ROOT/test/fixtures/schema-damage/$h.bin" All '{}' "error:$UNREACHABLE"
+done
 # 1.6.1 reads the Text or Data default of a field on each get, so a
 # default it cannot read fails each call that gets the field.
 NONLIST='expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where'
