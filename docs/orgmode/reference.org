@@ -480,8 +480,8 @@ page.
   the root in canonical form and no other words, and segment 1 is absent
   or empty. Reads charge a copy of =traversal_left= and check
   =depth_limit=. A read that C++ throws on returns its error code.
-  The check recurses once per nesting level, so its C stack depth
-  follows =depth_limit=.
+  The check keeps 1 heap record per open nesting level, so its C stack
+  use does not depend on =depth_limit=.
 
 * Pointer words
 

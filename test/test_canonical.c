@@ -5,6 +5,7 @@
 #include <capnp-janet/capnp_canonical.h>
 #include <capnp-janet/capnp_message.h>
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -221,10 +222,76 @@ static void test_canonical_output_is_canonical(void) {
   }
 }
 
+/* 20000 structs, each with 1 pointer to the next, then a struct with
+ * data word 1. Cap'n Proto 1.6.1 isCanonical gives 1 at nesting limit
+ * 20001 and traversal limit 20002, and throws at 20000 and 20001. */
+#define DEEP_LINKS 20000u
+
+struct deep_run {
+  capnp_message_t *m;
+  int rc[4];
+  int yes[4];
+};
+
+static void *deep_check(void *arg) {
+  struct deep_run *d = arg;
+  static const struct {
+    uint64_t trav;
+    int nest;
+  } lim[4] = {{8388608u, DEEP_LINKS + 1},
+              {8388608u, DEEP_LINKS},
+              {DEEP_LINKS + 2u, DEEP_LINKS + 2},
+              {DEEP_LINKS + 1u, DEEP_LINKS + 2}};
+  int i;
+  for (i = 0; i < 4; i++) {
+    d->m->traversal_left = lim[i].trav;
+    d->m->depth_limit = lim[i].nest;
+    d->yes[i] = -1;
+    d->rc[i] = capnp_message_is_canonical(d->m, &d->yes[i]);
+  }
+  return NULL;
+}
+
+/* The check keeps its nesting off the C stack, so a deep message passes
+ * on a 256 KiB thread stack. */
+static void test_is_canonical_deep_small_stack(void) {
+  size_t nwords = DEEP_LINKS + 2u, i;
+  uint8_t *buf = calloc(nwords, CAPNP_WORD_BYTES);
+  capnp_segment_t seg;
+  capnp_message_t m = {0};
+  struct deep_run d;
+  pthread_attr_t attr;
+  pthread_t th;
+  CHECK(buf != NULL, "deep alloc");
+  if (!buf)
+    return;
+  for (i = 0; i < DEEP_LINKS; i++)
+    capnp_store_le64(buf + i * CAPNP_WORD_BYTES, 0x0001000000000000ull);
+  capnp_store_le64(buf + DEEP_LINKS * CAPNP_WORD_BYTES, 0x0000000100000000ull);
+  capnp_store_le64(buf + (DEEP_LINKS + 1u) * CAPNP_WORD_BYTES, 1u);
+  seg.data = buf;
+  seg.words = nwords;
+  CHECK(capnp_message_from_segments(&m, &seg, 1) == CAPNP_OK, "deep load");
+  memset(&d, 0, sizeof d);
+  d.m = &m;
+  CHECK(pthread_attr_init(&attr) == 0, "attr");
+  CHECK(pthread_attr_setstacksize(&attr, 256 * 1024) == 0, "stack size");
+  CHECK(pthread_create(&th, &attr, deep_check, &d) == 0, "thread");
+  pthread_join(th, NULL);
+  pthread_attr_destroy(&attr);
+  CHECK(d.rc[0] == CAPNP_OK && d.yes[0] == 1, "deep chain canonical");
+  CHECK_EQ_U32(d.rc[1], CAPNP_ERR_DEPTH, "deep chain nesting limit");
+  CHECK(d.rc[2] == CAPNP_OK && d.yes[2] == 1, "deep chain traversal");
+  CHECK_EQ_U32(d.rc[3], CAPNP_ERR_TRAVERSAL, "deep chain traversal limit");
+  capnp_message_free(&m);
+  free(buf);
+}
+
 int main(void) {
   test_truncate_defaults();
   test_addressbook_canonical_readable();
   test_oracle();
   test_canonical_output_is_canonical();
+  test_is_canonical_deep_small_stack();
   return harness_finish();
 }

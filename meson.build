@@ -314,7 +314,7 @@ test_canonical = executable(
   'test_canonical',
   'test/test_canonical.c',
   include_directories: test_inc,
-  dependencies: capnp_janet_dep,
+  dependencies: [capnp_janet_dep, threads],
 )
 test(
   'canonical',
