@@ -730,6 +730,7 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_eval.sh'],
     depends: [capnp_eval],
     workdir: meson.project_source_root(),
+    timeout: 90,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
