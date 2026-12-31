@@ -2749,7 +2749,10 @@ out:
 /* An import reaches nodes the request of the main file leaves out, so
  * an eval path or root type that goes through an import alias compiles
  * the main file again with each file it imports, directly or not. When
- * that compile fails, the request of the main file stays. */
+ * that compile fails, the request of the main file stays, and
+ * imports_kept_main says so. */
+static int imports_kept_main;
+
 static int compile_imports(const char *schema_path, const char **import_dirs,
                            int nimports, capnp_dyn_t **dyn) {
   closure_t c;
@@ -2783,6 +2786,7 @@ static int compile_imports(const char *schema_path, const char **import_dirs,
       rc = 0;
     } else {
       char *path = (char *)schema_path;
+      imports_kept_main = 1;
       rc = load_aliases(*dyn, &path, 1);
     }
   }
@@ -2947,6 +2951,13 @@ static int type_in_scope(capnp_dyn_t **dyn, const char *schema_path,
       r = capnp_dyn_type_path(*dyn, type_name, &is_struct, &bad);
   }
   type_blank_hit = report_blanked(*dyn, type_name, json);
+  /* The imports do not compile, even without the statements with an
+   * error, and the request of the main file does not hold the type. A
+   * conversion that reads no schema would otherwise still succeed. */
+  if (r < 0 && imports_kept_main) {
+    fprintf(stderr, "capnp-eval: no such type; name = %s\n", type_name);
+    return 0;
+  }
   if (r == 0 && !is_struct) {
     fprintf(stderr, "capnp-eval: %s: Type is not a struct.\n", type_name);
     return 0;

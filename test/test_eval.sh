@@ -319,6 +319,29 @@ for type in L.Ann L.AnnS L.AnnE; do
   printf '{}' >"$TMP/in.bin"
   same_exit convert json:binary "$G/main.capnp" "$type"
 done
+# A default that names a broken const of its own struct makes the
+# compiler reject the whole struct. Through an import alias, the root type
+# then fails even for a conversion that reads no schema. capnp-eval
+# reports the type as not found, so only the exit status matches.
+cat >"$G/cyc.capnp" <<'EOF'
+@0xd1c3a2b4e5f607b2;
+struct Cyc { const k :Int32 = "x"; v @0 :Int32 = k; }
+EOF
+printf '@0xd1c3a2b4e5f607b3;\nusing C = import "cyc.capnp".Cyc;\n' \
+  >"$G/cmain.capnp"
+printf '\0\0\0\0\1\0\0\0\0\0\0\0\0\0\0\0' >"$TMP/in.bin"
+for spec in binary:packed binary:flat packed:canonical binary:text; do
+  ref=0
+  ours=0
+  capnp convert "$spec" "$G/cmain.capnp" C <"$TMP/in.bin" >/dev/null \
+    2>&1 || ref=$?
+  "$BIN" convert "$spec" "$G/cmain.capnp" C <"$TMP/in.bin" >/dev/null \
+    2>&1 || ours=$?
+  if [[ $ref != "$ours" ]]; then
+    echo "capnp-eval convert $spec C: exit $ours, capnp exit $ref" >&2
+    exit 1
+  fi
+done
 # A const with a type mismatch prints the compiler error and exits 1.
 # capnp 1.6.1 then prints the type's default value, "", on stdout, while
 # capnp-eval reports the const as not defined, so only the exit status
