@@ -179,6 +179,35 @@ check "$TMP/alias/sub/m.capnp" LL.In.ic -I"$TMP/alias"
 for expr in L L.Lib LL N L.nope LL.nope cc.nope Fake Str; do
   rejects eval "$TMP/alias/sub/m.capnp" "$expr"
 done
+# A root type of encode, decode and convert is read the same way.
+# Output, exit status and the last line of stderr match capnp.
+same_run() {
+  local ref ours
+  ref=$(
+    capnp "$@" <"$TMP/in.bin" 2>"$TMP/ref.err" | od -An -tx1
+    echo "rc ${PIPESTATUS[0]}"
+  ) || true
+  ours=$(
+    "$BIN" "$@" <"$TMP/in.bin" 2>"$TMP/ours.err" | od -An -tx1
+    echo "rc ${PIPESTATUS[0]}"
+  ) || true
+  ref="$ref $(sed -E "/^Try 'capnp/d; s/^capnp [a-z]+: //" "$TMP/ref.err" |
+    tail -1)"
+  ours="$ours $(tail -1 "$TMP/ours.err" | sed 's/^capnp-eval: //')"
+  [[ "$ref" == "$ours" ]] || {
+    echo "capnp-eval $*: '$ours' differs from '$ref'" >&2
+    exit 1
+  }
+}
+M="$TMP/alias/sub/m.capnp"
+for type in LL L.Lib L.Lib.In L.Inner .LL N H.Ins Dot Dot.S .Dot.Ins L \
+  cc L.libConst H.k L.nope LL.nope Dot.nope .H.S.x 'cc.x' .nope; do
+  printf '()' >"$TMP/in.bin"
+  same_run encode "$M" "$type"
+  printf '(v = 9)' | capnp encode "$M" LL >"$TMP/in.bin"
+  same_run decode "$M" "$type"
+  same_run convert binary:json "$M" "$type"
+done
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary

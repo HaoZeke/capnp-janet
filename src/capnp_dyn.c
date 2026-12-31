@@ -4545,6 +4545,9 @@ static void skip_spaces(const char **pp) {
     (*pp)++;
 }
 
+static int alias_type_id(capnp_dyn_t *d, const char *name, size_t len,
+                         uint64_t *id);
+
 static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
                            int depth) {
   char *name __attribute__((cleanup(free_charp))) = NULL;
@@ -4662,8 +4665,17 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     return 0;
   }
   {
-    dyn_struct_t *st = find_struct_by_simple_name(d, name);
-    dyn_enum_t *en = st ? NULL : find_enum_by_simple_name(d, name);
+    dyn_struct_t *st = NULL;
+    dyn_enum_t *en = NULL;
+    uint64_t id;
+    if (alias_type_id((capnp_dyn_t *)d, name, nlen, &id) == 0) {
+      st = find_struct_id(d, id);
+      en = st ? NULL : find_enum_id((capnp_dyn_t *)d, id);
+    }
+    if (!st && !en) {
+      st = find_struct_by_simple_name(d, name);
+      en = st ? NULL : find_enum_by_simple_name(d, name);
+    }
     if (!st && !en)
       return -1;
     if (en) {
@@ -14102,6 +14114,80 @@ static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
       file.kind != CAPNP_PK_STRUCT)
     return -1;
   *id = capnp_get_u64(&file, 0, 0);
+  return 0;
+}
+
+static int eval_alias_named(capnp_dyn_t *d, uint64_t scope, const char *name) {
+  size_t i;
+  for (i = 0; i < eval_alias_n; i++) {
+    uint64_t s;
+    if (eval_alias_tab[i].name && strcmp(eval_alias_tab[i].name, name) == 0 &&
+        eval_alias_scope(d, &eval_alias_tab[i], &s) == 0 && s == scope)
+      return 1;
+  }
+  return 0;
+}
+
+/* See capnp_dyn_type_path. */
+static int eval_type_path(capnp_dyn_t *d, const char *name, size_t len,
+                          uint64_t *id, size_t *bad) {
+  uint64_t cur;
+  size_t i = 0;
+  char part[160];
+  capnp_ptr_t node;
+  if (eval_file_id(d, &cur))
+    return -1;
+  eval_alias_steps = EVAL_ALIAS_STEPS;
+  if (len > 0 && name[0] == '.')
+    i = 1;
+  for (;;) {
+    size_t n = 0;
+    uint64_t child;
+    while (i + n < len && name[i + n] != '.')
+      n++;
+    if (n == 0 || n >= sizeof(part))
+      return -1;
+    memcpy(part, name + i, n);
+    part[n] = 0;
+    if (eval_lookup(d, cur, part, &child, 0)) {
+      if (eval_node(d, cur, &node) || eval_alias_named(d, cur, part))
+        return -1;
+      *bad = i;
+      return 1;
+    }
+    cur = child;
+    i += n;
+    if (i >= len)
+      break;
+    i++;
+  }
+  *id = cur;
+  return 0;
+}
+
+/* The node a root type name resolves to when aliases are in use. */
+static int alias_type_id(capnp_dyn_t *d, const char *name, size_t len,
+                         uint64_t *id) {
+  size_t bad;
+  if (!eval_alias_n)
+    return -1;
+  return eval_type_path(d, name, len, id, &bad) == 0 ? 0 : -1;
+}
+
+int capnp_dyn_type_path(capnp_dyn_t *d, const char *name, int *is_struct,
+                        size_t *bad) {
+  uint64_t id;
+  capnp_ptr_t node;
+  int r;
+  if (!d || !name)
+    return -1;
+  dyn_call_begin(d);
+  r = eval_type_path(d, name, strlen(name), &id, bad);
+  if (r)
+    return r;
+  if (eval_node(d, id, &node))
+    return -1;
+  *is_struct = schema_u16(&node, 12) == ND_STRUCT;
   return 0;
 }
 

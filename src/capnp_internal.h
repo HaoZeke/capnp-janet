@@ -209,6 +209,14 @@ typedef struct {
  * table must outlive those calls. */
 CAPNP_JANET_HIDDEN void capnp_dyn_eval_aliases(const capnp_eval_alias_t *a,
                                                size_t n);
+/* Looks up the dotted name @name, with an optional leading ".", from the
+ * first requested file through nested nodes and the aliases of
+ * capnp_dyn_eval_aliases, as the compiler reads a root type. 0 when it
+ * names a node, with *is_struct set. 1 when the name starting at byte
+ * *bad is not a member of the node before it. -1 when the request
+ * cannot tell, such as for a node it does not hold. */
+CAPNP_JANET_HIDDEN int capnp_dyn_type_path(capnp_dyn_t *d, const char *name,
+                                           int *is_struct, size_t *bad);
 /* Id of requested file @i, and in *nimports the number of its imports.
  * Nonzero past the last file. */
 CAPNP_JANET_HIDDEN int capnp_dyn_requested_file(capnp_dyn_t *d, uint32_t i,

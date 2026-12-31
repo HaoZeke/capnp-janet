@@ -2314,6 +2314,75 @@ static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
   return 0;
 }
 
+static int plain_path(const char *s) {
+  if (*s == '.')
+    s++;
+  for (;;) {
+    if (!is_ident_start((unsigned char)*s))
+      return 0;
+    while (is_ident_char((unsigned char)*s))
+      s++;
+    if (*s == 0)
+      return 1;
+    if (*s++ != '.')
+      return 0;
+  }
+}
+
+/* The compiler reads a root type that is a name path from the file scope
+ * through nested nodes and aliases, imports included. 0 after printing
+ * why it does not name a struct. */
+static int type_in_scope(capnp_dyn_t **dyn, const char *schema_path,
+                         const char **import_dirs, int nimports,
+                         const char *type_name) {
+  int is_struct = 0, r;
+  size_t bad = 0, i;
+  if (type_name[0] == '.') {
+    size_t n = lead_ident(type_name + 1);
+    uint64_t main_id = 0;
+    uint32_t nimp = 0;
+    char *path = (char *)schema_path;
+    if (n > 0 && !capnp_dyn_main_scope_has(*dyn, type_name + 1, n) &&
+        !(capnp_dyn_requested_file(*dyn, 0, &main_id, &nimp) == 0 &&
+          load_aliases(*dyn, &path, 1) == 0 &&
+          main_alias(main_id, type_name + 1, n))) {
+      fprintf(stderr, "capnp-eval: %s: 2-%zu: Not defined: %.*s\n", type_name,
+              n + 1, (int)n, type_name + 1);
+      return 0;
+    }
+  } else if (!name_in_scope(*dyn, schema_path, type_name, 1)) {
+    return 0;
+  }
+  if (!plain_path(type_name))
+    return 1;
+  {
+    char *path = (char *)schema_path;
+    if (load_aliases(*dyn, &path, 1))
+      return 1;
+  }
+  r = capnp_dyn_type_path(*dyn, type_name, &is_struct, &bad);
+  if (r != 0) {
+    for (i = 0; i < aliases.n && !aliases.a[i].import_name; i++)
+      ;
+    if (i < aliases.n &&
+        compile_imports(schema_path, import_dirs, nimports, dyn) == 0)
+      r = capnp_dyn_type_path(*dyn, type_name, &is_struct, &bad);
+  }
+  if (r == 0 && !is_struct) {
+    fprintf(stderr, "capnp-eval: %s: Type is not a struct.\n", type_name);
+    return 0;
+  }
+  if (r == 1 && bad > 1) {
+    size_t n = strcspn(type_name + bad, ".");
+    fprintf(stderr,
+            "capnp-eval: %s: %zu-%zu: '%.*s' has no member named '%.*s'\n",
+            type_name, bad + 1, bad + n, (int)(bad - 1), type_name, (int)n,
+            type_name + bad);
+    return 0;
+  }
+  return 1;
+}
+
 static void report_eval_failure(capnp_dyn_t *dyn, const char *expr) {
   if (strncmp(capnp_dyn_eval_msg(), "capnp/", 6) == 0)
     fprintf(stderr, "capnp-eval: %s\n", capnp_dyn_eval_msg());
@@ -2419,7 +2488,8 @@ int main(int argc, char **argv) {
       if (compile_schema(pos_args[2], import_dirs, nimports, &dyn))
         return 1;
       type_name = pos_args[3];
-      if (!name_in_scope(dyn, pos_args[2], type_name, 1)) {
+      if (!type_in_scope(&dyn, pos_args[2], import_dirs, nimports,
+                         type_name)) {
         capnp_dyn_free(dyn);
         return 1;
       }
@@ -2440,7 +2510,8 @@ int main(int argc, char **argv) {
       return 1;
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
-    if (!name_in_scope(dyn, pos_args[1], pos_args[2], 1)) {
+    if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports,
+                       pos_args[2])) {
       capnp_dyn_free(dyn);
       return 1;
     }
@@ -2460,7 +2531,8 @@ int main(int argc, char **argv) {
       return 1;
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
-    if (!name_in_scope(dyn, pos_args[1], pos_args[2], 1)) {
+    if (!type_in_scope(&dyn, pos_args[1], import_dirs, nimports,
+                       pos_args[2])) {
       capnp_dyn_free(dyn);
       return 1;
     }
