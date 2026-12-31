@@ -588,6 +588,14 @@ if bash.found()
     },
   )
   test(
+    'codegen_stream',
+    bash,
+    args: [meson.project_source_root() / 'test/test_codegen_stream.sh'],
+    depends: [capnpc_janet],
+    workdir: meson.project_source_root(),
+    env: {'CAPNP_JANET_BUILD': meson.project_build_root()},
+  )
+  test(
     'list_bytes',
     bash,
     args: [meson.project_source_root() / 'test/test_list_bytes.sh'],

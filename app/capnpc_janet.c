@@ -514,6 +514,8 @@ static void emit_union_select(FILE *out, const char *struct_name,
 
 #define MAX_IFACE_WALK 64
 #define MAX_IFACE_METHODS 1024
+/* stream.capnp StreamResult: the result type of a `-> stream` method. */
+#define STREAM_RESULT_ID 0x995f9a3377c0b16eull
 
 typedef struct {
   uint64_t seen[MAX_IFACE_WALK];
@@ -570,8 +572,10 @@ static void emit_methods(FILE *out, const capnp_ptr_t *node,
     fprintf(out,
             "\n   :%s {:ordinal %u :params-dwords %d :params-pwords %d"
             " :results-dwords %d :results-pwords %d"
-            " :interface-id (int/u64 \"0x%016llx\")}",
-            mname, i, pdw, ppw, rdw, rpw, (unsigned long long)id);
+            " :interface-id (int/u64 \"0x%016llx\")%s}",
+            mname, i, pdw, ppw, rdw, rpw, (unsigned long long)id,
+            capnp_get_u64(&m, 16, 0) == STREAM_RESULT_ID ? " :streaming true"
+                                                         : "");
   }
 
   /* interface.superclasses is pointer slot 4; Superclass.id is word 0. */

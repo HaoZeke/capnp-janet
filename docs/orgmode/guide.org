@@ -474,6 +474,7 @@ The Janet call panics with =capnp/rpc-stream-finish: a call failed=.
 =:results-pwords=, and =:interface-id=. You pass those fields to
 =capnp/rpc-call=. The plugin writes =adder.janet= in the working
 directory.
+An entry for a method declared =-> stream= also has =:streaming true=.
 
 #+begin_src console
 $ CAPNP_JANET_BUILD=build-janet pixi run -e janet -- bash examples/run_rpc_generated.sh
