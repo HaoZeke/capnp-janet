@@ -208,6 +208,63 @@ for type in LL L.Lib L.Lib.In L.Inner .LL N H.Ins Dot Dot.S .Dot.Ins L \
   same_run decode "$M" "$type"
   same_run convert binary:json "$M" "$type"
 done
+# The compiler only loads the nodes of an imported file that a path or
+# root type names, so an error elsewhere in that file, or a failed import
+# in it, leaves the other names resolving. Names the error removes fail
+# as not defined.
+B="$TMP/broken"
+mkdir -p "$B/lib/sub" "$B/inc"
+printf 'hello' >"$B/lib/blob.txt"
+cat >"$B/inc/sys.capnp" <<'EOF'
+@0xd1c3a2b4e5f607a0;
+const sysConst :Int32 = 31;
+const sysBad :Text = 5;
+struct SysS { s @0 :Int32 = 32; }
+EOF
+cat >"$B/lib/sub/deep.capnp" <<'EOF'
+@0xd1c3a2b4e5f607a1;
+using Missing = import "nothere.capnp";
+struct DS { d @0 :Int32 = 22; bad @1 :Nope; struct DI { const di :Int32 = 23; } }
+struct DOk { e @0 :Int32 = 24; g :group { h @1 :Int32 = 25; }
+  struct In { const k :Int32 = 26; using Bk = DOk; } }
+const deepConst :Int32 = 21;
+EOF
+cat >"$B/lib/mid.capnp" <<'EOF'
+@0xd1c3a2b4e5f607a2;
+using D = import "sub/deep.capnp";
+using Sy = import "/sys.capnp";
+using Gone = import "missing.capnp";
+using GoneX = import "missing.capnp".X;
+using Wrong = D.nope;
+const blob :Data = embed "blob.txt";
+const blobMissing :Data = embed "none.txt";
+struct MS {
+  m @0 :Int32 = 41;
+  using Up = D.DOk;
+  struct Bad { x @0 :Nope; }
+  struct MI { const mi :Int32 = 42; using Back = MS; }
+}
+using MSA = MS;
+const midConst :Int32 = 43;
+EOF
+cat >"$B/lib/main.capnp" <<'EOF'
+@0xd1c3a2b4e5f607a3;
+using M = import "mid.capnp";
+using MD = M.D;
+using DOkA = import "sub/deep.capnp".DOk;
+const top :Int32 = 1;
+EOF
+printf '()' >"$TMP/in.bin"
+for expr in top M.midConst M.MSA.m M.MS.MI.mi M.MS.MI.Back.m M.MS.Up.e \
+  M.MS.Up.In.Bk.e M.D.deepConst MD.DOk.In.k M.D.DS.DI.di M.Sy.sysConst \
+  M.blob DOkA.In.k M.D.DS M.MS.Bad M.D.Missing M.Gone M.Gone.X M.GoneX \
+  M.Wrong M.Wrong.x M.nope MD.nope; do
+  same_run eval -I"$B/inc" "$B/lib/main.capnp" "$expr"
+done
+for type in M.MS DOkA M.MS.Up MD.DOk.In M.Sy.SysS M.MS.MI M.D.Missing \
+  M.Gone M.nope; do
+  same_run encode -I"$B/inc" "$B/lib/main.capnp" "$type"
+done
 # A struct const keeps the size it was built at. Canonical output stays trimmed.
 CLEAN="$ROOT/schema/eval-clean.capnp"
 check "$CLEAN" empty -obinary

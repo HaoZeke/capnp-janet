@@ -19,6 +19,8 @@
 #include "kj_stream.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <ftw.h>
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
@@ -28,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum {
@@ -128,11 +131,13 @@ static int has_quote(const char *s) {
 }
 
 /* Compiles @schema_path and the @nextra files after it, which the
- * request then lists in that order. With @quiet, a failure prints
- * nothing. */
+ * request then lists in that order. With @quiet, the compiler's stderr
+ * goes to the file @quiet names and a failure prints nothing. With @dir,
+ * the compiler runs in that directory. */
 static int compile_files(const char *schema_path, const char *const *extra,
-                         int nextra, int quiet, const char **import_dirs,
-                         int nimports, capnp_dyn_t **out_dyn) {
+                         int nextra, const char *quiet, const char *dir,
+                         const char **import_dirs, int nimports,
+                         capnp_dyn_t **out_dyn) {
   char *cmd = NULL;
   size_t len = 0, cap = 0;
   FILE *pipe;
@@ -149,9 +154,12 @@ static int compile_files(const char *schema_path, const char *const *extra,
     if (has_quote(extra[i]))
       return -1;
   }
+  if ((quiet && has_quote(quiet)) || (dir && has_quote(dir)))
+    return -1;
   if (cmd_append(&cmd, &len, &cap,
                  "INC=$(dirname \"$(dirname \"$(command -v capnp)\")\")/include; "
-                 "capnp compile"))
+                 "%s%s%scapnp compile",
+                 dir ? "cd '" : "", dir ? dir : "", dir ? "' && " : ""))
     goto fail;
   if (nimports == 0 && cmd_append(&cmd, &len, &cap, " -I\"$INC\""))
     goto fail;
@@ -174,7 +182,7 @@ static int compile_files(const char *schema_path, const char *const *extra,
     if (cmd_append(&cmd, &len, &cap, " '%s'", extra[i]))
       goto fail;
   }
-  if (quiet && cmd_append(&cmd, &len, &cap, " 2>/dev/null"))
+  if (quiet && cmd_append(&cmd, &len, &cap, " 2>'%s'", quiet))
     goto fail;
   pipe = popen(cmd, "r");
   free(cmd);
@@ -210,8 +218,8 @@ fail:
 
 static int compile_schema(const char *schema_path, const char **import_dirs,
                           int nimports, capnp_dyn_t **out_dyn) {
-  return compile_files(schema_path, NULL, 0, 0, import_dirs, nimports,
-                       out_dyn);
+  return compile_files(schema_path, NULL, 0, NULL, NULL, import_dirs,
+                       nimports, out_dyn);
 }
 
 /* Reader errors met converting one message. `capnp convert` recovers
@@ -2145,6 +2153,16 @@ static char *std_include_dir(void) {
   return NULL;
 }
 
+/* Import directories `capnp compile` searches after those of -I. The
+ * last one stands for the include directory it was built with. */
+#define STD_DIRS 3
+static void std_dirs(const char *out[STD_DIRS], char **std) {
+  *std = std_include_dir();
+  out[0] = "/usr/local/include";
+  out[1] = "/usr/include";
+  out[2] = *std;
+}
+
 /* File path of `import "<name>"` in the file at @from, as the compiler
  * finds it: relative to that file, or for "/x" under each import
  * directory. NULL when there is none. */
@@ -2153,12 +2171,19 @@ static char *import_file(const char *from, const char *name,
   char *out = NULL;
   size_t len = 0, cap = 0;
   if (name[0] == '/') {
+    const char *sd[STD_DIRS];
+    char *std;
     int i;
-    char *std = nimports == 0 ? std_include_dir() : NULL;
-    for (i = 0; i < (nimports ? nimports : (std ? 1 : 0)); i++) {
+    std_dirs(sd, &std);
+    for (i = 0; i < (nimports ? nimports : 1) + STD_DIRS; i++) {
+      const char *dir = i < nimports ? import_dirs[i]
+                        : nimports == 0 && i == 0
+                            ? std
+                            : sd[i - (nimports ? nimports : 1)];
       len = 0;
-      if (cmd_append(&out, &len, &cap, "%s%s",
-                     nimports ? import_dirs[i] : std, name))
+      if (!dir)
+        continue;
+      if (cmd_append(&out, &len, &cap, "%s%s", dir, name))
         break;
       if (access(out, R_OK) == 0) {
         free(std);
@@ -2183,6 +2208,10 @@ static char *import_file(const char *from, const char *name,
 }
 
 #define CLOSURE_MAX_FILES 64
+/* Compiles of the mirror before it gives up. Each one drops at least
+ * one statement. */
+#define MIRROR_ROUNDS 32
+#define MIRROR_DIRS (32 + 1 + STD_DIRS)
 
 /* Loads the aliases of every requested file. paths[i] is the source of
  * requested file i. */
@@ -2201,79 +2230,437 @@ static int load_aliases(capnp_dyn_t *dyn, char *const *paths, int npaths) {
   return 0;
 }
 
-/* An import reaches nodes the request of the main file leaves out, so
- * an eval path that starts at an alias compiles the main file again
- * with each file it imports, directly or not, until no more are found.
- * When that compile fails, the request of the main file stays. */
-static int compile_imports(const char *schema_path, const char **import_dirs,
-                           int nimports, capnp_dyn_t **dyn) {
-  char *paths[CLOSURE_MAX_FILES];
+/* A schema file and every file it imports or embeds, directly or not.
+ * path[i] is the name the compiler is given, real[i] its real path, and
+ * text[i] its source. embed[i] marks a file read by `embed`, which the
+ * compiler is not given. */
+typedef struct {
+  char *path[CLOSURE_MAX_FILES];
   char *real[CLOSURE_MAX_FILES];
-  int np = 1, done = 0, k, rc = 0;
-  paths[0] = strdup(schema_path);
-  real[0] = realpath(schema_path, NULL);
-  if (!paths[0]) {
-    free(real[0]);
+  char *text[CLOSURE_MAX_FILES];
+  size_t len[CLOSURE_MAX_FILES];
+  int embed[CLOSURE_MAX_FILES];
+  int n;
+} closure_t;
+
+static void free_closure(closure_t *c) {
+  int i;
+  for (i = 0; i < c->n; i++) {
+    free(c->path[i]);
+    free(c->real[i]);
+    free(c->text[i]);
+  }
+  c->n = 0;
+}
+
+static int closure_add(closure_t *c, char *path, int embed) {
+  char *rp = realpath(path, NULL);
+  FILE *f = NULL;
+  int i;
+  for (i = 0; rp && i < c->n; i++) {
+    if (strcmp(rp, c->real[i]) == 0)
+      break;
+  }
+  if (!rp || i < c->n || c->n >= CLOSURE_MAX_FILES ||
+      !(f = fopen(path, "rb"))) {
+    free(rp);
+    free(path);
+    return 0;
+  }
+  c->text[c->n] = read_all(f, &c->len[c->n]);
+  fclose(f);
+  if (!c->text[c->n]) {
+    free(rp);
+    free(path);
     return -1;
   }
-  while (!done) {
-    int before = np, i;
-    uint64_t id;
-    uint32_t nimp, j;
-    capnp_dyn_t *next = NULL;
-    for (i = 0; i < before; i++) {
-      if (capnp_dyn_requested_file(*dyn, (uint32_t)i, &id, &nimp))
+  c->path[c->n] = path;
+  c->real[c->n] = rp;
+  c->embed[c->n++] = embed;
+  return 0;
+}
+
+/* Reads `import "<name>"` and `embed "<name>"` from the sources. */
+static int gather_closure(closure_t *c, const char *schema_path,
+                          const char **import_dirs, int nimports) {
+  int i;
+  char *main_path = strdup(schema_path);
+  memset(c, 0, sizeof(*c));
+  if (!main_path || closure_add(c, main_path, 0) || c->n != 1)
+    return -1;
+  for (i = 0; i < c->n; i++) {
+    size_t ntok = 0, k;
+    tok_t *t;
+    if (c->embed[i])
+      continue;
+    t = lex_schema(c->text[i], c->len[i], &ntok);
+    if (!t)
+      return -1;
+    for (k = 0; k + 1 < ntok; k++) {
+      const tok_t *w = &t[k];
+      int embed = w->kind == TK_IDENT && w->len == 5 &&
+                  memcmp(c->text[i] + w->off, "embed", 5) == 0;
+      char *name, *file;
+      if (!(embed || (w->kind == TK_IDENT && w->len == 6 &&
+                      memcmp(c->text[i] + w->off, "import", 6) == 0)) ||
+          t[k + 1].kind != TK_STR)
+        continue;
+      name = strndup(c->text[i] + t[k + 1].off, t[k + 1].len);
+      if (!name) {
+        free(t);
+        return -1;
+      }
+      file = strlen(name) != t[k + 1].len || strchr(name, '\\')
+                 ? NULL
+                 : import_file(c->path[i], name, import_dirs, nimports);
+      free(name);
+      if (file && closure_add(c, file, embed)) {
+        free(t);
+        return -1;
+      }
+    }
+    free(t);
+  }
+  return 0;
+}
+
+/* Start and end of the innermost statement in the block from token @i
+ * that holds byte @off: a declaration, a field, a method or an
+ * enumerant. 0 when no statement holds it. */
+static int stmt_at(const scan_t *sc, size_t i, size_t textlen, size_t off,
+                   size_t *from, size_t *to, int depth) {
+  while (i < sc->ntok && !tok_punct(sc, i, '}')) {
+    size_t j = i, end;
+    int par = 0;
+    while (j < sc->ntok &&
+           !(par == 0 && (tok_punct(sc, j, ';') || tok_punct(sc, j, '{') ||
+                          tok_punct(sc, j, '}')))) {
+      if (tok_punct(sc, j, '(') || tok_punct(sc, j, '['))
+        par++;
+      else if (par > 0 && (tok_punct(sc, j, ')') || tok_punct(sc, j, ']')))
+        par--;
+      j++;
+    }
+    if (j >= sc->ntok || tok_punct(sc, j, '}')) {
+      end = j < sc->ntok ? sc->tok[j].off : textlen;
+      j = sc->ntok;
+    } else if (tok_punct(sc, j, '{')) {
+      size_t close = j + 1;
+      int nest = 1;
+      for (; close < sc->ntok; close++) {
+        if (tok_punct(sc, close, '{'))
+          nest++;
+        else if (tok_punct(sc, close, '}') && --nest == 0)
+          break;
+      }
+      end = close < sc->ntok ? sc->tok[close].off + 1 : textlen;
+      if (off >= sc->tok[i].off && off < end && depth < SCAN_MAX_DEPTH &&
+          stmt_at(sc, j + 1, textlen, off, from, to, depth + 1))
+        return 1;
+      j = close;
+    } else {
+      end = sc->tok[j].off + 1;
+    }
+    if (off >= sc->tok[i].off && off < end) {
+      *from = sc->tok[i].off;
+      *to = end;
+      return 1;
+    }
+    i = j + 1;
+  }
+  return 0;
+}
+
+/* Blanks the statement that holds line @line, column @col of @text, as
+ * the compiler counts them from 1. Newlines stay. */
+static int blank_decl(char *text, size_t len, unsigned line, unsigned col) {
+  scan_t sc;
+  size_t off = 0, from = 0, to = 0, k;
+  unsigned l;
+  int r;
+  for (l = 1; l < line && off < len; off++) {
+    if (text[off] == '\n')
+      l++;
+  }
+  if (l != line || col == 0 || off + col - 1 >= len)
+    return -1;
+  off += col - 1;
+  memset(&sc, 0, sizeof(sc));
+  sc.text = text;
+  sc.tok = lex_schema(text, len, &sc.ntok);
+  if (!sc.tok)
+    return -1;
+  r = stmt_at(&sc, 0, len, off, &from, &to, 0);
+  free(sc.tok);
+  if (!r)
+    return -1;
+  for (k = from; k < to; k++) {
+    if (text[k] != '\n')
+      text[k] = ' ';
+  }
+  return 0;
+}
+
+static char *join_path(const char *a, const char *b) {
+  char *out = NULL;
+  size_t len = 0, cap = 0;
+  if (cmd_append(&out, &len, &cap, "%s%s%s", a, b[0] == '/' ? "" : "/", b)) {
+    free(out);
+    return NULL;
+  }
+  return out;
+}
+
+static int make_parents(char *path) {
+  char *p;
+  for (p = path + 1; (p = strchr(p, '/')); p++) {
+    *p = 0;
+    if (mkdir(path, 0700) && errno != EEXIST) {
+      *p = '/';
+      return -1;
+    }
+    *p = '/';
+  }
+  return 0;
+}
+
+static int write_file(const char *path, const char *text, size_t len) {
+  FILE *f = fopen(path, "wb");
+  int rc;
+  if (!f)
+    return -1;
+  rc = fwrite(text, 1, len, f) == len ? 0 : -1;
+  if (fclose(f))
+    rc = -1;
+  return rc;
+}
+
+static int remove_entry(const char *path, const struct stat *st, int flag,
+                        struct FTW *ftw) {
+  (void)st;
+  (void)flag;
+  (void)ftw;
+  remove(path);
+  return 0;
+}
+
+/* Index of the closure file a compiler error line names, with its line
+ * and column. -1 when the line names none. */
+static int error_site(const closure_t *c, char *const *mreal,
+                      const char *mcwd, const char *msg, unsigned *line,
+                      unsigned *col) {
+  const char *p;
+  for (p = strchr(msg, ':'); p; p = strchr(p + 1, ':')) {
+    char *end, *name, *full, *rp;
+    unsigned long l, k;
+    int i;
+    if (!isdigit((unsigned char)p[1]))
+      continue;
+    l = strtoul(p + 1, &end, 10);
+    if (*end != ':' || !isdigit((unsigned char)end[1]))
+      continue;
+    k = strtoul(end + 1, &end, 10);
+    name = strndup(msg, (size_t)(p - msg));
+    full = name ? (name[0] == '/' ? strdup(name) : join_path(mcwd, name))
+                : NULL;
+    rp = full ? realpath(full, NULL) : NULL;
+    free(name);
+    free(full);
+    for (i = 0; rp && i < c->n; i++) {
+      if (mreal[i] && strcmp(rp, mreal[i]) == 0)
         break;
-      for (j = 0; j < nimp && np < CLOSURE_MAX_FILES; j++) {
-        const char *nm;
-        size_t nl;
-        char *name, *file, *rp;
-        int seen = 0;
-        if (capnp_dyn_requested_import(*dyn, (uint32_t)i, j, &nm, &nl) ||
-            !(name = strndup(nm, nl)))
-          continue;
-        file = memchr(nm, 0, nl) ? NULL
-                                 : import_file(paths[i], name, import_dirs,
-                                               nimports);
-        free(name);
-        if (!file)
-          continue;
-        rp = realpath(file, NULL);
-        for (k = 0; k < np && !seen; k++)
-          seen = rp && real[k] && strcmp(rp, real[k]) == 0;
-        if (seen || !rp) {
-          free(rp);
-          free(file);
-          continue;
+    }
+    free(rp);
+    if (!rp || i >= c->n || l == 0 || l > UINT_MAX || k > UINT_MAX)
+      return -1;
+    *line = (unsigned)l;
+    *col = (unsigned)k;
+    return i;
+  }
+  return -1;
+}
+
+/* The compiler checks every declaration of a file it is given, but an
+ * eval path or root type only loads the nodes it names. So when the
+ * closure does not compile, it compiles from a copy of each file under a
+ * temporary directory. The copies leave out each statement the compiler
+ * reports an error in, until the compile succeeds. An error in the
+ * schema file itself stops it. */
+static int compile_mirror(closure_t *c, const char *schema_path,
+                          const char **import_dirs, int nimports,
+                          capnp_dyn_t **out) {
+  const char *tmp = getenv("TMPDIR");
+  char *mdir = NULL, *cwd = NULL, *mcwd = NULL, *errf = NULL;
+  char *args[CLOSURE_MAX_FILES], *mabs[CLOSURE_MAX_FILES],
+      *mreal[CLOSURE_MAX_FILES], *dirs[MIRROR_DIRS];
+  const char *dirp[MIRROR_DIRS];
+  int i, nargs = 0, ndirs = 0, round, rc = -1;
+  size_t len = 0, cap = 0;
+  memset(mabs, 0, sizeof(mabs));
+  memset(mreal, 0, sizeof(mreal));
+  memset(dirs, 0, sizeof(dirs));
+  if (cmd_append(&mdir, &len, &cap, "%s/capnp-eval-XXXXXX",
+                 tmp && tmp[0] ? tmp : "/tmp") ||
+      !mkdtemp(mdir) || !(cwd = getcwd(NULL, 0)) ||
+      !(mcwd = join_path(mdir, cwd)) || !(errf = join_path(mdir, "err")))
+    goto out;
+  for (i = 0; i < c->n; i++) {
+    if (!(mabs[i] = join_path(mdir, c->real[i])) || make_parents(mabs[i]) ||
+        write_file(mabs[i], c->text[i], c->len[i]) ||
+        !(mreal[i] = realpath(mabs[i], NULL)))
+      goto out;
+  }
+  {
+    char *probe = join_path(mcwd, "x");
+    int bad = !probe || make_parents(probe);
+    free(probe);
+    if (bad)
+      goto out;
+  }
+  for (i = 0; i < c->n; i++) {
+    const char *given = i ? c->path[i] : schema_path;
+    if (c->embed[i])
+      continue;
+    args[nargs] = given[0] == '/' ? join_path(mdir, given) : strdup(given);
+    if (!args[nargs++])
+      goto out;
+  }
+  {
+    const char *sd[STD_DIRS];
+    char *std;
+    int nd = (nimports ? nimports : 1) + STD_DIRS;
+    std_dirs(sd, &std);
+    for (i = 0; i < nd && i < MIRROR_DIRS; i++) {
+      const char *d = i < nimports ? import_dirs[i]
+                      : nimports == 0 && i == 0
+                          ? std
+                          : sd[i - (nimports ? nimports : 1)];
+      char *rd = d ? realpath(d, NULL) : NULL;
+      dirs[i] = !d || (d[0] == '/' && !rd) ? NULL
+                : d[0] != '/'                ? strdup(d)
+                                             : join_path(mdir, rd);
+      free(rd);
+      if (dirs[i]) {
+        char *md =
+            dirs[i][0] == '/' ? strdup(dirs[i]) : join_path(mcwd, dirs[i]);
+        if (md && make_parents(md) == 0)
+          mkdir(md, 0700);
+        free(md);
+        dirp[ndirs++] = dirs[i];
+      }
+    }
+    free(std);
+  }
+  for (round = 0; round < MIRROR_ROUNDS; round++) {
+    FILE *f;
+    char *err, *line, *save = NULL;
+    size_t elen = 0;
+    int dropped = 0, fatal = 0;
+    if (compile_files(args[0], (const char *const *)args + 1, nargs - 1, errf,
+                      mcwd, dirp, ndirs, out) == 0) {
+      rc = capnp_dyn_requested_file(*out, (uint32_t)nargs - 1, &(uint64_t){0},
+                                    &(uint32_t){0}) == 0
+               ? 0
+               : -1;
+      if (rc == 0) {
+        char *src[CLOSURE_MAX_FILES];
+        int ns = 0;
+        for (i = 0; i < c->n; i++) {
+          if (!c->embed[i])
+            src[ns++] = mabs[i];
         }
-        paths[np] = file;
-        real[np++] = rp;
+        rc = load_aliases(*out, src, ns);
       }
-    }
-    if (np == before)
-      break;
-    if (compile_files(schema_path, (const char *const *)paths + 1, np - 1, 1,
-                      import_dirs, nimports, &next) ||
-        capnp_dyn_requested_file(next, (uint32_t)np - 1, &id, &nimp) ||
-        capnp_dyn_requested_file(next, (uint32_t)np, &id, &nimp) == 0) {
-      capnp_dyn_free(next);
-      for (k = before; k < np; k++) {
-        free(paths[k]);
-        free(real[k]);
+      if (rc) {
+        capnp_dyn_free(*out);
+        *out = NULL;
       }
-      np = before;
       break;
     }
+    if (!(f = fopen(errf, "rb")))
+      break;
+    err = read_all(f, &elen);
+    fclose(f);
+    if (!err)
+      break;
+    for (line = strtok_r(err, "\n", &save); line && !fatal;
+         line = strtok_r(NULL, "\n", &save)) {
+      unsigned l = 0, k = 0;
+      int at = error_site(c, mreal, mcwd, line, &l, &k);
+      if (at == 0) {
+        fatal = 1;
+      } else if (at > 0 && blank_decl(c->text[at], c->len[at], l, k) == 0) {
+        dropped = 1;
+      }
+    }
+    free(err);
+    if (fatal || !dropped)
+      break;
+    for (i = 1; i < c->n; i++) {
+      if (write_file(mabs[i], c->text[i], c->len[i]))
+        fatal = 1;
+    }
+    if (fatal)
+      break;
+  }
+out:
+  for (i = 0; i < nargs; i++)
+    free(args[i]);
+  for (i = 0; i < MIRROR_DIRS; i++)
+    free(dirs[i]);
+  for (i = 0; i < c->n; i++) {
+    free(mabs[i]);
+    free(mreal[i]);
+  }
+  if (mdir && mdir[0])
+    nftw(mdir, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
+  free(mdir);
+  free(cwd);
+  free(mcwd);
+  free(errf);
+  return rc;
+}
+
+/* An import reaches nodes the request of the main file leaves out, so
+ * an eval path or root type that goes through an import alias compiles
+ * the main file again with each file it imports, directly or not. When
+ * that compile fails, the request of the main file stays. */
+static int compile_imports(const char *schema_path, const char **import_dirs,
+                           int nimports, capnp_dyn_t **dyn) {
+  closure_t c;
+  char *paths[CLOSURE_MAX_FILES];
+  capnp_dyn_t *next = NULL;
+  int i, n = 0, rc;
+  if (gather_closure(&c, schema_path, import_dirs, nimports)) {
+    free_closure(&c);
+    return -1;
+  }
+  for (i = 0; i < c.n; i++) {
+    if (!c.embed[i])
+      paths[n++] = c.path[i];
+  }
+  if (n > 1 &&
+      compile_files(schema_path, (const char *const *)paths + 1, n - 1,
+                    "/dev/null", NULL, import_dirs, nimports, &next) == 0 &&
+      capnp_dyn_requested_file(next, (uint32_t)n - 1, &(uint64_t){0},
+                               &(uint32_t){0}) == 0) {
     capnp_dyn_free(*dyn);
     *dyn = next;
-    done = np >= CLOSURE_MAX_FILES;
+    rc = load_aliases(*dyn, paths, n);
+  } else {
+    capnp_dyn_free(next);
+    next = NULL;
+    if (n > 1 &&
+        compile_mirror(&c, schema_path, import_dirs, nimports, &next) == 0) {
+      capnp_dyn_free(*dyn);
+      *dyn = next;
+      rc = 0;
+    } else {
+      char *path = (char *)schema_path;
+      rc = load_aliases(*dyn, &path, 1);
+    }
   }
-  if (load_aliases(*dyn, paths, np))
-    rc = -1;
-  for (k = 0; k < np; k++) {
-    free(paths[k]);
-    free(real[k]);
-  }
+  free_closure(&c);
   return rc;
 }
 
