@@ -22,6 +22,11 @@
 #endif
 #include <capnp-janet/capnp_dyn.h>
 
+/* Loads each node as its own SchemaLoader::load call would, so every
+ * node's check can be read. capnp_dyn_init fails on the first. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on);
+
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -231,7 +236,7 @@ static int cmd_alloc(const char *req_path, const char *type, const char *json,
     return 1;
   alloc_reset(at);
   alloc_arm = 1;
-  rc = capnp_dyn_init(&d, req, rn);
+  rc = capnp_dyn_init_copy(&d, req, rn, 1);
   free(req);
   if (rc == CAPNP_OK)
     rc = capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn);
@@ -254,7 +259,7 @@ int main(int argc, char **argv) {
   if (argc == 5 && strcmp(argv[1], "evaljson") == 0) {
     char *json = NULL;
     size_t jn = 0;
-    if (read_file(argv[2], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+    if (read_file(argv[2], &req, &rn) || capnp_dyn_init_copy(&d, req, rn, 1) != CAPNP_OK) {
       fprintf(stderr, "flat-names init\n");
       free(req);
       capnp_dyn_free(d);
@@ -283,7 +288,7 @@ int main(int argc, char **argv) {
     uint8_t *bin = NULL;
     size_t bn = 0;
     const char *err;
-    if (read_file(argv[2], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+    if (read_file(argv[2], &req, &rn) || capnp_dyn_init_copy(&d, req, rn, 1) != CAPNP_OK) {
       fprintf(stderr, "flat-names init\n");
       free(req);
       capnp_dyn_free(d);
@@ -321,7 +326,7 @@ int main(int argc, char **argv) {
   }
   if (argc != 5 && argc != 6)
     return 2;
-  if (read_file(argv[1], &req, &rn) || capnp_dyn_init(&d, req, rn) != CAPNP_OK) {
+  if (read_file(argv[1], &req, &rn) || capnp_dyn_init_copy(&d, req, rn, 1) != CAPNP_OK) {
     fprintf(stderr, "flat-names init\n");
     free(req);
     capnp_dyn_free(d);

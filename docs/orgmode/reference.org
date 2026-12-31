@@ -509,7 +509,11 @@ use 4 bytes. =capnp_load_le64= and =capnp_store_le64= use 8 bytes.
 * Dynamic schema
 
 =capnp_dyn_init= reads a =CodeGeneratorRequest= produced by
-=capnp compile -o-=. Field getters return the logical value, with the
+=capnp compile -o-=. Each node of the request loads as 1.6.1
+=SchemaLoader::load= loads it. A node that 1.6.1 rejects fails the whole
+request with =CAPNP_ERR_SCHEMA=, and =*out= stays =NULL=.
+=capnp_dyn_init_ex= also writes the 1.6.1 exception description.
+Field getters return the logical value, with the
 schema default applied. =capnp_dyn_error= is an empty string after a
 successful decode. A JSON value of the wrong type or out of range names
 the field. Unknown JSON fields are ignored.
@@ -553,6 +557,10 @@ token inside those delimiters counts as 1 more level. A leaf inside 63
 groups decodes. A leaf inside 64 groups is a parse error.
 
 - =capnp_dyn_init= :: =int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len)=.
+- =capnp_dyn_init_ex= :: =int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request, size_t len, char *err, size_t err_len)=.
+  Same as =capnp_dyn_init=. On =CAPNP_ERR_SCHEMA= it writes the 1.6.1
+  exception description to =err=, cut to =err_len= bytes. =err= is
+  empty on success.
 - =capnp_dyn_free= :: =void capnp_dyn_free(capnp_dyn_t *d)=.
 - =capnp_dyn_error= :: =const char *capnp_dyn_error(const capnp_dyn_t *d)=.
 - =capnp_dyn_get_bool= :: =int capnp_dyn_get_bool(const capnp_dyn_t *d, const capnp_ptr_t *s, const char *type_name, const char *field, int *out)=.

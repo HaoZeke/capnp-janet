@@ -8,6 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Loads each node as its own SchemaLoader::load call would, so every
+ * node's check can be read. capnp_dyn_init fails on the first. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on);
+
 static int fails;
 
 static uint8_t *slurp(const char *path, size_t *n) {
@@ -50,7 +55,7 @@ static void *worker(void *arg) {
     size_t n = 0;
     uint8_t *b = slurp(job->path, &n);
     capnp_dyn_t *d = NULL;
-    if (!b || capnp_dyn_init(&d, b, n) != 0) {
+    if (!b || capnp_dyn_init_copy(&d, b, n, 1) != 0) {
       job->rc = 1;
       capnp_dyn_free(d);
       free(b);

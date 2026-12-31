@@ -483,6 +483,23 @@ test(
   args: [meson.project_source_root() / 'test/fixtures/schema-parity'],
 )
 
+test_load_161 = executable(
+  'test_load_161',
+  'test/test_load_161.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+)
+test(
+  'load_161',
+  test_load_161,
+  args: [
+    meson.project_source_root() / 'test/fixtures',
+    meson.project_source_root() / 'test/fixtures/load-161.tsv',
+    meson.project_source_root() / 'test/fixtures/load-161-gaps.tsv',
+  ],
+  timeout: 300,
+)
+
 peak_preload = shared_library(
   'peak_preload',
   'test/peak_preload.c',
@@ -987,6 +1004,13 @@ if bash.found()
       args: [meson.project_source_root() / 'scripts/gen-rpc-restorer-frames.sh', '--check'],
       workdir: meson.project_source_root(),
       timeout: 120,
+    )
+    test(
+      'load_161_oracle',
+      bash,
+      args: [meson.project_source_root() / 'scripts/gen-load-161.sh', '--check'],
+      workdir: meson.project_source_root(),
+      timeout: 300,
     )
   endif
 endif

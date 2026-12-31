@@ -750,20 +750,17 @@ static int cmd_disc(const char *req, const char *mode) {
   }
   capnp_message_free(&m);
   rc = capnp_dyn_init(&d, flat, fl);
-  if (rc != CAPNP_OK) {
-    free(flat);
-    return 1;
-  }
   free(flat);
+  /* Offset 4 ends past one data word, so SchemaLoader::load rejects the
+   * node and the request fails. A discriminant at 0x80000000 must not
+   * wrap the end-bit product, so that request fails too. */
+  if (oob || huge)
+    return rc != CAPNP_ERR_SCHEMA || d != NULL;
+  if (rc != CAPNP_OK)
+    return 1;
   rc = capnp_dyn_decode_json(d, "U", json, strlen(json), &msg, &mn);
   free(msg);
   capnp_dyn_free(d);
-  /* Offset 4 ends past one data word, so the struct is absent and
-   * decode fails. A discriminant at 0x80000000 used to wrap the
-   * uint32 end-bit product and still load. The product is 64-bit,
-   * so that struct is dropped too. */
-  if (oob || huge)
-    return rc == CAPNP_OK;
   return rc != CAPNP_OK;
 }
 

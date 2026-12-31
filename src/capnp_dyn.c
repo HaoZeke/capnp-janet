@@ -1443,6 +1443,18 @@ static int record_gscope(capnp_dyn_t *d, uint64_t group_id, uint64_t parent_id) 
 
 static void free_u64s(void *p) { free(*(uint64_t **)p); }
 
+static void note_group_ref(capnp_dyn_t *d, const dyn_struct_t *st,
+                           uint64_t group_id) {
+  char msg[384];
+  snprintf(msg, sizeof(msg),
+           "no schema node loaded; expected "
+           "loader.isGroupReferenceValid(groupId, nodeId); group "
+           "field's type is not a group scoped to this struct; "
+           "groupId = %llu",
+           (unsigned long long)group_id);
+  note_reject(d, st->name, st->id, msg);
+}
+
 static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_struct_t *st;
   capnp_ptr_t fields, params;
@@ -1687,18 +1699,12 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
             return CAPNP_OK;
           }
           note_unloaded(d, st->name, st->id);
+          note_group_ref(d, st, df->group_id);
           drop_last_struct(d);
           return CAPNP_OK;
         }
         if (!group_ref_ok(d, df->group_id, st->id)) {
-          char msg[384];
-          snprintf(msg, sizeof(msg),
-                   "no schema node loaded; expected "
-                   "loader.isGroupReferenceValid(groupId, nodeId); group "
-                   "field's type is not a group scoped to this struct; "
-                   "groupId = %llu",
-                   (unsigned long long)df->group_id);
-          note_reject(d, st->name, st->id, msg);
+          note_group_ref(d, st, df->group_id);
           free(saw);
           free(saw_disc);
           drop_last_struct(d);
@@ -2204,6 +2210,7 @@ static void fault_text(schema_walk_t *w);
 static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
   return capnp_get_u16(s, off, 0);
 }
+
 
 
 struct brand_sib {
@@ -2770,13 +2777,22 @@ __attribute__((noinline)) static int schema_named(capnp_dyn_t *d, const capnp_pt
   return named;
 }
 
+/* The load exception text. A reject recorded for a later use starts with
+ * the SchemaLoader::get prefix, which load itself does not print. */
+static void load_fail_text(char *out, size_t outn, const char *msg) {
+  static const char pre[] = "no schema node loaded; ";
+  if (strncmp(msg, pre, sizeof(pre) - 1) == 0)
+    msg += sizeof(pre) - 1;
+  snprintf(out, outn, "%s", msg);
+}
+
 __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live, const char *want, char *out,
                         size_t outn) {
   schema_walk_t w;
   /* Per call, on the stack. 512 bytes holds a bounds sentence. */
   char err[512];
   aux_id_t scratch[16];
-  uint32_t i, n;
+  uint32_t i, n, nrej = d->nrejects;
   int rc = 0;
   if (out && outn)
     out[0] = 0;
@@ -2792,12 +2808,24 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
   w.err = err;
   w.errn = sizeof(err);
   n = capnp_list_len(&d->nodes_list);
-  for (i = 0; i < n; i++) {
+  err[0] = 0;
+  for (i = 0;; i++) {
     capnp_ptr_t node;
     uint16_t which, prev = 0;
     uint64_t id;
     uint64_t name_budget;
     int bad = 0, rejected = 0;
+    /* SchemaLoader::load throws on the first node it rejects. A node's
+     * last note is the load text; earlier ones are the text on use. */
+    if (live && out && (err[0] || d->nrejects > nrej)) {
+      load_fail_text(out, outn,
+                     err[0] ? err : d->rejects[d->nrejects - 1].msg);
+      rc = 1;
+      goto done;
+    }
+    if (i >= n)
+      break;
+    nrej = d->nrejects;
     err[0] = 0;
     capnp_amp_clear(&d->msg);
     if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
@@ -2816,6 +2844,10 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
       const char *colon = strrchr(dname, ':');
       note_reject(d, colon ? colon + 1 : dname, id,
                   "group node does not belong to the struct that references it");
+      if (out)
+        snprintf(err, sizeof(err),
+                 "expected loader.isGroupScopeConsistent(node); group node "
+                 "does not belong to the struct that references it");
       continue;
     }
     if (is_ph(d, id) && which != ND_STRUCT) {
@@ -2937,12 +2969,15 @@ done:
 
 /* copy_on is the copy's second charge of a composite list. Zero leaves
  * that charge out, so a body at the traversal limit stays loaded. */
-int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
-                        int copy_on) {
+static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                    int copy_on, int strict, char *err, size_t errn) {
   capnp_dyn_t *d;
   capnp_ptr_t root, nodes;
   uint32_t i;
   int rc;
+  char why[512];
+  if (err && errn)
+    err[0] = 0;
   if (!out || !request)
     return CAPNP_ERR_ARG;
   *out = NULL;
@@ -2963,6 +2998,12 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
    * load error. A null pointer is still a framing error. */
   if (capnp_get_struct_list(&root, 0, &nodes)) {
     note_fault_reject(d, "", ~(uint64_t)0);
+    if (strict) {
+      if (err && errn)
+        load_fail_text(err, errn, d->nrejects ? d->rejects[0].msg : "");
+      capnp_dyn_free(d);
+      return CAPNP_ERR_SCHEMA;
+    }
     memset(&nodes, 0, sizeof(nodes));
     d->nodes_list = nodes;
     clear_load_ids(d);
@@ -2979,10 +3020,12 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
     capnp_dyn_free(d);
     return CAPNP_ERR_ALLOC;
   }
-  rc = walk_schemas(d, 1, NULL, NULL, 0);
+  rc = walk_schemas(d, 1, NULL, strict ? why : NULL, sizeof(why));
   if (rc) {
+    if (rc > 0 && err && errn)
+      snprintf(err, errn, "%s", why);
     capnp_dyn_free(d);
-    return CAPNP_ERR_ALLOC;
+    return rc > 0 ? CAPNP_ERR_SCHEMA : CAPNP_ERR_ALLOC;
   }
   for (i = 0; i < d->nstructs; i++) {
     uint32_t j;
@@ -3026,9 +3069,22 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
   return CAPNP_OK;
 }
 
+/* Each node is loaded as if by its own SchemaLoader::load call whose
+ * exception the caller catches. A rejected node is left out, and a use
+ * of it reports the description. Tests read every node's check this way. */
+int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                        int copy_on) {
+  return dyn_init(out, request, len, copy_on, 0, NULL, 0);
+}
+
 __attribute__((hot)) int capnp_dyn_init(capnp_dyn_t **out, const uint8_t *request,
                                        size_t len) {
-  return capnp_dyn_init_copy(out, request, len, 1);
+  return dyn_init(out, request, len, 1, 1, NULL, 0);
+}
+
+int capnp_dyn_init_ex(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                      char *err, size_t err_len) {
+  return dyn_init(out, request, len, 1, 1, err, err_len);
 }
 
 static void dyn_set_err(capnp_dyn_t *d, const char *msg) {

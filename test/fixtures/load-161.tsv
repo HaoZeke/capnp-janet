@@ -1,0 +1,183 @@
+addressbook_alice_bob.bin	ok
+calculator_add_2_3.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+calculator_mul_add.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+doc-bounds/node-request.bin	ok
+flat-root/request.bin	ok
+rpc-accept.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-bootstrap-named.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-bootstrap-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-finish.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-get-call.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-push-0.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-push-1.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-push-2.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-release.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-cpp14-return.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-introduce.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-named-export-refused.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-provide.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-disconnected.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-hosted.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-oob.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-overloaded.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-schema.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-traversal.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-unimplemented.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-unknown-double.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-unknown-far.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-unterminated.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+rpc-restore-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+schema-parity/ann-dfarvoid.bin	ok
+schema-parity/ann-farvoid.bin	ok
+schema-parity/ann-farzcomp.bin	ok
+schema-parity/ann-nest20.bin	ok
+schema-parity/ann-nest21.bin	ok
+schema-parity/ann-void.bin	ok
+schema-parity/brand-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/brand-depth-32.bin	ok
+schema-parity/brand-fzero.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+schema-parity/brand-oob.bin	err	expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/encode-conform.bin	ok
+schema-parity/encode-conform.req	ok
+schema-parity/encode-kinds-child.bin	ok
+schema-parity/encode-kinds-x2.bin	ok
+schema-parity/g1-disc.bin	err	expected (static_cast<uint64_t>(structNode.getDiscriminantOffset()) + 1) * 16 <= dataSizeInBits [68719476736 <= 64]; union discriminant is out-of-bounds
+schema-parity/g10-offset.bin	err	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 4294967295; dataSizeInBits = 64; pointerCount = 0
+schema-parity/g2-count.bin	err	expected structNode.getDiscriminantCount() != 1 [1 != 1]; union must have at least two members
+schema-parity/g3-dup.bin	err	duplicate name; name = x
+schema-parity/g4-codeorder.bin	err	expected field.getCodeOrder() < sawCodeOrder.size() && !sawCodeOrder[field.getCodeOrder()]; invalid codeOrder
+schema-parity/g5-oob.bin	err	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 100; dataSizeInBits = 64; pointerCount = 0
+schema-parity/g6-enumdup.bin	err	duplicate name; name = cyan
+schema-parity/group-write-bad.bin	err	expected loader.isGroupReferenceValid(groupId, nodeId); group field's type is not a group scoped to this struct; groupId = 10250249108539635267
+schema-parity/group-write-bag.bin	ok
+schema-parity/group-write-bit.bin	ok
+schema-parity/group-write-box.bin	ok
+schema-parity/group-write-boxok.bin	ok
+schema-parity/group-write-deep.bin	ok
+schema-parity/group-write-edge.bin	ok
+schema-parity/group-write-elem.bin	ok
+schema-parity/group-write-empty.bin	ok
+schema-parity/group-write-flat.bin	ok
+schema-parity/group-write-full-json.bin	ok
+schema-parity/group-write-full-text.bin	ok
+schema-parity/group-write-full.bin	ok
+schema-parity/group-write-gap.bin	ok
+schema-parity/group-write-grouped.bin	ok
+schema-parity/group-write-kinds.bin	ok
+schema-parity/group-write-late.bin	err	expected loader.isGroupScopeConsistent(node); group node does not belong to the struct that references it
+schema-parity/group-write-long.req	ok
+schema-parity/group-write-outer-g1.bin	ok
+schema-parity/group-write-outer-g2.bin	ok
+schema-parity/group-write-outer-mid.bin	ok
+schema-parity/group-write-pad.bin	ok
+schema-parity/group-write-plain.bin	ok
+schema-parity/group-write-ptr2.bin	ok
+schema-parity/group-write-row.bin	ok
+schema-parity/group-write-scope.bin	err	expected loader.isGroupScopeConsistent(node); group node does not belong to the struct that references it
+schema-parity/group-write-tail.bin	ok
+schema-parity/group-write-union.bin	ok
+schema-parity/group-write-wide.bin	ok
+schema-parity/group-write-y.bin	ok
+schema-parity/group-write-zd.bin	ok
+schema-parity/kind-ann.bin	ok
+schema-parity/kind-const.bin	ok
+schema-parity/kind-fields.bin	ok
+schema-parity/kind-methods.bin	ok
+schema-parity/kind-nodes.bin	ok
+schema-parity/kind-params.bin	ok
+schema-parity/kind-scopes.bin	ok
+schema-parity/schema-loader-probe.bin	err	expected node.which() == expectedKind [1 == 3]; expected a different kind of node for this ID; id = 12289; (uint)expectedKind = 3; (uint)node.which() = 1; node.getDisplayName() = probe.capnp:NotIface
+schema-parity/scope-d0-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/scope-d1-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/scope-d1-far0.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+schema-parity/scope-d1-farbit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/scope-d1-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/scope-dfar-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/scope-far-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/scope-inh-farvoid8388577.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/scope-inh-void8388577.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/scope-inh-zcomp8388577.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/scope-inherit-far.bin	err	expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/scope-inherit-oob.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/scope-sameid-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/struct-reject.bin	err	expected structNode.getDiscriminantCount() <= fields.size() [3 <= 2]; struct can't have more union fields than total fields
+schema-parity/super-a.bin	err	expected value.which() == expectedValueType [0 == 8]; Value did not match type.; (uint)value.which() = 0; (uint)expectedValueType = 8
+schema-parity/super-ann.bin	err	expected node.which() == expectedKind [5 == 3]; expected a different kind of node for this ID; id = 400; (uint)expectedKind = 3; (uint)node.which() = 5; node.getDisplayName() = probe.capnp:AnnN
+schema-parity/super-b.bin	err	expected node.which() == replacement.which() [3 == 1]; kind of declaration changed
+schema-parity/super-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/super-blat.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+schema-parity/super-br.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 500; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = probe.capnp:OkEnum
+schema-parity/super-c.bin	err	expected node.which() == expectedKind [1 == 3]; expected a different kind of node for this ID; id = 12289; (uint)expectedKind = 3; (uint)node.which() = 1; node.getDisplayName() = probe.capnp:NotIface
+schema-parity/super-c1.bin	ok
+schema-parity/super-cb.bin	ok
+schema-parity/super-d.bin	ok
+schema-parity/super-dfar.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-dfarvoid8388593.bin	ok
+schema-parity/super-dfarvoid8388594.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-dfarvoid8388595.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-dfarvoid8388596.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-dfarvoid8388597.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-dfarvoid8388598.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-dfarzcomp8388583.bin	ok
+schema-parity/super-e.bin	err	expected method.getCodeOrder() < methods.size() && !sawCodeOrder[method.getCodeOrder()]; invalid codeOrder
+schema-parity/super-en.bin	err	expected enumerant.getCodeOrder() < enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; invalid codeOrder; enumerant.getName() = b
+schema-parity/super-es.bin	err	expected node.which() == expectedKind [2 == 3]; expected a different kind of node for this ID; id = 12289; (uint)expectedKind = 3; (uint)node.which() = 2; node.getDisplayName() = probe.capnp:OkEnum
+schema-parity/super-f.bin	err	expected node.which() == expectedKind [0 == 3]; expected a different kind of node for this ID; id = 400; (uint)expectedKind = 3; (uint)node.which() = 0; node.getDisplayName() = probe.capnp:FileN
+schema-parity/super-far.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-farvoid8388594.bin	ok
+schema-parity/super-farvoid8388595.bin	ok
+schema-parity/super-farvoid8388596.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-farvoid8388597.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-farvoid8388598.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-farzcomp8388584.bin	ok
+schema-parity/super-fmiss.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+schema-parity/super-fzero.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+schema-parity/super-ib.bin	err	expected value.which() == expectedValueType [0 == 8]; Value did not match type.; (uint)value.which() = 0; (uint)expectedValueType = 8
+schema-parity/super-inact-far.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+schema-parity/super-inact-oob.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-k.bin	err	expected node.which() == expectedKind [4 == 3]; expected a different kind of node for this ID; id = 400; (uint)expectedKind = 3; (uint)node.which() = 4; node.getDisplayName() = probe.capnp:ConstN
+schema-parity/super-loob.bin	err	expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-ms.bin	err	expected node.which() == expectedKind [1 == 3]; expected a different kind of node for this ID; id = 50; (uint)expectedKind = 3; (uint)node.which() = 1; node.getDisplayName() = probe.capnp:Real
+schema-parity/super-n.bin	err	expected node.getIsGeneric(); if parameter list is non-empty, isGeneric must be true
+schema-parity/super-n1025.bin	ok
+schema-parity/super-p.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-pad1.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-parity/super-pad8.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-parity/super-padvoid8388582.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-padvoid8388583.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-t.bin	err	expected actualSize <= wordCount [4 <= 2]; Struct list pointer's elements overran size. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-u.bin	err	expected node.which() == expectedKind [7 == 3]; expected a different kind of node for this ID; id = 400; (uint)expectedKind = 3; (uint)node.which() = 7; node.getDisplayName() = probe.capnp:UnkN
+schema-parity/super-v2.bin	err	expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/super-void4200000.bin	ok
+schema-parity/super-void8388575.bin	ok
+schema-parity/super-void8388576.bin	ok
+schema-parity/super-void8388594.bin	ok
+schema-parity/super-void8388597.bin	ok
+schema-parity/super-void8388598.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/super-w8.bin	err	expected node.which() == expectedKind [1 == 3]; expected a different kind of node for this ID; id = 12289; (uint)expectedKind = 3; (uint)node.which() = 1; node.getDisplayName() = probe.capnp:NotIface
+schema-parity/super-zcomp8388584.bin	ok
+schema-parity/super-zcomp8388585.bin	ok
+schema-parity/super-zcomp8388597.bin	err	Exceeded message traversal limit.  See capnp::ReaderOptions.
+schema-parity/synth-dfar-past.bin	ok
+schema-parity/validate-probe.bin	err	expected ordinal.getExplicit() >= nextOrdinal [1 >= 3]; fields were not ordered by ordinal
+verify161/disc-wrap.bin	err	expected (static_cast<uint64_t>(structNode.getDiscriminantOffset()) + 1) * 16 <= dataSizeInBits [34359738384 <= 64]; union discriminant is out-of-bounds
+verify161/flat-brand.bin	ok
+verify161/flat-chain.bin	ok
+verify161/flat-cycle.bin	ok
+verify161/flat-more.bin	ok
+verify161/flat-names.bin	ok
+verify161/flat-union-chain.bin	ok
+verify161/flat-union-hold.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+verify161/flat-union-pair.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+verify161/group-mis-group.bin	err	expected loader.isGroupReferenceValid(groupId, nodeId); group field's type is not a group scoped to this struct; groupId = 11
+verify161/group-mis-outer.bin	err	expected loader.isGroupScopeConsistent(node); group node does not belong to the struct that references it
+verify161/group-nest.bin	ok
+verify161/json-value-field.bin	ok
+verify161/json-value-flat.bin	ok
+verify161/json-value-list.bin	ok
+verify161/list-chain.bin	ok
+verify161/nest.bin	ok
+verify161/offset-ok.bin	ok
+verify161/offset-wrap.bin	err	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 67108863; dataSizeInBits = 64; pointerCount = 0
+verify161/union-chain.bin	ok
+verify161/void-max.bin	ok

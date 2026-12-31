@@ -4,9 +4,10 @@
 This table compares the library with Cap'n Proto 1.6.1.
 Nesting limits and the text lexer follow it.
 Schema load walks types and brands as a 1.6.1 =SchemaLoader= does over a request read with no nesting limit.
-A field default or an annotation value nested 59 levels deep in the schema source still fails to load.
+A field default or an annotation value nested 59 levels deep in the schema source fails the whole schema load.
 So does a struct constant nested 60 levels deep.
 The error is =nestingLimit > 0=, and 1.6.1 loads all 3.
+=test/fixtures/load-161-gaps.tsv= pins 1 crafted request of this kind.
 A pair fan-out of 17 or 18 generic levels stops at the 8 Mi word traversal limit of the request reader, and 1.6.1 =capnp convert= loads it.
 The Groups row names the byte counts that changed from 1.4.0 to 1.6.1.
 "Supported" means
@@ -25,7 +26,7 @@ RPC: https://capnproto.org/rpc
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check. A struct, enum or interface node that fails a SchemaLoader check is left out, and decoding that type, or a type that uses it, reports the 1.6.1 exception description after "no schema node loaded; " | =wire=, =codegen=, =verify_161=, =schema_parity= |
+| Structs and ordinals | supported | Readers and builders. Generated offsets too. Schema load rejects a field or discriminant offset that wraps a 32-bit size check. A request with a node that fails a SchemaLoader check fails to load as a whole with =CAPNP_ERR_SCHEMA=, and =capnp_dyn_init_ex= returns the 1.6.1 exception description. | =wire=, =codegen=, =verify_161=, =schema_parity=, =load_161= |
 | Bool, integers, floats | supported | Every width, including =Int64= and =UInt64= past =2^53= | =codegen=, =lists= |
 | Enums | supported | Generated getter stores the enumerant ordinal | =codegen= (=schema/codegen-features.capnp= =Tone=) |
 | Text and Data | supported | NUL rule, interior NUL in list text, raw Data | =list_text=, =codegen= |
@@ -34,9 +35,9 @@ RPC: https://capnproto.org/rpc
 | Groups | supported | Inline fields, init clears the group's pointers. A group must be scoped to the struct that references it. 34 Hold JSON rows for a nested group follow Cap'n Proto 1.6.1 and are larger than the Cap'n Proto 1.4.0 bytes. Kind 2 is 176 bytes and kind 3 is 80 bytes. Cap'n Proto 1.4.0 writes 112 bytes and 48 bytes for those rows | =generated_builder_smoke.janet= via =codegen=, =schema_group_write= |
 | Nested types and imports | supported | 1 output module per requested file. An import is used and not re-emitted | =test/test_codegen.sh= |
 | Generics | partial | Brands the official compiler writes, with typed accessors for concrete parameters. A =Wrap(T)= chain loads at depth 128, 200, 512, 1000 and 20000, flattened or plain, as in 1.6.1, also in a superclass, method, const and annotation type. A type or brand is walked to 1 level per distinct pointer word of the request, at least 512, so a Data or Text body adds no depth or work. A cyclic brand fails to load with =nestingLimit > 0=, where 1.6.1 with no nesting limit overflows its stack. A pair fan-out of 17 or 18 levels reads past the 8 Mi word traversal limit of the request reader and fails with that error, and 1.6.1 =capnp convert= loads it. 1.6.1 =capnp convert= from source overflows an 8 MiB stack at a flattened chain of 1382, and a 1.6.1 =SchemaLoader= copying a request overflows it at 3232 in =copyPointer= | =test/test_flat_names.sh=, =schema_parity=, =test/test_codegen.sh= on =schema/generic.capnp=, =scripts/probe-flat-wrap-chain.cc= |
-| Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form | =eval=, =generated_consts.janet= via =codegen= |
-| Field defaults | supported | Data fields store the exclusive-or of the value and the default. Text pointer defaults are covered. Data pointer defaults and struct pointer defaults are covered | =codegen=, =schema/defaults.capnp= in =test/test_codegen.sh= |
-| Annotations | partial | The plugin records annotation values. JSON-name annotations apply on convert and are ignored by =capnp-eval= JSON | =test/test_codegen.sh=, =eval= |
+| Constants | partial | Scalar constants and text constants match =capnp eval=. Struct constants and list constants match it too. A pointer constant the plugin cannot re-encode is emitted as an error form. A struct constant nested 60 levels deep fails the whole schema load, where 1.6.1 loads it | =eval=, =generated_consts.janet= via =codegen= |
+| Field defaults | partial | Data fields store the exclusive-or of the value and the default. Text pointer defaults are covered. Data pointer defaults and struct pointer defaults are covered. A struct default nested 59 levels deep fails the whole schema load, where 1.6.1 loads it | =codegen=, =schema/defaults.capnp= in =test/test_codegen.sh= |
+| Annotations | partial | The plugin records annotation values. JSON-name annotations apply on convert and are ignored by =capnp-eval= JSON. An annotation value nested 59 levels deep fails the whole schema load, where 1.6.1 loads it | =test/test_codegen.sh=, =eval= |
 | AnyPointer | supported | =capnp/getp= and the generated getter | =codegen= |
 | Interfaces | partial | The plugin emits the id and the superclass ids. It emits the ordinal and the param and result sizes. Calls go through the vat. The method table has no stream flag | =generated_iface.janet= via =codegen=, =rpc_interop_cpp= |
 

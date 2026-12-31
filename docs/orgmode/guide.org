@@ -202,6 +202,8 @@ Specification: https://capnproto.org/encoding#canonicalization
 
 =capnp_dyn_init= loads a =CodeGeneratorRequest=. You produce 1 with
 =capnp compile -o- schema.capnp=. The library reads that request.
+A request that Cap'n Proto 1.6.1 =SchemaLoader= rejects fails with
+=CAPNP_ERR_SCHEMA=. =capnp_dyn_init_ex= gives the reason.
 The official compiler parses =.capnp= source. Imports, generics, and annotations are whatever that compiler
 wrote.
 

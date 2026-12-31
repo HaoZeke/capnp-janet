@@ -1,6 +1,8 @@
 #include <capnp-janet/capnp_dyn.h>
 
-/* Zero leaves out the copy's second charge of a composite list. */
+/* Loads each node as its own SchemaLoader::load call would, so every
+ * node's check can be read. capnp_dyn_init fails on the first. Zero
+ * copy_on leaves out the copy's second charge of a composite list. */
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on);
 #include <capnp-janet/capnp_pointer.h>
@@ -72,7 +74,7 @@ static int load_dyn(const char *path, capnp_dyn_t **out) {
   *out = NULL;
   if (read_file(path, &buf, &n))
     return -1;
-  rc = capnp_dyn_init(out, buf, n);
+  rc = capnp_dyn_init_copy(out, buf, n, 1);
   free(buf);
   return rc;
 }
@@ -767,7 +769,7 @@ static int patch_void(uint8_t *b, size_t n, uint32_t from, uint32_t to) {
 
 static int load_buf(const uint8_t *buf, size_t n, capnp_dyn_t **out) {
   *out = NULL;
-  return capnp_dyn_init(out, buf, n);
+  return capnp_dyn_init_copy(out, buf, n, 1);
 }
 
 static int load_buf_copy(const uint8_t *buf, size_t n, capnp_dyn_t **out,
@@ -980,7 +982,7 @@ static int load_rss(const char *path, int *stack, int *anon) {
     capnp_dyn_t *d = NULL;
     int len;
     close(fd[0]);
-    if (read_file(path, &b, &bn) != 0 || capnp_dyn_init(&d, b, bn) != 0)
+    if (read_file(path, &b, &bn) != 0 || capnp_dyn_init_copy(&d, b, bn, 1) != 0)
       _exit(2);
     len = snprintf(buf, sizeof(buf), "%d %d\n",
                    proc_kb("/proc/self/smaps", "[stack]", "Rss:"),
