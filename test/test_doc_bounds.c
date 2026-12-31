@@ -181,7 +181,20 @@ static void expect_zero_tail(const char *label, capnp_segment_t *segs,
   free(out);
 }
 
-static void root_void(uint32_t n, int want, const uint8_t *bytes, size_t nbytes) {
+/* A list root. AnyStruct::canonicalize throws a schema mismatch, which
+ * is CAPNP_ERR_KIND, before any traversal limit. test_list_depth has the
+ * setRoot copies of these roots. */
+static void expect_root_kind(const char *label, capnp_segment_t *segs,
+                             uint32_t n) {
+  uint8_t *out = NULL;
+  size_t len = 0;
+  int rc = canon_limit(segs, n, 8388608ull, &out, &len);
+  if (rc != CAPNP_ERR_KIND || out != NULL)
+    CHECK(0, label);
+  free(out);
+}
+
+static void root_void(uint32_t n) {
   uint8_t seg[8];
   capnp_segment_t s;
   char label[64];
@@ -189,11 +202,10 @@ static void root_void(uint32_t n, int want, const uint8_t *bytes, size_t nbytes)
   s.data = seg;
   s.words = 1;
   snprintf(label, sizeof label, "root void %u", n);
-  expect_lim(label, &s, 1, 8388608ull, want, bytes, nbytes);
+  expect_root_kind(label, &s, 1);
 }
 
-static void root_zcomp(uint32_t n, int want, const uint8_t *bytes,
-                      size_t nbytes) {
+static void root_zcomp(uint32_t n) {
   uint8_t seg[16];
   capnp_segment_t s;
   char label[64];
@@ -203,7 +215,7 @@ static void root_zcomp(uint32_t n, int want, const uint8_t *bytes,
   s.data = seg;
   s.words = 2;
   snprintf(label, sizeof label, "root composite %u", n);
-  expect_lim(label, &s, 1, 8388608ull, want, bytes, nbytes);
+  expect_root_kind(label, &s, 1);
 }
 
 static void near_void(uint32_t n, int want, const uint8_t *bytes, size_t nbytes) {
@@ -308,11 +320,6 @@ static void dfar_void(uint32_t n, int want, const uint8_t *bytes, size_t nbytes)
 }
 
 static void test_canon(void) {
-  static const uint8_t root_void_ok[8] = {0x01, 0x00, 0x00, 0x00,
-                                         0xf0, 0xff, 0xff, 0x03};
-  static const uint8_t root_z_ok[16] = {0x01, 0x00, 0x00, 0x00, 0x07, 0x00,
-                                       0x00, 0x00, 0xf4, 0xff, 0xff, 0x01,
-                                       0x00, 0x00, 0x00, 0x00};
   static const uint8_t near_void_ok[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                           0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
                                           0xe8, 0xff, 0xff, 0x03};
@@ -328,10 +335,10 @@ static void test_canon(void) {
   static const uint8_t dfar_8388602[16] = {
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
       0x01, 0x00, 0x00, 0x00, 0xd0, 0xff, 0xff, 0x03};
-  root_void(8388606u, CAPNP_OK, root_void_ok, sizeof root_void_ok);
-  root_void(8388607u, CAPNP_ERR_TRAVERSAL, NULL, 0);
-  root_zcomp(8388605u, CAPNP_OK, root_z_ok, sizeof root_z_ok);
-  root_zcomp(8388606u, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  root_void(8388606u);
+  root_void(8388607u);
+  root_zcomp(8388605u);
+  root_zcomp(8388606u);
   near_void(8388605u, CAPNP_OK, near_void_ok, sizeof near_void_ok);
   near_void(8388606u, CAPNP_OK, near_void_8388606, sizeof near_void_8388606);
   near_void(8388607u, CAPNP_ERR_TRAVERSAL, NULL, 0);

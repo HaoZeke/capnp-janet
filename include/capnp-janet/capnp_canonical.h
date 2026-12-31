@@ -13,7 +13,8 @@
  * truncated, zero-sized structs use offset -1.
  *
  * Output matches `capnp convert binary:canonical`: raw segment bytes with
- * no stream framing table.
+ * no stream framing table. The root is read as getRoot<AnyStruct>(), so a
+ * list or capability root returns CAPNP_ERR_KIND.
  */
 CAPNP_JANET_EXPORT int capnp_canonicalize(const capnp_message_t *m, uint8_t **out, size_t *out_len);
 

@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Cap'n Proto 1.6.1 nesting on the list shapes in test/test_list_depth.c.
  * scripts/gen-list-depth.sh generates the table from this file. Columns are
- * AnyStruct::canonicalize (setRoot of an AnyPointer when the root is not
- * a struct), setRoot of that struct, setRoot of the root AnyPointer, and
+ * AnyStruct::canonicalize, setRoot of that struct (setRoot of the root
+ * AnyPointer when the root is not a struct), and
  * the element read. A bit list element is getStructElement. The data
  * pointer is byte index/8 and the section is one bit, so field 0 is the
  * low bit of that byte. stdout is `row`, `brow`, `srow`, `nrow`, and
@@ -483,7 +483,7 @@ struct Shape {
   const char* name;
   Msg msg;
   Getter get;
-  int struct_root; /* 1: canon is AnyStruct::canonicalize */
+  int struct_root; /* 1: copy is setRoot of the root struct */
 };
 
 static std::vector<uint64_t> bit_words(uint32_t count, uint64_t p0) {
@@ -1154,7 +1154,7 @@ int main() {
    * check. A double-far content segment throws expected newSegment !=
    * nullptr after that bounds check and before the pad kind check.
    * classify() maps both texts to 2 (CAPNP_ERR_KIND). struct_root
-   * stays 0 so the canon column is AnyPointer setRoot. */
+   * stays 0 so the copy column is AnyPointer setRoot. */
   {
     const uint64_t far = 0x0000000100000006ull;
     const uint64_t land = 0x0000000200000002ull;
@@ -1215,8 +1215,8 @@ int main() {
 
   for (auto& s : shapes) {
     for (int d = 0; d <= 6; d++) {
-      int canon = s.struct_root ? canon_struct(s.msg, d) : copy_anyptr(s.msg, d);
-      int copy = s.struct_root ? copy_struct(s.msg, d) : canon;
+      int canon = canon_struct(s.msg, d);
+      int copy = s.struct_root ? copy_struct(s.msg, d) : copy_anyptr(s.msg, d);
       int g = attempt([&] {
         auto v = view_of(s.msg);
         capnp::SegmentArrayMessageReader r(segs_of(v), opts_for(d));

@@ -164,6 +164,11 @@ CAPNP_JANET_HIDDEN int capnp_canonicalize_recover(const capnp_ptr_t *root,
                                                   uint8_t **out,
                                                   size_t *out_len, int *soft);
 
+/* getRoot<AnyStruct>: capnp_root for a struct or null root. Any other
+ * root returns CAPNP_ERR_KIND once its far pointers resolve. A non-null
+ * root at depth_limit 0 returns CAPNP_ERR_DEPTH before those. */
+CAPNP_JANET_HIDDEN int capnp_root_struct(capnp_message_t *m, capnp_ptr_t *out);
+
 /* Segment bytes of one pointer, with no segment table. keep_size 0
  * trims like canonicalize. keep_size 1 keeps each struct's full size,
  * which is the copy capnp_message_set_root_flat makes of a root. */
@@ -298,8 +303,7 @@ CAPNP_JANET_HIDDEN int capnp_struct_pads_boost(const capnp_ptr_t *node,
  * trailing zero data word. Far landing pads are charged and are not
  * part of that count, so they stay spent. A void list and a zero-size
  * composite are not amplified here. copyPointer does that on the copy.
- * A failure leaves every charge spent and skips the unread. A list
- * root is not passed here. */
+ * A failure leaves every charge spent and skips the unread. */
 CAPNP_JANET_HIDDEN int capnp_canon_account(const capnp_ptr_t *node);
 
 #endif

@@ -977,10 +977,10 @@ static int pointer_value_bytes(const capnp_ptr_t *value, uint8_t **canon,
                                size_t *clen) {
   capnp_ptr_t child;
   capnp_builder_t b;
-  capnp_bptr_t root;
+  capnp_bptr_t root, body, slot;
   capnp_message_t msg = {0};
-  uint8_t *flat = NULL;
-  size_t flen = 0;
+  uint8_t *flat = NULL, *raw = NULL, *buf;
+  size_t flen = 0, rlen = 0;
   uint16_t which;
   int rc;
   which = capnp_get_u16(value, 0, 0xffff);
@@ -988,8 +988,13 @@ static int pointer_value_bytes(const capnp_ptr_t *value, uint8_t **canon,
     return 0;
   if (capnp_getp(value, 0, &child) != CAPNP_OK || child.kind == CAPNP_PK_NULL)
     return 0;
+  /* Canonical form is defined for a struct root, so the value goes in
+   * the 1 pointer of an otherwise empty struct. */
   capnp_builder_init(&b);
-  if (capnp_builder_root(&b, &root) || capnp_builder_copy_ptr(&root, &child)) {
+  if (capnp_builder_root(&b, &root) ||
+      capnp_builder_struct(&root, 0, 1, &body) ||
+      capnp_builder_slot(&body, 0, 0, &slot) ||
+      capnp_builder_copy_ptr(&slot, &child)) {
     capnp_builder_free(&b);
     return -1;
   }
@@ -1004,13 +1009,26 @@ static int pointer_value_bytes(const capnp_ptr_t *value, uint8_t **canon,
     return -1;
   }
   free(flat);
-  rc = capnp_canonicalize_framed(&msg, canon, clen);
+  rc = capnp_canonicalize(&msg, &raw, &rlen);
   capnp_message_free(&msg);
-  if (rc != CAPNP_OK) {
-    free(*canon);
-    *canon = NULL;
+  if (rc != CAPNP_OK || rlen < 2 * CAPNP_WORD_BYTES) {
+    free(raw);
     return -1;
   }
+  /* Word 0 points at the wrapper body, whose only word is the value's
+   * pointer. Dropping word 0 leaves that pointer as the root, and its
+   * offset still reaches the same target. */
+  buf = (uint8_t *)malloc(rlen);
+  if (!buf) {
+    free(raw);
+    return -1;
+  }
+  capnp_store_le32(buf, 0);
+  capnp_store_le32(buf + 4, (uint32_t)(rlen / CAPNP_WORD_BYTES - 1u));
+  memcpy(buf + 8, raw + CAPNP_WORD_BYTES, rlen - CAPNP_WORD_BYTES);
+  free(raw);
+  *canon = buf;
+  *clen = rlen;
   return 1;
 }
 

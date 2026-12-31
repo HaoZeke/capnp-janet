@@ -1528,6 +1528,26 @@ int capnp_root(capnp_message_t *m, capnp_ptr_t *out) {
   return resolve_ptr(m, 0, 0, depth, out);
 }
 
+int capnp_root_struct(capnp_message_t *m, capnp_ptr_t *out) {
+  if (!m || !out || m->nsegs == 0)
+    return CAPNP_ERR_ARG;
+  if (bounds_word(m, 0, 0))
+    return CAPNP_ERR_BOUNDS;
+  if (charge(m, 2))
+    return CAPNP_ERR_TRAVERSAL;
+  if (read_word(m, 0, 0) == 0) {
+    fill_obj(out, m, 0, 0, CAPNP_PK_STRUCT, m->depth_limit - 1);
+    return CAPNP_OK;
+  }
+  /* readStructPointer checks nestingLimit before followFars, and the
+   * pointer kind before the body bounds. */
+  if (m->depth_limit < 1) {
+    fault_set(m, CAPNP_FAULT_DEPTH, 0, 0, 0);
+    return CAPNP_ERR_DEPTH;
+  }
+  return resolve_ptr_ex(m, 0, 0, m->depth_limit, out, CAPNP_WK_STRUCT, -1);
+}
+
 capnp_message_t capnp_poison_msg;
 _Thread_local int capnp_poison_read;
 

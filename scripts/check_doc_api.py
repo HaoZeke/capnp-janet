@@ -246,21 +246,11 @@ REQUIRED = (
     ("docs/orgmode/parity.org", "344 elements"),
     ("docs/orgmode/parity.org", "Length 46"),
     ("docs/orgmode/parity.org", "traversal_left"),
+    ("docs/orgmode/parity.org", "| =List(Void)= | 8388606 | =CAPNP_ERR_KIND= | =01000000f0ffff03= | writes those bytes |"),
+    ("docs/orgmode/parity.org", "| zero-size composite | 8388605 | =CAPNP_ERR_KIND= | =0100000007000000f4ffff0100000000= | writes those bytes |"),
     (
         "docs/orgmode/parity.org",
-        "The bytes are =01000000f0ffff03=. C++ 1.6.1 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes.",
-    ),
-    (
-        "docs/orgmode/parity.org",
-        "A root =List(Void)= of length 8388607 returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=. =AnyStruct::canonicalize= throws that schema mismatch.",
-    ),
-    (
-        "docs/orgmode/parity.org",
-        "The bytes are =0100000007000000f4ffff0100000000=. =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes.",
-    ),
-    (
-        "docs/orgmode/parity.org",
-        "A root zero-size composite of 8388606 elements returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=.",
+        "A root =List(Void)= of length 8388606 returns =CAPNP_ERR_KIND= from =capnp_canonicalize=. =AnyStruct::canonicalize= throws that schema mismatch.",
     ),
     ("docs/orgmode/parity.org", "pointerwas expected"),
     ("docs/orgmode/parity.org", "MessageReader::isCanonical"),

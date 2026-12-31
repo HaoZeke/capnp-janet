@@ -2,9 +2,9 @@
 /*
  * Nesting against Cap'n Proto 1.6.1. scripts/gen-list-depth.sh prints
  * the rows, and test/list_depth_oracle.inc is that output. canonicalize
- * is AnyStruct::canonicalize for a struct root and setRoot of an
- * AnyPointer for a list root. copy is capnp_message_set_root_flat.
- * get is the read named in each shape.
+ * is getRoot<AnyStruct>().canonicalize, which rejects a list root. copy
+ * is capnp_message_set_root_flat, setRoot of an AnyPointer for a list
+ * root. get is the read named in each shape.
  *
  * A list root of every element size fails canonicalize and set_root_flat
  * at depth_limit 0. getRoot of Text or Data still succeeds there.
@@ -19,9 +19,10 @@
  * dfar_pad_byte, dfar_pad_struct, and dfar_pad_comp are double-far
  * roots whose landing word is null. The tag is a one-byte list, a
  * struct, or a composite list. followFars requires that landing word
- * to be a far pointer before the nesting check, so capnp_root,
- * canonicalize, the framed form, and set_root_flat return
- * CAPNP_ERR_KIND at every depth_limit.
+ * to be a far pointer before the nesting check, so capnp_root and
+ * set_root_flat return CAPNP_ERR_KIND at every depth_limit.
+ * getRoot<AnyStruct> checks nesting before followFars, so canonicalize
+ * and the framed form return CAPNP_ERR_DEPTH at depth_limit 0.
  *
  * dfar_zbody, dfar_zbody0, dfar_pad_zseg, dfar_pad_zlist, far_missing,
  * far_empty, dfar_past, and dfar_pad_past name a segment that is
@@ -451,6 +452,16 @@ static int root_of(const struct shape *s, int depth) {
   return rc;
 }
 
+static int root_is_list(const struct shape *s, int depth) {
+  capnp_message_t m;
+  capnp_ptr_t root;
+  int yes;
+  open_msg(s, depth, &m);
+  yes = capnp_root(&m, &root) == CAPNP_OK && root.kind == CAPNP_PK_LIST;
+  capnp_message_free(&m);
+  return yes;
+}
+
 static int framed_of(const struct shape *s, int depth) {
   capnp_message_t m;
   uint8_t *out = NULL;
@@ -801,7 +812,8 @@ static const struct shape *find_shape(const char *name);
 
 /* Unknown segment. tryGetSegment returns nullptr for a missing id and
  * for a zero-word segment. The 1.6.1 text classifies as CAPNP_ERR_KIND
- * at every depth. */
+ * at every depth. getRoot<AnyStruct> checks nesting before followFars,
+ * so the canonical copy at depth_limit 0 returns CAPNP_ERR_DEPTH. */
 static void test_far_seg(void) {
   static const char *names[] = {
       "dfar_zbody",    "dfar_zbody0", "dfar_pad_zseg", "dfar_pad_zlist",
@@ -816,21 +828,23 @@ static void test_far_seg(void) {
       continue;
     for (d = 0; d <= 6; d++)
       for (k = 0; k < 3; k++) {
+        int want = d == 0 && k == 0 ? CAPNP_ERR_DEPTH : CAPNP_ERR_KIND;
         snprintf(msg, sizeof msg, "%s depth %d col %d", names[i], d, k);
-        CHECK(oracle_col(names[i], d, k) == CAPNP_ERR_KIND, msg);
+        CHECK(oracle_col(names[i], d, k) == want, msg);
       }
     for (d = 0; d <= 1; d++) {
       uint8_t *out = NULL;
       size_t n = 0;
       int got;
+      int want = d == 0 ? CAPNP_ERR_DEPTH : CAPNP_ERR_KIND;
       snprintf(msg, sizeof msg, "%s depth %d canon", names[i], d);
       got = canon_of(s, d, &out, &n);
       free(out);
-      CHECK(got == CAPNP_ERR_KIND, msg);
+      CHECK(got == want, msg);
       snprintf(msg, sizeof msg, "%s depth %d flat", names[i], d);
       CHECK(copy_of(s, d) == CAPNP_ERR_KIND, msg);
       snprintf(msg, sizeof msg, "%s depth %d framed", names[i], d);
-      CHECK(framed_of(s, d) == CAPNP_ERR_KIND, msg);
+      CHECK(framed_of(s, d) == want, msg);
       snprintf(msg, sizeof msg, "%s depth %d root", names[i], d);
       CHECK(root_of(s, d) == CAPNP_ERR_KIND, msg);
     }
@@ -843,21 +857,23 @@ static void test_far_seg(void) {
     CHECK(s->nseg == 2 && s->nwords[1] == 1, "one-word landing pad");
     for (d = 0; d <= 6; d++)
       for (k = 0; k < 3; k++) {
+        int want = d == 0 && k == 0 ? CAPNP_ERR_DEPTH : CAPNP_ERR_BOUNDS;
         snprintf(msg, sizeof msg, "dfar_pad_short depth %d col %d", d, k);
-        CHECK(oracle_col("dfar_pad_short", d, k) == CAPNP_ERR_BOUNDS, msg);
+        CHECK(oracle_col("dfar_pad_short", d, k) == want, msg);
       }
     for (d = 0; d <= 1; d++) {
       uint8_t *out = NULL;
       size_t n = 0;
       int got;
+      int want = d == 0 ? CAPNP_ERR_DEPTH : CAPNP_ERR_BOUNDS;
       got = canon_of(s, d, &out, &n);
       free(out);
       snprintf(msg, sizeof msg, "dfar_pad_short depth %d canon", d);
-      CHECK(got == CAPNP_ERR_BOUNDS, msg);
+      CHECK(got == want, msg);
       snprintf(msg, sizeof msg, "dfar_pad_short depth %d flat", d);
       CHECK(copy_of(s, d) == CAPNP_ERR_BOUNDS, msg);
       snprintf(msg, sizeof msg, "dfar_pad_short depth %d framed", d);
-      CHECK(framed_of(s, d) == CAPNP_ERR_BOUNDS, msg);
+      CHECK(framed_of(s, d) == want, msg);
       snprintf(msg, sizeof msg, "dfar_pad_short depth %d root", d);
       CHECK(root_of(s, d) == CAPNP_ERR_BOUNDS, msg);
     }
@@ -866,7 +882,9 @@ static void test_far_seg(void) {
 
 /* Null double-far landing pad. Words are
  * 0000000100000006 / 0000000000000000 tag / 0000000000000041.
- * All four entry points return CAPNP_ERR_KIND at depth_limit 0 and 1. */
+ * All four entry points return CAPNP_ERR_KIND at depth_limit 1. At 0
+ * the canonical copy returns CAPNP_ERR_DEPTH and the others
+ * CAPNP_ERR_KIND. */
 static void test_dfar_pad(void) {
   static const char *names[] = {"dfar_pad_byte", "dfar_pad_struct",
                                 "dfar_pad_comp"};
@@ -885,8 +903,9 @@ static void test_dfar_pad(void) {
     CHECK(s->w[1][1] == tags[i], "tag word");
     CHECK(s->w[2][0] == 0x0000000000000041ull, "body word");
     for (d = 0; d <= 1; d++) {
+      int want = d == 0 ? CAPNP_ERR_DEPTH : CAPNP_ERR_KIND;
       snprintf(msg, sizeof msg, "%s depth %d oracle canon", names[i], d);
-      CHECK(oracle_col(names[i], d, 0) == CAPNP_ERR_KIND, msg);
+      CHECK(oracle_col(names[i], d, 0) == want, msg);
       snprintf(msg, sizeof msg, "%s depth %d oracle copy", names[i], d);
       CHECK(oracle_col(names[i], d, 1) == CAPNP_ERR_KIND, msg);
       snprintf(msg, sizeof msg, "%s depth %d oracle get", names[i], d);
@@ -898,12 +917,12 @@ static void test_dfar_pad(void) {
         snprintf(msg, sizeof msg, "%s depth %d canon", names[i], d);
         got = canon_of(s, d, &out, &n);
         free(out);
-        CHECK(got == CAPNP_ERR_KIND, msg);
+        CHECK(got == want, msg);
       }
       snprintf(msg, sizeof msg, "%s depth %d flat", names[i], d);
       CHECK(copy_of(s, d) == CAPNP_ERR_KIND, msg);
       snprintf(msg, sizeof msg, "%s depth %d framed", names[i], d);
-      CHECK(framed_of(s, d) == CAPNP_ERR_KIND, msg);
+      CHECK(framed_of(s, d) == want, msg);
       snprintf(msg, sizeof msg, "%s depth %d root", names[i], d);
       CHECK(root_of(s, d) == CAPNP_ERR_KIND, msg);
     }
@@ -942,9 +961,12 @@ static void test_table(void) {
        * A capability word is KIND. Recovery stores null and continues,
        * so that copy is CAPNP_OK once the root itself can be read.
        * AnyStruct::canonicalize does not soften it: that result is the
-       * canon column. */
+       * canon column. A list root copies like setRoot of an AnyPointer,
+       * which is the copy column. */
       if (root_of(&shapes[i], d))
         CHECK_EQ_U32(recover_of(&shapes[i], d), shapes[i].exp[d][2], msg);
+      else if (root_is_list(&shapes[i], d))
+        CHECK_EQ_U32(recover_of(&shapes[i], d), shapes[i].exp[d][1], msg);
       else if (strcmp(shapes[i].name, "cap_ptr") == 0 &&
                shapes[i].exp[d][2] == CAPNP_OK)
         CHECK_EQ_U32(recover_of(&shapes[i], d), CAPNP_OK, msg);
@@ -1028,12 +1050,17 @@ static void test_depth_left_and_data(void) {
         "non-canonical copy at list nesting 0");
 
   s = find_shape("list_root");
+  CHECK(oracle_col("list_root", 1, 0) == CAPNP_ERR_KIND, "list root canon oracle");
   CHECK(canon_of(s, 1, &out, &n) == oracle_col("list_root", 1, 0),
         "list root canon at 1");
-  seg.data = out;
-  seg.words = n / 8;
+  CHECK(out == NULL && n == 0, "no list root canon bytes");
+  open_msg(s, 1, &m);
+  CHECK(capnp_message_set_root_flat(&m, &out, &n) == oracle_col("list_root", 1, 1),
+        "list root copy at 1");
+  capnp_message_free(&m);
   capnp_message_init(&m);
-  CHECK(capnp_message_from_segments(&m, &seg, 1) == CAPNP_OK, "reopen list root");
+  CHECK(out != NULL && capnp_message_from_flat(&m, out, n) == CAPNP_OK,
+        "reopen list root");
   CHECK(capnp_root(&m, &root) == CAPNP_OK, "list root");
   CHECK(root.kind == CAPNP_PK_LIST, "root stayed a list");
   CHECK(capnp_list_get_u64(&root, 0, 0) == 1, "list root kept the word");
@@ -1709,18 +1736,12 @@ static void test_zero_oracle(void) {
     CHECK(r->depth >= 0 && r->depth <= 2, "zero depth");
     saw[r->depth] = 1;
     CHECK(message_at(encoded, w, 4, r->depth, &m) == 0, "zero message");
+    /* A list root is not a struct, so getRoot<AnyStruct> fails as it
+     * does for the list_root shape. */
     rc = capnp_canonicalize(&m, &canon, &canon_n);
     snprintf(msg, sizeof msg, "zero canon depth %d", r->depth);
-    CHECK(rc == r->code, msg);
-    if (rc == CAPNP_OK) {
-      const uint64_t expect[4] = {r->w0, r->w1, r->w2, r->w3};
-      size_t k;
-      CHECK(canon_n == (size_t)r->nwords * 8u, "zero canon length");
-      for (k = 0; k < (size_t)r->nwords && k < 4; k++) {
-        snprintf(msg, sizeof msg, "zero canon word %zu depth %d", k, r->depth);
-        CHECK(capnp_load_le64(canon + k * 8u) == expect[k], msg);
-      }
-    }
+    CHECK(rc == oracle_col("list_root", r->depth, 0), msg);
+    CHECK(canon == NULL && canon_n == 0, "zero canon has no bytes");
     free(canon);
     capnp_message_free(&m);
     CHECK(message_at(encoded, w, 4, r->depth, &m) == 0, "zero flat message");
@@ -1830,8 +1851,58 @@ static void test_nest_oracle(void) {
   check_nest("root", 4, 1, "ptr_root");
 }
 
+/* setRoot of an AnyPointer copy of a root List(Void) and a root
+ * zero-size composite at the default traversal limit of 8388608 words.
+ * Cap'n Proto 1.4.0 and 1.6.1 MessageBuilder::setRoot write these
+ * bytes, or throw Exceeded message traversal limit. */
+static void root_list_set_root(const char *label, const uint8_t *in,
+                               size_t in_words, int want,
+                               const uint8_t *bytes, size_t nbytes) {
+  capnp_segment_t seg;
+  capnp_message_t m;
+  uint8_t *out = NULL;
+  size_t len = 0;
+  int rc;
+  seg.data = in;
+  seg.words = in_words;
+  capnp_message_init(&m);
+  CHECK(capnp_message_from_segments(&m, &seg, 1) == CAPNP_OK, label);
+  m.traversal_left = 8388608ull;
+  rc = capnp_message_set_root_flat(&m, &out, &len);
+  CHECK(rc == want, label);
+  if (want == CAPNP_OK)
+    CHECK(out != NULL && len == 8 + nbytes &&
+              memcmp(out + 8, bytes, nbytes) == 0,
+          label);
+  free(out);
+  capnp_message_free(&m);
+}
+
+static void test_root_list_set_root(void) {
+  static const uint8_t void_ok[8] = {0x01, 0x00, 0x00, 0x00,
+                                     0xf0, 0xff, 0xff, 0x03};
+  static const uint8_t z_ok[16] = {0x01, 0x00, 0x00, 0x00, 0x07, 0x00,
+                                   0x00, 0x00, 0xf4, 0xff, 0xff, 0x01,
+                                   0x00, 0x00, 0x00, 0x00};
+  uint8_t in[16];
+  memset(in, 0, sizeof in);
+  capnp_store_le64(in, capnp_wp_make_list(0, CAPNP_SZ_VOID, 8388606u));
+  root_list_set_root("root void 8388606", in, 1, CAPNP_OK, void_ok,
+                     sizeof void_ok);
+  capnp_store_le64(in, capnp_wp_make_list(0, CAPNP_SZ_VOID, 8388607u));
+  root_list_set_root("root void 8388607", in, 1, CAPNP_ERR_TRAVERSAL, NULL, 0);
+  capnp_store_le64(in, capnp_wp_make_list(0, CAPNP_SZ_COMPOSITE, 0));
+  capnp_store_le64(in + 8, capnp_wp_make_struct(8388605, 0, 0));
+  root_list_set_root("root composite 8388605", in, 2, CAPNP_OK, z_ok,
+                     sizeof z_ok);
+  capnp_store_le64(in + 8, capnp_wp_make_struct(8388606, 0, 0));
+  root_list_set_root("root composite 8388606", in, 2, CAPNP_ERR_TRAVERSAL,
+                     NULL, 0);
+}
+
 int main(void) {
   build_shapes();
+  test_root_list_set_root();
   test_table();
   test_dfar_pad();
   test_far_seg();

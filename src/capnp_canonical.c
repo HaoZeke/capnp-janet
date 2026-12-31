@@ -638,10 +638,12 @@ static int canonicalize_root(const capnp_ptr_t *root, uint8_t **out,
   return CAPNP_OK;
 }
 
+/* getRoot<AnyStruct>().canonicalize(). */
 int capnp_canonicalize(const capnp_message_t *m, uint8_t **out,
                        size_t *out_len) {
   capnp_ptr_t root;
   capnp_message_t mut = {0};
+  int rc;
 
   if (!m || !out || !out_len)
     return CAPNP_ERR_ARG;
@@ -653,23 +655,13 @@ int capnp_canonicalize(const capnp_message_t *m, uint8_t **out,
   /* A copy is a view. Leaving the magic set would make a later free
    * of this stack slot release the source message. */
   mut.ready = 0;
-  if (mut.depth_limit <= 0 && capnp_root_is_list(&mut)) {
-    capnp_load_set(&mut, CAPNP_FAULT_DEPTH, 0, 0, 0);
-    return CAPNP_ERR_DEPTH;
-  }
-  {
-    int rc = capnp_root(&mut, &root);
-    if (rc)
-      return rc;
-    /* AnyStruct::canonicalize calls totalSize before setStruct. A list
-     * root is MessageBuilder::setRoot of an AnyPointer, which does not
-     * take that path. copyPointer still requires nestingLimit > 0. */
-    if (root.kind == CAPNP_PK_STRUCT) {
-      rc = capnp_canon_account(&root);
-      if (rc)
-        return rc;
-    }
-  }
+  rc = capnp_root_struct(&mut, &root);
+  if (rc)
+    return rc;
+  /* AnyStruct::canonicalize calls totalSize before setStruct. */
+  rc = capnp_canon_account(&root);
+  if (rc)
+    return rc;
   return canonicalize_root(&root, out, out_len);
 }
 
@@ -751,17 +743,14 @@ int capnp_message_set_root_flat(const capnp_message_t *m, uint8_t **out,
   return CAPNP_OK;
 }
 
-int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out,
-                              size_t *out_len) {
-  uint8_t *raw = NULL;
-  size_t raw_len = 0;
+static int frame_single(int rc, uint8_t *raw, size_t raw_len, uint8_t **out,
+                        size_t *out_len) {
   uint8_t *buf;
   size_t total;
-  int rc = capnp_canonicalize(m, &raw, &raw_len);
   if (rc)
     return rc;
   total = 8 + raw_len;
-  buf = (uint8_t *)malloc(total ? total : 1);
+  buf = (uint8_t *)malloc(total);
   if (!buf) {
     free(raw);
     return CAPNP_ERR_ALLOC;
@@ -774,4 +763,12 @@ int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out,
   *out = buf;
   *out_len = total;
   return CAPNP_OK;
+}
+
+int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out,
+                              size_t *out_len) {
+  uint8_t *raw = NULL;
+  size_t raw_len = 0;
+  int rc = capnp_canonicalize(m, &raw, &raw_len);
+  return frame_single(rc, raw, raw_len, out, out_len);
 }

@@ -70,18 +70,26 @@ reads the children. =copyPointer= then charges =amplifiedRead= of a
 whole number of words pays that body on both sides. The element size can
 be bits, 1 byte, 2 bytes, 4 bytes, 8 bytes, or pointer.
 
-These root lists are =MessageBuilder::setRoot= of an =AnyPointer= copy.
-=AnyStruct::canonicalize= throws =Schema mismatch: Message contains non-struct pointer where struct pointerwas expected=.
-=MessageReader::isCanonical= returns true.
+A root that is not a struct returns =CAPNP_ERR_KIND= from
+=capnp_canonicalize= and =capnp_canonicalize_framed=. The root pointer
+is charged and its far pointers resolve first. The list body is not
+read or charged. C++ 1.6.1
+=getRoot<AnyStruct>()= throws =Schema mismatch: Message contains
+non-struct pointer where struct pointerwas expected=. A non-null root
+at =depth_limit= 0 returns =CAPNP_ERR_DEPTH= before its far pointers
+resolve, as =readStructPointer= checks =nestingLimit= first.
+=capnp_message_set_root_flat= is =MessageBuilder::setRoot= of an
+=AnyPointer= copy and still copies a list root.
+=MessageReader::isCanonical= returns true on the bytes it writes in this table.
 
-| Shape | Length | =capnp_canonicalize= | Bytes | C++ =setRoot= |
-|-------+--------+----------------------+-------+---------------|
-| =List(Void)= | 8388606 | 0 | =01000000f0ffff03= | writes those bytes |
-| =List(Void)= | 8388607 | =CAPNP_ERR_TRAVERSAL= | none | throws =Exceeded message traversal limit= |
-| zero-size composite | 8388605 | 0 | =0100000007000000f4ffff0100000000= | writes those bytes |
-| zero-size composite | 8388606 | =CAPNP_ERR_TRAVERSAL= | none | throws =Exceeded message traversal limit= |
+| Shape | Length | =capnp_canonicalize= | =capnp_message_set_root_flat= body | C++ =setRoot= |
+|-------+--------+----------------------+-------------------------------------+---------------|
+| =List(Void)= | 8388606 | =CAPNP_ERR_KIND= | =01000000f0ffff03= | writes those bytes |
+| =List(Void)= | 8388607 | =CAPNP_ERR_KIND= | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= |
+| zero-size composite | 8388605 | =CAPNP_ERR_KIND= | =0100000007000000f4ffff0100000000= | writes those bytes |
+| zero-size composite | 8388606 | =CAPNP_ERR_KIND= | =CAPNP_ERR_TRAVERSAL= | throws =Exceeded message traversal limit= |
 
-The bytes are =01000000f0ffff03=. C++ 1.6.1 =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root =List(Void)= of length 8388607 returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=. =AnyStruct::canonicalize= throws that schema mismatch. The bytes are =0100000007000000f4ffff0100000000=. =MessageBuilder::setRoot= of an =AnyPointer= copy writes those bytes. A root zero-size composite of 8388606 elements returns =CAPNP_ERR_TRAVERSAL=. =MessageBuilder::setRoot= of an =AnyPointer= copy throws =Exceeded message traversal limit=.
+A root =List(Void)= of length 8388606 returns =CAPNP_ERR_KIND= from =capnp_canonicalize=. =AnyStruct::canonicalize= throws that schema mismatch.
 
 A near list on a struct with 0 data words and 1 pointer follows the
 element type. This table sets =traversal_left= to 48 and C++

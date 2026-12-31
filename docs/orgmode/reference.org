@@ -459,6 +459,8 @@ page.
 - =capnp_unpack= :: =int capnp_unpack(const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len)=.
   A truncated tag or count returns =CAPNP_ERR_PACKED=.
 - =capnp_canonicalize= :: =int capnp_canonicalize(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
+  The root is read as =getRoot<AnyStruct>()= reads it. A null root gives
+  the zero-size struct. A list or capability root returns =CAPNP_ERR_KIND=.
 - =capnp_canonicalize_framed= :: =int capnp_canonicalize_framed(const capnp_message_t *m, uint8_t **out, size_t *out_len)=.
 
 * Pointer words
