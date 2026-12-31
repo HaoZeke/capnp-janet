@@ -751,13 +751,19 @@ static void emit_interface(FILE *out, const capnp_ptr_t *node,
     emit_methods(out, node, nodes, w);
     fprintf(out, "})\n");
     fprintf(out,
-            "(defn %s-call [conn cap-id method &opt fill]\n"
+            "(defn %s-call [conn cap-id method &opt fill stream]\n"
             "  (def m (in %s-methods method))\n"
             "  (unless m (errorf \"%s has no method %%v\" method))\n"
-            "  (capnp/rpc-call conn cap-id (m :interface-id) (m :ordinal)\n"
-            "                  (m :params-dwords) (m :params-pwords)\n"
-            "                  ;(if fill [fill] [])))\n",
-            iname, iname, iname);
+            "  (def call [(m :interface-id) (m :ordinal)\n"
+            "             (m :params-dwords) (m :params-pwords)\n"
+            "             ;(if fill [fill] [])])\n"
+            "  (cond\n"
+            "    (nil? stream)\n"
+            "    (capnp/rpc-call conn cap-id ;call)\n"
+            "    (m :streaming)\n"
+            "    (capnp/rpc-stream-send conn stream cap-id ;call)\n"
+            "    (errorf \"%s method %%v does not stream\" method)))\n",
+            iname, iname, iname, iname);
   }
   free(w);
 

@@ -86,4 +86,59 @@
   (check (string what " type") (capnp/get-u16 exc 4 0) 3)
   (check (string what " reason") (capnp/get-text exc 0) reason)
   (each frame frames (capnp/rpc-handle client frame)))
+
+# capnpc-c++ 1.6.1 gives Sink.write a StreamingRequest and Sink.total a
+# Request, so Sink-call given a stream sends write through it. A failed
+# streaming call fails the stream, which capnp/rpc-stream-finish reports.
+(def sink-client (capnp/rpc-connect))
+(def sink-server (capnp/rpc-connect))
+(defn sink-pump []
+  (each frame (capnp/rpc-flush sink-client)
+    (capnp/rpc-handle sink-server frame))
+  (each frame (capnp/rpc-flush sink-server)
+    (capnp/rpc-handle sink-client frame)))
+(var sum 0)
+(capnp/rpc-serve sink-server
+  (i/Sink-server
+    {:write (fn [params results]
+              (def n (i/Sink-write-Params-get-n params))
+              (if (= n 13)
+                (do (capnp/rpc-fail 0 "unlucky") 1)
+                (do (+= sum n) nil)))
+     :total (fn [params results]
+              (i/Sink-total-Results-set-sum results sum))}))
+(def sink-boot (capnp/rpc-bootstrap sink-client))
+(sink-pump)
+(def sink (capnp/rpc-answer-cap sink-client sink-boot))
+(defn write [stream n]
+  (i/Sink-call sink-client sink :write
+               (fn [p] (i/Sink-write-Params-set-n p n)) stream))
+
+(check "write table entry" (get-in i/Sink-methods [:write :streaming]) true)
+# Without a stream, write is an ordinary call with a normal answer.
+(def plain-write (write nil 4))
+(sink-pump)
+(check "write without a stream is answered"
+       (capnp/rpc-failed? sink-client plain-write) false)
+(check "write without a stream returns a struct"
+       (capnp/kind (capnp/rpc-answer sink-client plain-write)) :struct)
+(check "total with a stream"
+       (protect (i/Sink-call sink-client sink :total nil (capnp/rpc-stream 0)))
+       [false "Sink method :total does not stream"])
+
+(def ok-stream (capnp/rpc-stream 0))
+(each n [1 2 3] (write ok-stream n))
+(sink-pump)
+(capnp/rpc-stream-finish sink-client ok-stream)
+(def total (i/Sink-call sink-client sink :total))
+(sink-pump)
+(check "total after 1 call and 3 streamed writes"
+       (i/Sink-total-Results-get-sum (capnp/rpc-answer sink-client total)) 10)
+
+(def bad-stream (capnp/rpc-stream 0))
+(write bad-stream 13)
+(sink-pump)
+(check "failed write fails the stream"
+       (protect (capnp/rpc-stream-finish sink-client bad-stream))
+       [false "capnp/rpc-stream-finish: a call failed"])
 (print "ok generated iface")

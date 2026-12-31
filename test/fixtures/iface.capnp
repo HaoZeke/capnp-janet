@@ -11,3 +11,9 @@ interface Derived extends(Mid, Other) {
 
 # A generic interface with a generic method.
 interface Store(K) { get @0 [V] (key :K) -> (value :V); }
+
+# A streaming method next to an ordinary one.
+interface Sink {
+  write @0 (n :UInt32) -> stream;
+  total @1 () -> (sum :UInt32);
+}
