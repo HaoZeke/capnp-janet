@@ -967,6 +967,13 @@ static void tab_ix_free(tab_ix_t *ix) {
   memset(ix, 0, sizeof(*ix));
 }
 
+/* An index with room for rows is used from its first row on. A failed
+ * reserve leaves the table to be scanned until it reaches IX_MIN rows. */
+static void tab_ix_reserve(tab_ix_t *ix) {
+  if (!ix->cap && (ix->prev = (uint32_t *)malloc(64u * sizeof(*ix->prev))))
+    ix->cap = 64u;
+}
+
 static int tab_ix_sync(tab_ix_t *ix, const char *base, size_t stride,
                        size_t id_off, uint32_t count) {
   while (ix->n < count) {
@@ -1054,7 +1061,7 @@ static int struct_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first,
                        uint32_t *last) {
   walk_ix_t *ix = walk_ix_for(d);
   uint64_t *v;
-  if (!ix || ix->s_off || (!ix->s.n && d->nstructs < IX_MIN))
+  if (!ix || ix->s_off || (!ix->s.cap && d->nstructs < IX_MIN))
     return 0;
   if (tab_ix_sync(&ix->s, (const char *)d->structs, sizeof(dyn_struct_t),
                   offsetof(dyn_struct_t, id), d->nstructs)) {
@@ -1071,7 +1078,7 @@ static int struct_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first,
 static int enum_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *first) {
   walk_ix_t *ix = walk_ix_for(d);
   uint64_t *v;
-  if (!ix || ix->e_off || (!ix->e.n && d->nenums < IX_MIN))
+  if (!ix || ix->e_off || (!ix->e.cap && d->nenums < IX_MIN))
     return 0;
   if (tab_ix_sync(&ix->e, (const char *)d->enums, sizeof(dyn_enum_t),
                   offsetof(dyn_enum_t, id), d->nenums)) {
@@ -4554,6 +4561,12 @@ CAPNP_OPT_SIZE static int walk_schemas(capnp_dyn_t *d, int live, const char *wan
   ix.aux_w = &w;
   walk_ix = &ix;
   n = capnp_list_len(&d->nodes_list);
+  /* Each node of the walk looks its id up in the struct and enum tables,
+   * so a request of IX_MIN nodes indexes them from the first row. */
+  if (n >= IX_MIN) {
+    tab_ix_reserve(&ix.s);
+    tab_ix_reserve(&ix.e);
+  }
   err[0] = 0;
   load_oom = 0;
   for (i = 0;; i++) {
