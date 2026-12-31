@@ -1926,6 +1926,9 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
       int32_t slen = (int32_t)janet_string_length(s);
       if (off > UINT16_MAX)
         janet_panic("capnp/build-message: pointer index out of range");
+      if (off >= pwords)
+        janet_panic(
+            "capnp/build-message: pointer index exceeds the struct section");
       if (capnp_builder_set_text(&body, (uint16_t)dwords,
                                  (uint16_t)off, (const char *)s,
                                  (size_t)slen))

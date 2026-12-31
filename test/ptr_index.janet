@@ -31,6 +31,19 @@
 (assert (not ok) "build-message text slot 65536")
 (assert (string/find "pointer index out of range" v) (string v))
 
+# A :text index of pwords or more names a word past the pointer section.
+(each [dwords pwords idx] [[0 0 0] [0 1 1] [1 1 5] [2 2 2] [0 1 65535]]
+  (def [ok v] (protect (capnp/build-message dwords pwords [[:text idx "x"]])))
+  (assert (not ok)
+          (string/format "build-message %d %d text %d: expected an error, got %q"
+                         dwords pwords idx v))
+  (assert (string/find "pointer index exceeds the struct section" v) (string v)))
+(def texts
+  (capnp/root (capnp/message-from-buffer
+                (capnp/build-message 1 2 [[:text 1 "last"] [:text 0 "first"]]))))
+(assert (= "first" (capnp/get-text texts 0)))
+(assert (= "last" (capnp/get-text texts 1)))
+
 # Integer arguments outside the range of the C parameter raise an error
 # instead of wrapping or truncating.
 (defn out-of-range [label thunk]

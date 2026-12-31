@@ -998,8 +998,9 @@ nil. An in-range index of a primitive list panics.
 - =capnp/build-message= :: =(capnp/build-message dwords pwords fields)=.
   =fields= is an array of =[:u16 :u32 :u64 :f64 :bool :text]= triples
   =[kind offset value]=. Other kinds are rejected. For =:text= the offset
-  is a pointer index from 0 to 65535, and a larger index panics. The index
-  is not checked against =pwords=.
+  is a pointer index below =pwords=. An index above 65535 panics with
+  =pointer index out of range=, and an index of =pwords= or more panics
+  with =pointer index exceeds the struct section=.
 - =capnp/rpc-connect= :: =(capnp/rpc-connect)=. A client vat. Outgoing
   frames queue until =capnp/rpc-flush=.
 - =capnp/rpc-flush= :: =(capnp/rpc-flush conn)=. Array of framed messages
