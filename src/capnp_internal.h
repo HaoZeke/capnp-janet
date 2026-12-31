@@ -155,6 +155,9 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
                                                      size_t len, uint8_t **out,
                                                      size_t *out_len,
                                                      int *soft);
+/* capnp_dyn_error() after eval of a value that has no message form. */
+#define CAPNP_DYN_EVAL_NOT_STRUCT \
+  "not a struct; binary output is only available on structs"
 /* Whether name[0..n) is declared at the top level of the first
  * requested file, where the compiler looks up the first name of a
  * `capnp eval` expression or a root type. 1 when the request names no

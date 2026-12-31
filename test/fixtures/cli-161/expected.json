@@ -39,6 +39,16 @@
   "stderr": "",
   "stdout": ""
  },
+ "eval-binary-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-flat-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
  "eval-index": {
   "ok": true,
   "stderr": "",
@@ -68,6 +78,16 @@
   "ok": true,
   "stderr": "",
   "stdout": "350a"
+ },
+ "eval-json-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "eval-packed-not-struct": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
  },
  "eval-scoped-const": {
   "ok": true,

@@ -1331,6 +1331,13 @@ static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
   return 0;
 }
 
+static void report_eval_failure(capnp_dyn_t *dyn, const char *expr) {
+  if (strcmp(capnp_dyn_error(dyn), CAPNP_DYN_EVAL_NOT_STRUCT) == 0)
+    fprintf(stderr, "capnp-eval: %s: %s\n", expr, CAPNP_DYN_EVAL_NOT_STRUCT);
+  else
+    fprintf(stderr, "capnp-eval: could not evaluate %s\n", expr);
+}
+
 int main(int argc, char **argv) {
   const char *import_dirs[32];
   int nimports = 0;
@@ -1512,7 +1519,7 @@ int main(int argc, char **argv) {
       size_t text_len = 0;
       if (capnp_dyn_eval_ex(dyn, expr, eval_fmt == FMT_JSON, pretty, &text,
                             &text_len) != CAPNP_OK) {
-        fprintf(stderr, "capnp-eval: could not evaluate %s\n", expr);
+        report_eval_failure(dyn, expr);
         capnp_dyn_free(dyn);
         return 1;
       }
@@ -1526,8 +1533,12 @@ int main(int argc, char **argv) {
       size_t mlen = 0;
       capnp_message_t m = {0};
       int rc;
-      if (capnp_dyn_eval_struct(dyn, expr, &msg_bytes, &mlen) != CAPNP_OK ||
-          capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
+      if (capnp_dyn_eval_struct(dyn, expr, &msg_bytes, &mlen) != CAPNP_OK) {
+        report_eval_failure(dyn, expr);
+        capnp_dyn_free(dyn);
+        return 1;
+      }
+      if (capnp_message_from_flat(&m, msg_bytes, mlen) != CAPNP_OK) {
         free(msg_bytes);
         capnp_dyn_free(dyn);
         return 1;

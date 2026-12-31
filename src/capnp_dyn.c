@@ -11720,8 +11720,10 @@ static int format_ev(capnp_dyn_t *d, const ev_t *ev, int json, int pretty,
     int multi = 0;
     dyn_struct_t *st;
     if (ev->kind != EV_PTR || ev->rt.list_depth != 0 ||
-        ev->rt.which != TY_STRUCT)
+        ev->rt.which != TY_STRUCT) {
+      dyn_set_err(d, CAPNP_DYN_EVAL_NOT_STRUCT);
       return CAPNP_ERR_KIND;
+    }
     st = find_struct_id(d, ev->rt.type_id);
     if (!st)
       return CAPNP_ERR_KIND;
@@ -11879,6 +11881,7 @@ int capnp_dyn_eval_struct(capnp_dyn_t *d, const char *expr, uint8_t **out,
   if (rc)
     return rc;
   if (ev.kind != EV_PTR || ev.rt.list_depth != 0 || ev.rt.which != TY_STRUCT) {
+    dyn_set_err(d, CAPNP_DYN_EVAL_NOT_STRUCT);
     free_ev(&ev);
     return CAPNP_ERR_KIND;
   }
