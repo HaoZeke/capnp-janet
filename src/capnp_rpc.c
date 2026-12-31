@@ -67,6 +67,7 @@ enum { KEEP_SEND, KEEP_REDIRECT, KEEP_QUIET };
 #define EXCEPTION_TYPE_OFF 4
 #define EXCEPTION_TYPE_FAILED 0
 #define EXCEPTION_TYPE_DISCONNECTED 2
+#define EXCEPTION_TYPE_UNIMPLEMENTED 3
 /* MessageTarget: importedCap @0 (u32), union tag at byte 4. */
 #define TARGET_IMPORTEDCAP_OFF 0
 #define TARGET_TAG_OFF 4
@@ -1929,10 +1930,10 @@ int capnp_rpc_abort_typed(capnp_rpc_conn_t *c, uint16_t type,
 #define REMOTE_PREFIX "remote exception: "
 
 /* rpc.c++ turns an Abort into a remote exception of the same type and
- * disconnects, which sends that exception back as its own Abort. A
- * reason that already carries the prefix keeps it, so the echo is the
- * reason unchanged. A vat that has sent its own Abort is already
- * disconnected and answers nothing. */
+ * disconnects, which sends that exception back as its own Abort. A type
+ * past unimplemented is read as failed. A reason that already carries
+ * the prefix keeps it, so the echo is the reason unchanged. A vat that
+ * has sent its own Abort is already disconnected and answers nothing. */
 static int handle_abort(capnp_rpc_conn_t *c, const capnp_ptr_t *exc)
 {
   const char *text = NULL;
@@ -1953,6 +1954,8 @@ static int handle_abort(capnp_rpc_conn_t *c, const capnp_ptr_t *exc)
     s->aborted = 1;
   if (exc->kind == CAPNP_PK_STRUCT) {
     type = capnp_get_u16(exc, EXCEPTION_TYPE_OFF, 0);
+    if (type > EXCEPTION_TYPE_UNIMPLEMENTED)
+      type = EXCEPTION_TYPE_FAILED;
     if (capnp_get_text(exc, 0, &text, &n) != CAPNP_OK || text == NULL)
       n = 0;
   }

@@ -1466,6 +1466,10 @@ static const vscenario_t vat_diffs[] = {
      {{VF_ABORT, 0, 0, 0, 0, 2, 0, 0}}, 1, 99, 0, 0, 0},
     {"Abort carrying a remote exception of type unimplemented",
      {{VF_ABORT, 0, 0, 0, 1, 3, 0, 0}}, 1, 99, 0, 0, 0},
+    {"Abort of type 4",
+     {{VF_ABORT, 0, 0, 0, 0, 4, 0, 0}}, 1, 99, 0, 0, 0},
+    {"Abort carrying a remote exception of type 65535",
+     {{VF_ABORT, 0, 0, 0, 1, 65535, 0, 0}}, 1, 99, 0, 0, 0},
     {"Release of an unknown export",
      {{VF_RELEASE, 99, 0, 0, 0, 0, 1, 0}}, 1, 99, 0, 0, 0},
     {"Release beyond the reference count",
@@ -2421,12 +2425,15 @@ static int vat_diff(uint16_t port, uint16_t noboot_port) {
   return failed != 0;
 }
 
-/* What capnp-C++ 1.4.0 answered in vat-diff, so this vat is checked
+/* What capnp-C++ 1.6.1 answered in vat-diff, so this vat is checked
  * against it with no C++ peer running. */
 static const struct {
   const char *name;
   const char *cpp;
 } vat_recorded[] = {
+    {"Abort of type 4", "abort: remote exception: gone"},
+    {"Abort carrying a remote exception of type 65535",
+     "abort: remote exception: gone"},
     {"Provide", "unimplemented 10 | return 1 results 42"},
     {"Accept", "unimplemented 11 | return 1 results 42"},
     {"Join", "unimplemented 12 | return 1 results 42"},
