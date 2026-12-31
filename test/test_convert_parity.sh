@@ -373,6 +373,35 @@ open(sys.argv[2], "wb").write(hdr + body)' "$n" "$TMP/in.bin"
   compare "segments-$n" "$NODE" Node "text binary"
 done
 
+# 1 segment of 1 word and 16 of 2^28 words take 2^32 + 1 words, which a
+# 32-bit size_t wraps to 1. The root is a far pointer into segment 2.
+# Under a 1 GiB address space neither reader can allocate the message,
+# so both end the run with no output.
+python3 -c 'import struct, sys
+sizes = [1] + [1 << 28] * 16
+hdr = struct.pack("<I", len(sizes) - 1) + b"".join(struct.pack("<I", s) for s in sizes)
+hdr += b"\0" * (len(hdr) % 8)
+body = struct.pack("<Q", 0x0000000200000002) + b"\0" * 64
+open(sys.argv[1], "wb").write(hdr + body)' "$TMP/in.bin"
+if grep -q __asan_init "$BIN"; then
+  echo "skip segments-2^32-words: AddressSanitizer cannot start under a" \
+    "1 GiB RLIMIT_AS" >&2
+else
+  rc=0
+  (
+    ulimit -v 1048576
+    compare "segments-2^32-words" "$NODE" Node "text binary"
+    err=$("$BIN" convert binary:text "$NODE" Node <"$TMP/in.bin" 2>&1 \
+      >/dev/null) || true
+    if [[ $err != *"message cannot be read"* ]]; then
+      echo "FAIL segments-2^32-words: allocated less than the message" >&2
+      fails=$((fails + 1))
+    fi
+    exit "$fails"
+  ) || rc=$?
+  fails=$((fails + rc))
+fi
+
 # Streams read as kj reads them: a short read zero-fills, a packed stream
 # that ends inside a word fails at once, and later segments are read only
 # when a pointer reaches them.

@@ -721,7 +721,8 @@ static int read_stream_message(kj_stream_t *st, int packed,
   uint8_t *sizes = NULL, *buf;
   capnp_segment_t *segs;
   uint32_t nseg, i;
-  size_t s0, total, filled, off;
+  size_t s0, filled, off;
+  uint64_t total;
   int rc;
 
   *body = NULL;
@@ -760,11 +761,12 @@ static int read_stream_message(kj_stream_t *st, int packed,
   }
   /* C++ allocates the whole message up front; failing that ends the run. */
   if (total > SIZE_MAX / CAPNP_WORD_BYTES ||
-      !(buf = (uint8_t *)calloc(total ? total : 1, CAPNP_WORD_BYTES))) {
+      !(buf = (uint8_t *)calloc(total ? (size_t)total : 1,
+                                CAPNP_WORD_BYTES))) {
     free(sizes);
     return -1;
   }
-  filled = total * CAPNP_WORD_BYTES;
+  filled = (size_t)total * CAPNP_WORD_BYTES;
   if (nseg == 1) {
     kj_stream_read(st, packed, buf, filled, filled, NULL);
   } else {
