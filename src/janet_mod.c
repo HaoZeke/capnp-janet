@@ -1867,12 +1867,16 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
     janet_panic("capnp/build-message: bad dwords/pwords");
   JanetView fields = janet_getindexed(argv, 2);
 
-  capnp_builder_t b;
-  capnp_builder_init(&b);
+  /* A Janet abstract, so a panic below leaves the builder to the GC. */
+  capnp_builder_wrap *w =
+      janet_abstract(&builder_type, sizeof(capnp_builder_wrap));
+  memset(w, 0, sizeof(*w));
+  capnp_builder_t *b = &w->builder;
+  capnp_builder_init(b);
   capnp_bptr_t root, body;
-  if (capnp_builder_root(&b, &root) ||
+  if (capnp_builder_root(b, &root) ||
       capnp_builder_struct(&root, (uint16_t)dwords, (uint16_t)pwords, &body)) {
-    capnp_builder_free(&b);
+    capnp_builder_free(b);
     janet_panic("capnp/build-message: struct alloc failed");
   }
 
@@ -1940,11 +1944,11 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
 
   uint8_t *flat = NULL;
   size_t flat_len = 0;
-  if (capnp_builder_serialize(&b, &flat, &flat_len)) {
-    capnp_builder_free(&b);
+  if (capnp_builder_serialize(b, &flat, &flat_len)) {
+    capnp_builder_free(b);
     janet_panic("capnp/build-message: serialize failed");
   }
-  capnp_builder_free(&b);
+  capnp_builder_free(b);
   JanetBuffer *out = janet_buffer((int32_t)flat_len);
   janet_buffer_push_bytes(out, flat, (int32_t)flat_len);
   free(flat);
