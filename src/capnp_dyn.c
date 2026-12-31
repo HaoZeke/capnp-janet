@@ -1013,9 +1013,8 @@ typedef struct {
   uint32_t nph;
   id_map_t gs;
   const void *gs_head;
-  id_map_t scopes;
-  uint32_t nscopes;
-  int s_off, e_off, nodes_off, aux_off, ph_off, gs_off, scopes_off;
+  tab_ix_t sc;
+  int s_off, e_off, nodes_off, aux_off, ph_off, gs_off, sc_off;
   int nodes_built, gs_on;
 } walk_ix_t;
 
@@ -1032,7 +1031,7 @@ static void walk_ix_free(walk_ix_t *ix) {
   id_map_free(&ix->aux);
   id_map_free(&ix->ph);
   id_map_free(&ix->gs);
-  id_map_free(&ix->scopes);
+  tab_ix_free(&ix->sc);
 }
 
 /* First and last struct row with id. 0 when the index is unavailable. */
@@ -1518,6 +1517,9 @@ static void drop_last_struct(capnp_dyn_t *d) {
     return;
   if (ix && !ix->s_off)
     tab_ix_pop(&ix->s, d->structs[d->nstructs - 1].id, d->nstructs - 1);
+  if (ix && !ix->sc_off)
+    tab_ix_pop(&ix->sc, d->structs[d->nstructs - 1].scope_id,
+               d->nstructs - 1);
   st = &d->structs[--d->nstructs];
   release_fields(st);
   free(st->disc_opts.name);
@@ -1708,22 +1710,22 @@ static void note_pending(capnp_dyn_t *d) {
     ld->early++;
 }
 
-/* 1 when no struct row has scope id. 0 when some row may have it or the
- * set is unavailable. Rows popped since the last sync stay in the set. */
-static int no_scope_row(const capnp_dyn_t *d, uint64_t id) {
+/* Last struct row whose scope is id, the others through sc.prev. 0 when
+ * the index is unavailable. */
+static int scope_rows(const capnp_dyn_t *d, uint64_t id, uint32_t *last) {
   walk_ix_t *ix = walk_ix_for(d);
-  if (!ix || ix->scopes_off || (!ix->nscopes && d->nstructs < IX_MIN))
+  uint64_t *v;
+  if (!ix || ix->sc_off || (!ix->sc.n && d->nstructs < IX_MIN))
     return 0;
-  if (ix->nscopes > d->nstructs)
-    ix->nscopes = d->nstructs;
-  for (; ix->nscopes < d->nstructs; ix->nscopes++) {
-    if (id_map_put(&ix->scopes, d->structs[ix->nscopes].scope_id, 1)) {
-      id_map_free(&ix->scopes);
-      ix->scopes_off = 1;
-      return 0;
-    }
+  if (tab_ix_sync(&ix->sc, (const char *)d->structs, sizeof(dyn_struct_t),
+                  offsetof(dyn_struct_t, scope_id), d->nstructs)) {
+    tab_ix_free(&ix->sc);
+    ix->sc_off = 1;
+    return 0;
   }
-  return id_map_get(&ix->scopes, id) == NULL;
+  v = id_map_get(&ix->sc.map, id);
+  *last = v ? (uint32_t)*v : IX_NONE;
+  return 1;
 }
 
 static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
@@ -1752,19 +1754,29 @@ static void require_struct_size(capnp_dyn_t *d, uint64_t id, uint16_t dw,
   }
 }
 
+static void apply_pending_group(struct capnp_load_st *ld, dyn_struct_t *st,
+                                const dyn_struct_t *g) {
+  if (g == st || !g->is_group || g->scope_id != st->id)
+    return;
+  raise_struct_size(st, g->dwords, g->pwords);
+  if (ld->early)
+    ld->early--;
+}
+
 static void apply_pending_groups(capnp_dyn_t *d, dyn_struct_t *st) {
   struct capnp_load_st *ld = load_ids(d);
+  walk_ix_t *ix;
   uint32_t i;
-  if (!d || !st || !ld || ld->early == 0 || no_scope_row(d, st->id))
+  if (!d || !st || !ld || ld->early == 0)
     return;
-  for (i = 0; i < d->nstructs; i++) {
-    dyn_struct_t *g = &d->structs[i];
-    if (g == st || !g->is_group || g->scope_id != st->id)
-      continue;
-    raise_struct_size(st, g->dwords, g->pwords);
-    if (ld->early)
-      ld->early--;
+  if (scope_rows(d, st->id, &i)) {
+    ix = walk_ix_for(d);
+    for (; i != IX_NONE; i = ix->sc.prev[i])
+      apply_pending_group(ld, st, &d->structs[i]);
+    return;
   }
+  for (i = 0; i < d->nstructs; i++)
+    apply_pending_group(ld, st, &d->structs[i]);
 }
 
 /* A group field already stored on a loaded struct is the loadEmpty

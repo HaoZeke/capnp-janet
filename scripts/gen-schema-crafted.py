@@ -315,6 +315,24 @@ def many_nodes(shape, n):
     return make
 
 
+def pending_groups(n, dup):
+    # n groups whose scope no node has, 1 group scoped to struct 0xE0000,
+    # then n structs. With dup set, each of them has id 0xE0000, so each
+    # one's load looks for the groups scoped to it. Otherwise their ids
+    # differ and no group names them.
+    def make():
+        r = Req(2 * n + 1)
+        for k in range(n):
+            r.set_group(r.node(k, 0x100000 + k, "p:O%d" % k, ND_STRUCT,
+                               scope=0xFFFF0))
+        r.set_group(r.node(n, 0x200000, "p:G", ND_STRUCT, scope=0xE0000))
+        for k in range(n):
+            r.node(n + 1 + k, 0xE0000 if dup else 0x300000 + k, "p:S%d" % k,
+                   ND_STRUCT, scope=0xE0001)
+        return r.bytes()
+    return make
+
+
 def ann_alias(nf, na):
     # Struct B has nf Void fields. Each field's annotation pointer aliases
     # 1 list of na $Json.name("j") annotations. 1.6.1 reads annotations
@@ -981,6 +999,8 @@ LARGE = {
     "many-consts": many_nodes("consts", 64000),
     "many-structs": many_nodes("structs", 64000),
     "many-after-orphan": many_nodes("orphan", 256000),
+    "pending-groups-dup": pending_groups(25000, True),
+    "pending-groups-plain": pending_groups(25000, False),
     # 1.6.1 loads the first and fails the second on the traversal limit.
     "ann-alias-json-3964": ann_alias(3964, 300),
     "ann-alias-json-3965": ann_alias(3965, 300),

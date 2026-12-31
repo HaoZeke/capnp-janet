@@ -576,6 +576,24 @@ if command -v python3 >/dev/null; then
   done
 fi
 
+# The same limit holds when 25000 structs share 1 id after 25000 groups
+# that no struct scopes. The plain request gives each struct its own id.
+# 1.6.1 loads both.
+if command -v python3 >/dev/null; then
+  for p in pending-groups-dup:pending-groups-plain; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write ${p%%:*} \
+      "$TMP/flood.bin"
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write ${p##*:} \
+      "$TMP/plain.bin"
+    plain=$("$BIN" load-time "$TMP/plain.bin" 3)
+    flood=$("$BIN" load-time "$TMP/flood.bin" 3)
+    if ((flood > 4 * plain + 20000000)); then
+      echo "${p%%:*} took $flood ns against $plain ns for ${p##*:}" >&2
+      exit 1
+    fi
+  done
+fi
+
 # Each generic level below binds its parameter in 250 more lists.
 # A binding past 65535 lists fails the JSON walk like a spent binding
 # budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read
