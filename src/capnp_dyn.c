@@ -755,12 +755,25 @@ static const char *node_text(const capnp_ptr_t *s, uint16_t idx) {
   return t;
 }
 
+/* A name the loader keeps. 1.6.1 copies the node before it reads a name,
+ * so a name past the traversal limit fails the load: the result is 1 and
+ * the fault is recorded. Any other failure reads as an empty name. */
+static int kept_text(const capnp_ptr_t *s, uint16_t idx, const char **out) {
+  const char *t = NULL;
+  size_t n = 0;
+  int rc = capnp_get_text(s, idx, &t, &n);
+  *out = rc == CAPNP_OK && t ? t : "";
+  return rc == CAPNP_ERR_TRAVERSAL;
+}
+
 static char *name_dup(const char *s);
 
-/* Suffixes of the display name. Both are NUL terminated. */
-static void name_parts(const capnp_ptr_t *node, const char **full,
-                       const char **shortn) {
-  const char *disp = node_text(node, 0);
+/* Suffixes of the display name. Both are NUL terminated. The result is
+ * 1 when the read ran out of traversal budget. */
+static int name_parts(const capnp_ptr_t *node, const char **full,
+                      const char **shortn) {
+  const char *disp;
+  int over = kept_text(node, 0, &disp);
   uint32_t plen = capnp_get_u32(node, 8, 0);
   const char *colon = disp ? strrchr(disp, ':') : NULL;
   const char *fs = colon ? colon + 1 : (disp ? disp : "");
@@ -771,12 +784,15 @@ static void name_parts(const capnp_ptr_t *node, const char **full,
     *shortn = disp + plen;
   else
     *shortn = fs;
+  return over;
 }
 
+/* -1 when out of memory. 1 when the display name ran out of traversal
+ * budget; both names are then empty. */
 static int store_type_names(const capnp_ptr_t *node, char **full,
                             char **shortn) {
   const char *fs, *ss;
-  name_parts(node, &fs, &ss);
+  int over = name_parts(node, &fs, &ss);
   *full = name_dup(fs);
   *shortn = name_dup(ss);
   if (!*full || !*shortn) {
@@ -786,7 +802,7 @@ static int store_type_names(const capnp_ptr_t *node, char **full,
     *shortn = NULL;
     return -1;
   }
-  return 0;
+  return over;
 }
 
 static void free_charp(char **p) {
@@ -1388,38 +1404,37 @@ static int enumerant_annotations(capnp_dyn_t *d, const capnp_ptr_t *ev,
   return 0;
 }
 
-static void load_default(const capnp_ptr_t *field, dyn_field_t *f) {
-  capnp_ptr_t value;
+static void load_default(const capnp_ptr_t *value, dyn_field_t *f) {
   uint16_t which;
   f->def_bits = 0;
   f->has_def_val = 0;
-  if (capnp_getp(field, 3, &value) != CAPNP_OK || value.kind != CAPNP_PK_STRUCT)
+  if (!value || value->kind != CAPNP_PK_STRUCT)
     return;
-  f->def_val = value;
+  f->def_val = *value;
   f->has_def_val = 1;
-  which = capnp_get_u16(&value, 0, 0xffff);
+  which = capnp_get_u16(value, 0, 0xffff);
   switch (which) {
   case TY_BOOL:
-    f->def_bits = (uint64_t)capnp_get_bool(&value, 16, 0);
+    f->def_bits = (uint64_t)capnp_get_bool(value, 16, 0);
     break;
   case TY_I8:
   case TY_U8:
-    f->def_bits = capnp_get_u8(&value, 2, 0);
+    f->def_bits = capnp_get_u8(value, 2, 0);
     break;
   case TY_I16:
   case TY_U16:
   case TY_ENUM:
-    f->def_bits = capnp_get_u16(&value, 2, 0);
+    f->def_bits = capnp_get_u16(value, 2, 0);
     break;
   case TY_I32:
   case TY_U32:
   case TY_F32:
-    f->def_bits = capnp_get_u32(&value, 4, 0);
+    f->def_bits = capnp_get_u32(value, 4, 0);
     break;
   case TY_I64:
   case TY_U64:
   case TY_F64:
-    f->def_bits = capnp_get_u64(&value, 8, 0);
+    f->def_bits = capnp_get_u64(value, 8, 0);
     break;
   default:
     break;
@@ -1604,15 +1619,14 @@ static int name_set_seen(name_set_t *ns, const char *name) {
 }
 
 /* schema-loader.c++ slot width: data bits and whether the slot is a pointer. */
-static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
+static void slot_width(const capnp_ptr_t *typ, uint32_t *bits,
                        uint32_t *is_ptr) {
-  capnp_ptr_t typ;
   uint16_t w;
   *bits = 0;
   *is_ptr = 0;
-  if (capnp_getp(field, 2, &typ) != CAPNP_OK || typ.kind != CAPNP_PK_STRUCT)
+  if (!typ || typ->kind != CAPNP_PK_STRUCT)
     return;
-  w = capnp_get_u16(&typ, 0, 0xffff);
+  w = capnp_get_u16(typ, 0, 0xffff);
   switch (w) {
   case TY_BOOL:
     *bits = 1;
@@ -1651,11 +1665,11 @@ static void slot_width(const capnp_ptr_t *field, uint32_t *bits,
 
 /* fieldBits * (offset + 1) and the pointer form. schema-loader.c++ uses a
  * uint64 product so an offset near 2^32 cannot wrap into range. */
-static int slot_offset_oob(const dyn_struct_t *st, const capnp_ptr_t *field,
+static int slot_offset_oob(const dyn_struct_t *st, const capnp_ptr_t *typ,
                            uint32_t offset) {
   uint32_t bits32 = 0, is_ptr32 = 0;
   uint64_t bits, is_ptr, next;
-  slot_width(field, &bits32, &is_ptr32);
+  slot_width(typ, &bits32, &is_ptr32);
   bits = bits32;
   is_ptr = is_ptr32;
   next = (uint64_t)offset + 1u;
@@ -1775,7 +1789,28 @@ static void clear_load_ids(capnp_dyn_t *d) {
   ld->early = ld->nph = ld->phcap = 0;
 }
 
-static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
+/* A validator read is not charged: 1.6.1 validates its unchecked copy.
+ * The counter, the pending amplification and the fault record are put
+ * back afterward. */
+typedef struct {
+  uint64_t left;
+  struct capnp_load_st load;
+} free_read_t;
+
+static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
+  r->left = d->msg.traversal_left;
+  r->load = *load_ids(d);
+  d->msg.traversal_left = UINT64_MAX;
+}
+
+static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
+  d->msg.traversal_left = r->left;
+  *load_ids(d) = r->load;
+}
+
+/* The name is error text. 1.6.1 prints it from the schema it loaded, so
+ * the read is not charged. */
+static int prior_decl(capnp_dyn_t *d, uint64_t id, uint16_t *kind,
                       const char **name) {
   uint32_t i, n;
   if (!d || d->nodes_list.kind != CAPNP_PK_LIST)
@@ -1800,7 +1835,12 @@ static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
     if (capnp_get_u64(&node, 0, 0) != id)
       continue;
     *kind = capnp_get_u16(&node, 12, 0xffff);
-    *name = node_text(&node, 0);
+    {
+      free_read_t fr;
+      free_read_begin(d, &fr);
+      *name = node_text(&node, 0);
+      free_read_end(d, &fr);
+    }
     return 1;
   }
   return 0;
@@ -1996,25 +2036,6 @@ static void note_group_ref(capnp_dyn_t *d, const dyn_struct_t *st,
   note_reject(d, st->name, st->id, msg);
 }
 
-/* A validator read is not charged: 1.6.1 validates its unchecked copy.
- * The counter, the pending amplification and the fault record are put
- * back afterward. */
-typedef struct {
-  uint64_t left;
-  struct capnp_load_st load;
-} free_read_t;
-
-static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
-  r->left = d->msg.traversal_left;
-  r->load = *load_ids(d);
-  d->msg.traversal_left = UINT64_MAX;
-}
-
-static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
-  d->msg.traversal_left = r->left;
-  *load_ids(d) = r->load;
-}
-
 static int member_name_bad(capnp_dyn_t *d, const capnp_ptr_t *m, char *msg,
                            size_t n);
 
@@ -2030,9 +2051,12 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->node_ptr = *node;
   st->id = capnp_get_u64(node, 0, 0);
   st->scope_id = capnp_get_u64(node, 16, 0);
-  if (store_type_names(node, &st->name, &st->short_name)) {
+  rc = store_type_names(node, &st->name, &st->short_name);
+  if (rc) {
+    if (rc > 0)
+      note_fault_reject(d, st->name, st->id);
     drop_last_struct(d);
-    return CAPNP_ERR_ALLOC;
+    return rc > 0 ? CAPNP_OK : CAPNP_ERR_ALLOC;
   }
   /* Validator checks this before the struct body. getParameters is a
    * struct list, so a bit list or a struct pointer fails here. */
@@ -2073,9 +2097,15 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       st->nparams = np;
       for (i = 0; i < np; i++) {
         capnp_ptr_t p;
+        const char *pname;
         if (capnp_list_get_struct(&params, i, &p) != CAPNP_OK)
           continue;
-        st->params[i] = name_dup(node_text(&p, 0));
+        if (kept_text(&p, 0, &pname)) {
+          note_fault_reject(d, st->name, st->id);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        st->params[i] = name_dup(pname);
         if (!st->params[i])
           return CAPNP_ERR_ALLOC;
       }
@@ -2175,7 +2205,13 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           return CAPNP_OK;
         }
       }
-      fname = node_text(&f, 0);
+      if (kept_text(&f, 0, &fname)) {
+        note_fault_reject(d, st->name, st->id);
+        free(saw);
+        free(saw_disc);
+        drop_last_struct(d);
+        return CAPNP_OK;
+      }
       if (name_set_seen(&names, fname)) {
         char msg[384];
         snprintf(msg, sizeof(msg),
@@ -2323,6 +2359,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         pend[np++] = df->group_id;
         continue;
       }
+      df->offset = capnp_get_u32(&f, 4, 0);
       if (fwhich == 0) {
         capnp_ptr_t val;
         uint16_t tw = 0, vw = 0;
@@ -2354,29 +2391,27 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
             return CAPNP_OK;
           }
         }
+        if (slot_offset_oob(st, &typ, df->offset)) {
+          char msg[384];
+          snprintf(msg, sizeof(msg),
+                   "no schema node loaded; expected fieldBits * (offset + 1) <= "
+                   "dataSizeInBits && fieldIsPointer * (offset + 1) <= "
+                   "pointerCount; field offset out-of-bounds; offset = %u; "
+                   "dataSizeInBits = %u; pointerCount = %u",
+                   (unsigned)df->offset, (unsigned)st->dwords * 64u,
+                   (unsigned)st->pwords);
+          note_reject(d, st->name, st->id, msg);
+          free(saw);
+          free(saw_disc);
+          drop_last_struct(d);
+          return CAPNP_OK;
+        }
+        if (typ.kind == CAPNP_PK_STRUCT) {
+          df->type_proto = typ;
+          df->has_type_proto = 1;
+        }
+        load_default(&val, df);
       }
-      df->offset = capnp_get_u32(&f, 4, 0);
-      if (fwhich == 0 && slot_offset_oob(st, &f, df->offset)) {
-        char msg[384];
-        snprintf(msg, sizeof(msg),
-                 "no schema node loaded; expected fieldBits * (offset + 1) <= "
-                 "dataSizeInBits && fieldIsPointer * (offset + 1) <= "
-                 "pointerCount; field offset out-of-bounds; offset = %u; "
-                 "dataSizeInBits = %u; pointerCount = %u",
-                 (unsigned)df->offset, (unsigned)st->dwords * 64u,
-                 (unsigned)st->pwords);
-        note_reject(d, st->name, st->id, msg);
-        free(saw);
-        free(saw_disc);
-        drop_last_struct(d);
-        return CAPNP_OK;
-      }
-      if (fwhich == 0 && capnp_getp(&f, 2, &typ) == CAPNP_OK &&
-          typ.kind == CAPNP_PK_STRUCT) {
-        df->type_proto = typ;
-        df->has_type_proto = 1;
-      }
-      load_default(&f, df);
     }
     free(saw);
     free(saw_disc);
@@ -2409,6 +2444,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_enum_t *en;
   capnp_ptr_t enumerants, params;
   uint32_t i, n;
+  int rc;
   if (d->nenums == d->ecap) {
     uint32_t ncap = d->ecap ? d->ecap * 2u : 8u;
     dyn_enum_t *p =
@@ -2422,13 +2458,16 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   memset(en, 0, sizeof(*en));
   en->id = capnp_get_u64(node, 0, 0);
   en->scope_id = capnp_get_u64(node, 16, 0);
-  if (store_type_names(node, &en->name, &en->short_name)) {
+  rc = store_type_names(node, &en->name, &en->short_name);
+  if (rc) {
+    if (rc > 0)
+      note_fault_reject(d, en->name, en->id);
     free(en->name);
     free(en->short_name);
     en->name = NULL;
     en->short_name = NULL;
     pop_enum(d);
-    return CAPNP_ERR_ALLOC;
+    return rc > 0 ? CAPNP_OK : CAPNP_ERR_ALLOC;
   }
   if (capnp_get_struct_list(node, 5, &params)) {
     note_fault_reject(d, en->name, en->id);
@@ -2477,6 +2516,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     for (i = 0; i < n; i++) {
       capnp_ptr_t ev;
       uint16_t co;
+      const char *ename;
       if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK) {
         note_fault_reject(d, en->name, en->id);
         free(saw);
@@ -2502,11 +2542,22 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
           return CAPNP_OK;
         }
       }
-      if (name_set_seen(&names, node_text(&ev, 0))) {
+      if (kept_text(&ev, 0, &ename)) {
+        note_fault_reject(d, en->name, en->id);
+        free(saw);
+        free_enum_vals(en);
+        free(en->name);
+        free(en->short_name);
+        en->name = NULL;
+        en->short_name = NULL;
+        pop_enum(d);
+        return CAPNP_OK;
+      }
+      if (name_set_seen(&names, ename)) {
         char msg[384];
         snprintf(msg, sizeof(msg),
                  "no schema node loaded; duplicate name; name = %s",
-                 node_text(&ev, 0));
+                 ename);
         note_reject(d, en->name, en->id, msg);
         free(saw);
         free_enum_vals(en);
@@ -2524,7 +2575,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
                  "no schema node loaded; expected enumerant.getCodeOrder() < "
                  "enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; "
                  "invalid codeOrder; enumerant.getName() = %s",
-                 node_text(&ev, 0));
+                 ename);
         note_reject(d, en->name, en->id, msg);
         free(saw);
         free_enum_vals(en);
@@ -2536,7 +2587,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         return CAPNP_OK;
       }
       saw[co] = 1;
-      en->vals[i].name = name_dup(node_text(&ev, 0));
+      en->vals[i].name = name_dup(ename);
       en->vals[i].json_name =
           en->vals[i].name ? name_dup(en->vals[i].name) : NULL;
       if (!en->vals[i].name || !en->vals[i].json_name) {
@@ -2736,8 +2787,12 @@ static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
   capnp_ptr_t node;
   const char *nm = "";
   if (src != 0xffffffffu &&
-      capnp_list_get_struct(&w->d->nodes_list, src, &node) == CAPNP_OK)
+      capnp_list_get_struct(&w->d->nodes_list, src, &node) == CAPNP_OK) {
+    free_read_t fr;
+    free_read_begin(w->d, &fr);
     nm = node_text(&node, 0);
+    free_read_end(w->d, &fr);
+  }
   if (placeholder)
     snprintf(buf, n, "(unknown type used by %s)", nm ? nm : "");
   else
@@ -3408,16 +3463,21 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   for (i = 0; i < n; i++) {
     capnp_ptr_t m;
     uint16_t co;
+    const char *mname;
     if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK) {
       fault_text(w);
       return 1;
     }
     if (member_name_bad(w->d, &m, w->err, w->errn))
       return 1;
-    if (name_set_seen(&names, node_text(&m, 0))) {
+    if (kept_text(&m, 0, &mname)) {
+      fault_text(w);
+      return 1;
+    }
+    if (name_set_seen(&names, mname)) {
       snprintf(w->err, w->errn,
                "no schema node loaded; duplicate name; name = %s",
-               node_text(&m, 0));
+               mname);
       return 1;
     }
     co = capnp_get_u16(&m, 0, 0);

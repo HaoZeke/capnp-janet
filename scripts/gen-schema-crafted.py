@@ -783,6 +783,90 @@ def alias_file_name(k):
 ALIAS_KINDS = ("struct", "comp", "void", "bit", "byte", "two", "four",
                "eight", "ptr", "text", "far")
 
+TAIL_ALIAS = 126
+LONG = "n" * 150
+HUGE = "n" * 8000
+
+
+def tail_req(tail, pad):
+    # TAIL_ALIAS structs that each copy 1 shared alias byte object, struct
+    # z:P whose unread annotation value is an EIGHT list of pad words, then
+    # the tail nodes. Each pad word costs 1.6.1 1 word, so the largest pad
+    # it loads leaves no traversal limit past the tail, and 1 more fails.
+    def make():
+        nt = {"enum": 2, "slots": 1, "dup-method": 2, "kind": 2,
+              "scope-kind": 2}[tail]
+        r = Req(TAIL_ALIAS + 1 + nt)
+        tag = None
+        for i in range(TAIL_ALIAS):
+            s = r.node(i, 0xB000 + i, "z:S%d" % i, ND_STRUCT)
+            at = r.ptr(s, NODE, 2)
+            if tag is None:
+                (a,) = r.m.comp(at, 1, (1, 2))
+                r.m.put_at(a, 0, "Q", 0x5A5A5A5A5A5A5A5A)
+                v = r.m.struct(a + 1, VALUE)
+                alias_object(r.m, r.ptr(v, VALUE, 0), "byte")
+                tag = a - 1
+            else:
+                r.m.lptr(at, tag, COMP, 3)
+        s = r.node(TAIL_ALIAS, 0xBFFF, "z:P", ND_STRUCT)
+        (a,) = r.m.comp(r.ptr(s, NODE, 2), 1, (1, 2))
+        r.m.put_at(a, 0, "Q", 0x5A5A5A5A5A5A5A5A)
+        v = r.m.struct(a + 1, VALUE)
+        r.m.lptr(r.ptr(v, VALUE, 0), r.m.alloc(pad), EIGHT, pad)
+        i = TAIL_ALIAS + 1
+        if tail == "enum":
+            # Enum E with 20 enumerants e<k><HUGE>, and struct T with 1
+            # field of type E.
+            e = r.node(i, 0xC001, "z:E", ND_ENUM)
+            for k, ev in enumerate(r.members(e, 20, ENUMERANT)):
+                r.m.put_at(ev, 0, "H", k)
+                r.m.text(r.ptr(ev, ENUMERANT, 0), "e%d" % k + HUGE)
+            t = r.node(i + 1, 0xC002, "z:T", ND_STRUCT)
+            r.m.put_at(t, 14, "H", 1)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "e", 0)
+            ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(ty, 0, "H", TY_ENUM)
+            r.m.put_at(ty, 8, "Q", 0xC001)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_ENUM)
+        elif tail == "slots":
+            # Struct T with 200 Void slot fields.
+            t = r.node(i, 0xC002, "z:T", ND_STRUCT)
+            for k, f in enumerate(r.members(t, 200, FIELD)):
+                r.field_name(f, "f%d" % k, k)
+                r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+                r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        elif tail == "dup-method":
+            # Interface I with 2 methods named m<LONG> that take and
+            # return struct z:T.
+            r.node(i, 0xC002, "z:T", ND_STRUCT)
+            n = r.node(i + 1, 0xC004, "z:I", ND_IFACE)
+            for k, m in enumerate(r.members(n, 2, METHOD)):
+                r.m.put_at(m, 0, "H", k)
+                r.m.text(r.ptr(m, METHOD, 0), "m" + LONG)
+                r.m.put_at(m, 8, "Q", 0xC002)
+                r.m.put_at(m, 16, "Q", 0xC002)
+        elif tail == "scope-kind":
+            # Enum z:<LONG>, then group z:G whose scope id names it.
+            r.node(i, 0xC001, "z:" + LONG, ND_ENUM)
+            r.set_group(r.node(i + 1, 0xC003, "z:G", ND_STRUCT, scope=0xC001))
+        else:
+            # Enum z:<LONG>, then struct T with 1 field whose struct type
+            # names that enum.
+            r.node(i, 0xC001, "z:" + LONG, ND_ENUM)
+            t = r.node(i + 1, 0xC002, "z:T", ND_STRUCT)
+            r.m.put_at(t, 24, "H", 1)
+            (f,) = r.members(t, 1, FIELD)
+            r.field_name(f, "s", 0)
+            ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.put_at(ty, 0, "H", TY_STRUCT)
+            r.m.put_at(ty, 8, "Q", 0xC001)
+            r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H",
+                       TY_STRUCT)
+        return r.bytes()
+    return make
+
 
 CASES = {
     "ref-group-enum": ref_group_enum,
@@ -878,6 +962,14 @@ for _k in (127, 128):
         LARGE["alias-%s-%d" % (_kind, _k)] = alias_ann_value(_kind, _k)
     LARGE["alias-ann-bits-%d" % _k] = alias_ann_bits(_k)
     LARGE["alias-file-name-%d" % _k] = alias_file_name(_k)
+# The largest pad at which 1.6.1 loads the tail or gives its own error.
+# Each tail-<name>-over request has 1 more pad word and fails on the
+# traversal limit.
+TAIL_PAD = {"enum": 109941, "slots": 127038, "dup-method": 129983,
+            "kind": 130003, "scope-kind": 130009}
+for _t, _p in TAIL_PAD.items():
+    LARGE["tail-%s" % _t] = tail_req(_t, _p)
+    LARGE["tail-%s-over" % _t] = tail_req(_t, _p + 1)
 
 
 def main():

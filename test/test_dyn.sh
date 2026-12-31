@@ -518,6 +518,33 @@ if command -v python3 >/dev/null; then
   done
 fi
 
+# The same alias structs, then a pad that leaves 1.6.1 no traversal limit
+# past the last node: 20 enumerants with 8001-byte names, 200 slot fields,
+# 2 methods with 1 151-byte name, or a struct type or group scope that
+# names an enum with a 152-byte name. The loader reads each name, Type and
+# Value once, so each loads or gives the 1.6.1 error, names included, and
+# fails on the limit with 1 more pad word.
+if command -v python3 >/dev/null; then
+  n150=$(printf 'n%.0s' $(seq 150))
+  kind="expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 49153; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = z:$n150"
+  e19="e19$(printf 'n%.0s' $(seq 8000))"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-enum "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T "{\"e\":\"$e19\"}" "{\"e\": \"$e19\"}"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-slots "$TMP/tail.bin"
+  "$BIN" load-time "$TMP/tail.bin" 1 >/dev/null
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-dup-method "$TMP/tail.bin"
+  "$BIN" json-trip "$TMP/tail.bin" T '{}' "load-error:duplicate name; name = m$n150"
+  for t in kind scope-kind; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$t "$TMP/tail.bin"
+    "$BIN" json-trip "$TMP/tail.bin" T '{}' "load-error:$kind"
+  done
+  for t in enum slots dup-method kind scope-kind; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write tail-$t-over "$TMP/tail.bin"
+    "$BIN" json-trip "$TMP/tail.bin" T '{}' \
+      "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+  done
+fi
+
 # The id and name indexes take a seed per process. A hostile request
 # built against an unseeded hash must load within 4 times the CPU time of
 # a plain request of the same size, plus 20 ms for timer noise. CPU time
