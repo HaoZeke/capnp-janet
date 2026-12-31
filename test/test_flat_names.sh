@@ -1529,6 +1529,8 @@ import sys
 import time
 
 helper, plain, padded, typ, out = sys.argv[1:6]
+# ru_maxrss counts bytes on macOS and KiB elsewhere.
+unit = 1024 if sys.platform == "darwin" else 1
 
 
 def run(req):
@@ -1536,7 +1538,7 @@ def run(req):
     subprocess.run([helper, req, typ, '{"w":7}', out], check=True,
                    stdout=subprocess.DEVNULL)
     return (time.monotonic() - t,
-            resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+            resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // unit)
 
 
 _, base = run(plain)
