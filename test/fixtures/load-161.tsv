@@ -133,8 +133,11 @@ schema-crafted/json-enumerant-name-null.bin	ok
 schema-crafted/json-enumerant-name-valtext.bin	ok
 schema-crafted/json-field-anns-bit.bin	ok
 schema-crafted/json-field-anns-struct.bin	ok
+schema-crafted/json-field-base64-struct.bin	ok
+schema-crafted/json-field-disc-data.bin	ok
 schema-crafted/json-field-flatten-ptr0text.bin	ok
 schema-crafted/json-field-flatten-void.bin	ok
+schema-crafted/json-field-hex-struct.bin	ok
 schema-crafted/json-field-name-ptr0struct.bin	ok
 schema-crafted/json-field-name-valtext.bin	ok
 schema-crafted/json-node-anns-struct.bin	ok

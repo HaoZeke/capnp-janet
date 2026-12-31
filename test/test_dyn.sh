@@ -501,6 +501,41 @@ done
 "$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
 "$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
 
+# JsonCodec in 1.6.1 checks the field of a $Json.discriminator, base64 or
+# hex annotation when it reads the annotation, in annotation order.
+B64_DATA="expected field.getType().isData(); only Data can be marked for base64 encoding"
+HEX_DATA="expected field.getType().isData(); only Data can be marked for hex encoding"
+"$BIN" json-trip "$CRAFTED/json-field-disc-data.bin" S '{"e":"aa"}' \
+  "error:expected fieldProto.isGroup(); only unions can have discriminator"
+"$BIN" json-trip "$CRAFTED/json-field-base64-struct.bin" S '{"e":"aa"}' "error:$B64_DATA"
+"$BIN" json-trip "$CRAFTED/json-field-hex-struct.bin" S '{"e":"aa"}' "error:$HEX_DATA"
+cat >"$TMP/jsonchk.capnp" <<'EOF'
+@0xe4a8c0ffee2600b5;
+using Json = import "/capnp/compat/json.capnp";
+struct B64Text { t @0 :Text $Json.base64; }
+struct HexList { l @0 :List(UInt8) $Json.hex; }
+struct HexAny { a @0 :AnyPointer $Json.hex; }
+struct B64Data { a @0 :Data $Json.base64; }
+struct Inner { x @0 :UInt32; }
+struct FlatThenB64 { p @0 :Inner $Json.flatten() $Json.base64; }
+struct B64ThenFlat { p @0 :Text $Json.base64 $Json.flatten(); }
+struct G(T) { a @0 :T $Json.base64; }
+struct UseGData { g @0 :G(Data); }
+struct UseGText { g @0 :G(Text); }
+struct Nested { n @0 :B64Text; }
+EOF
+for c in B64Text:B64_DATA HexList:HEX_DATA HexAny:HEX_DATA B64Data: \
+  FlatThenB64:B64_DATA B64ThenFlat:B64_DATA UseGData: UseGText:B64_DATA \
+  Nested:B64_DATA; do
+  want=${c##*:}
+  got=$(printf '{}\n' | "$CLI" convert -I"$INC" json:binary "$TMP/jsonchk.capnp" "${c%%:*}" 2>&1 >/dev/null || true)
+  if [ -n "$want" ]; then want="capnp-eval: ${!want}"; fi
+  if [ "$got" != "$want" ]; then
+    echo "jsonchk ${c%%:*}: got '$got', want '$want'" >&2
+    exit 1
+  fi
+done
+
 # Of 2 struct nodes with 1 id, 1.6.1 keeps the one with more fields,
 # whichever comes first.
 "$BIN" json-trip "$CRAFTED/dup-older.bin" S '{"f0":1,"f1":5}' '{"f0": 1, "f1": 5}'

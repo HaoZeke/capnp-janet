@@ -503,6 +503,7 @@ def enumerant_ann_ptr():
 
 
 JSON_FLATTEN, JSON_DISC = 0x82D3E852AF0336BF, 0xCFA794E8D19A0162
+JSON_HEX = 0xF061E22F0AE5C7B5
 
 
 def json_ann_list(r, at, shape, aid=0, value=None):
@@ -1258,6 +1259,10 @@ CASES = {
     "json-field-name-ptr0struct": json_ann(field=("comp", JSON_NAME, "ptr0struct")),
     "json-field-flatten-ptr0text": json_ann(field=("comp", JSON_FLATTEN, "ptr0text"), flat=True),
     "json-field-flatten-void": json_ann(field=("comp", JSON_FLATTEN, "prefix"), flat=True),
+    # JsonCodec checks the field type of these annotations at each call.
+    "json-field-disc-data": json_ann(field=("comp", JSON_DISC, None)),
+    "json-field-base64-struct": json_ann(field=("comp", JSON_BASE64, None), flat=True),
+    "json-field-hex-struct": json_ann(field=("comp", JSON_HEX, None), flat=True),
     "json-node-anns-struct": json_ann(node=("struct",)),
     "json-node-disc-optname-struct": json_ann(node=("comp", JSON_DISC, "optname-struct")),
     "json-enumerant-anns-struct": json_ann(enumerant=("struct",)),

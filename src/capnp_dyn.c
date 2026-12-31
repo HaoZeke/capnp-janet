@@ -167,6 +167,10 @@ typedef struct {
   disc_opts_t sub_disc;
   int json_data_mode; /* 0 array, 1 base64, 2 hex */
   char *json_err; /* as in dyn_enum_val_t */
+  /* The JSON annotations that JsonCodec checks against the field, in
+   * the order of their first use. */
+  uint8_t json_chk[4];
+  uint8_t njson_chk;
 } dyn_field_t;
 
 typedef struct {
@@ -1300,6 +1304,17 @@ static int ann_at(capnp_dyn_t *d, const capnp_ptr_t *anns, uint32_t i,
   return 0;
 }
 
+enum { JCHK_FLATTEN = 1, JCHK_DISC, JCHK_BASE64, JCHK_HEX };
+
+static void json_chk_add(dyn_field_t *df, uint8_t c) {
+  uint8_t i;
+  for (i = 0; i < df->njson_chk; i++)
+    if (df->json_chk[i] == c)
+      return;
+  if (df->njson_chk < sizeof(df->json_chk))
+    df->json_chk[df->njson_chk++] = c;
+}
+
 static int field_annotations(capnp_dyn_t *d, const capnp_ptr_t *fnode,
                              dyn_field_t *df) {
   capnp_ptr_t anns;
@@ -1335,6 +1350,7 @@ static int field_annotations(capnp_dyn_t *d, const capnp_ptr_t *fnode,
     } else if (id == JSON_FLATTEN_ANN_ID) {
       char *px = NULL;
       df->json_flatten = 1;
+      json_chk_add(df, JCHK_FLATTEN);
       rc = parse_flatten_options(d, &val, &px, &df->json_err);
       if (rc < 0)
         return -1;
@@ -1343,13 +1359,16 @@ static int field_annotations(capnp_dyn_t *d, const capnp_ptr_t *fnode,
       if (rc)
         return 0;
     } else if (id == JSON_DISC_ANN_ID) {
+      json_chk_add(df, JCHK_DISC);
       rc = parse_disc_options(d, &val, &df->sub_disc, &df->json_err);
       if (rc)
         return rc < 0 ? -1 : 0;
     } else if (id == JSON_BASE64_ANN_ID) {
       df->json_data_mode = 1;
+      json_chk_add(df, JCHK_BASE64);
     } else if (id == JSON_HEX_ANN_ID) {
       df->json_data_mode = 2;
+      json_chk_add(df, JCHK_HEX);
     }
   }
   return 0;
@@ -9017,6 +9036,56 @@ static int flat_note_field(capnp_dyn_t *d, flat_cyc_node_t *fr,
                         &fr->st->fields[fr->i], &fr->names, &fr->tags);
 }
 
+/* The checks JsonCodec makes as it reads the annotations of a field,
+ * in annotation order. -1 sets the 1.6.1 error. */
+static int json_field_checks(capnp_dyn_t *d, const dyn_field_t *f,
+                             const dyn_struct_t *st, const brand_env_t *brand) {
+  uint8_t i;
+  for (i = 0; i < f->njson_chk; i++) {
+    uint8_t c = f->json_chk[i];
+    if (c == JCHK_FLATTEN && !f->is_group) {
+      int through = 0;
+      dyn_struct_t *raw = flat_field_struct(d, f, &through);
+      if (through || !raw) {
+        uint16_t tw = 0xffff;
+        if (f->has_type_proto)
+          tw = capnp_get_u16(&f->type_proto, 0, 0xffff);
+        if (tw != TY_ANY) {
+          flat_type_err(d, f, st);
+          return -1;
+        }
+      }
+    } else if (c == JCHK_DISC && !f->is_group) {
+      dyn_set_err(d, "expected fieldProto.isGroup(); only unions can have "
+                     "discriminator");
+      return -1;
+    } else if (c == JCHK_BASE64 || c == JCHK_HEX) {
+      uint16_t tw = 0xffff;
+      int data = 0;
+      if (!f->is_group && f->has_type_proto)
+        tw = capnp_get_u16(&f->type_proto, 0, 0xffff);
+      if (tw == TY_DATA) {
+        data = 1;
+      } else if (tw == TY_ANY) {
+        rtype_t ft;
+        if (resolve_field_type(d, f, brand, &ft) == 0) {
+          data = ft.list_depth == 0 && ft.which == TY_DATA;
+          free_rtype(&ft);
+        }
+      }
+      if (!data) {
+        dyn_set_err(d, c == JCHK_BASE64
+                           ? "expected field.getType().isData(); only Data "
+                             "can be marked for base64 encoding"
+                           : "expected field.getType().isData(); only Data "
+                             "can be marked for hex encoding");
+        return -1;
+      }
+    }
+  }
+  return 0;
+}
+
 static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
                                 const brand_env_t *root_brand) {
   flat_cyc_node_t *stack = NULL, *done = NULL, *queue = NULL;
@@ -9210,20 +9279,9 @@ static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
           rc = -1;
           break;
         }
-        if (f->json_flatten && !f->is_group) {
-          int through = 0;
-          dyn_struct_t *raw = flat_field_struct(d, f, &through);
-          if (through || !raw) {
-            uint16_t tw = 0xffff;
-            if (f->has_type_proto)
-              tw = capnp_get_u16(&f->type_proto, 0, 0xffff);
-            if (tw != TY_ANY) {
-              flat_type_err(d, f, fr->st);
-              rc = -1;
-              break;
-            }
-          }
-        }
+        rc = json_field_checks(d, f, fr->st, &fr->brand);
+        if (rc)
+          break;
         {
           int er = flat_take_edge(d, f, &fr->brand, &sub, &edge, &immediate,
                                   &depend);
