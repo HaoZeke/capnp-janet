@@ -138,3 +138,7 @@
 [suppress_function]
   change_kind = added-function
   name = capnp_rpc_flow_check
+
+[suppress_function]
+  change_kind = added-function
+  name = capnp_canonicalize_struct

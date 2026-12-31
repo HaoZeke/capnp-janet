@@ -668,6 +668,27 @@ int capnp_canonicalize(const capnp_message_t *m, uint8_t **out,
   return canonicalize_root(&root, out, out_len);
 }
 
+/* AnyStruct::Reader::canonicalize, which is StructReader::canonicalize:
+ * totalSize, then setStruct with canonical set. */
+int capnp_canonicalize_struct(const capnp_ptr_t *s, uint8_t **out,
+                              size_t *out_len) {
+  int rc;
+  if (!s || !out || !out_len)
+    return CAPNP_ERR_ARG;
+  *out = NULL;
+  *out_len = 0;
+  if (s->kind == CAPNP_PK_NULL)
+    return canonicalize_root(s, out, out_len);
+  if (s->kind != CAPNP_PK_STRUCT)
+    return CAPNP_ERR_KIND;
+  if (!s->msg)
+    return CAPNP_ERR_ARG;
+  rc = capnp_canon_account(s);
+  if (rc)
+    return rc;
+  return canonicalize_root(s, out, out_len);
+}
+
 /* The isCanonical walk keeps its open objects in a heap stack, so its
  * C stack use does not grow with depth_limit. A struct frame walks its
  * pointers, a pointer-list frame its elements and a composite frame

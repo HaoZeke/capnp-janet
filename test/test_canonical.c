@@ -122,6 +122,7 @@ struct oracle_row {
   unsigned long long trav;
   int nest;
   const char *in;
+  const char *path;
   int canon_rc;
   const char *canon;
   int is_rc;
@@ -153,8 +154,30 @@ static void tohex(const uint8_t *b, size_t n, char *out) {
   out[2 * n] = 0;
 }
 
-/* capnp_canonicalize and capnp_message_is_canonical against
- * AnyStruct::canonicalize and MessageReader::isCanonical. */
+/* The struct a path names, read as scripts/canonical-probe.cc reads it:
+ * `pK` is pointer K as a struct, `lK.I` is element I of pointer K. */
+static int walk_path(capnp_message_t *m, const char *path, capnp_ptr_t *out) {
+  capnp_ptr_t cur, next;
+  int rc = capnp_root(m, &cur);
+  while (rc == CAPNP_OK && *path) {
+    char *end;
+    unsigned long k = strtoul(path + 1, &end, 10);
+    rc = capnp_getp(&cur, (uint16_t)k, &next);
+    if (rc == CAPNP_OK && path[0] == 'l') {
+      unsigned long i = strtoul(end + 1, &end, 10);
+      capnp_ptr_t list = next;
+      rc = capnp_list_get_struct(&list, (uint32_t)i, &next);
+    }
+    cur = next;
+    path = *end == '/' ? end + 1 : end;
+  }
+  *out = cur;
+  return rc;
+}
+
+/* capnp_canonicalize, capnp_canonicalize_struct and
+ * capnp_message_is_canonical against AnyStruct::canonicalize and
+ * MessageReader::isCanonical. */
 static void test_oracle(void) {
   size_t r;
   for (r = 0; r < sizeof oracle / sizeof oracle[0]; r++) {
@@ -176,7 +199,15 @@ static void test_oracle(void) {
     }
     m.traversal_left = o->trav;
     m.depth_limit = o->nest;
-    rc = capnp_canonicalize(&m, &canon, &clen);
+    if (o->path[0]) {
+      capnp_ptr_t s;
+      rc = walk_path(&m, o->path, &s);
+      CHECK_EQ_U32(rc, CAPNP_OK, msg);
+      if (rc == CAPNP_OK)
+        rc = capnp_canonicalize_struct(&s, &canon, &clen);
+    } else {
+      rc = capnp_canonicalize(&m, &canon, &clen);
+    }
     CHECK_EQ_U32(rc, o->canon_rc, msg);
     if (rc == CAPNP_OK && o->canon_rc == CAPNP_OK) {
       char *got = malloc(2 * clen + 1);

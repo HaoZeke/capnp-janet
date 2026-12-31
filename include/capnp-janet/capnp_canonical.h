@@ -19,6 +19,17 @@
 CAPNP_JANET_EXPORT int capnp_canonicalize(const capnp_message_t *m, uint8_t **out, size_t *out_len);
 
 /*
+ * AnyStruct::Reader::canonicalize: the canonical form of the struct s,
+ * which can sit anywhere in its message, with s as the root. Output is
+ * as for capnp_canonicalize. A CAPNP_PK_NULL s is the default empty
+ * struct. A list returns CAPNP_ERR_KIND. Reads charge s->msg's
+ * traversal_left, as other reads through s do, and nested objects
+ * count against s->depth_left.
+ */
+CAPNP_JANET_EXPORT int capnp_canonicalize_struct(const capnp_ptr_t *s, uint8_t **out,
+                                                 size_t *out_len);
+
+/*
  * MessageReader::isCanonical. *out is 1 when segment 0 holds the root in
  * canonical form and nothing else, and segment 1 is absent or empty.
  * Reads charge m's traversal_left and check its depth_limit on a copy,
