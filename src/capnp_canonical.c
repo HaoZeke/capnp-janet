@@ -693,7 +693,9 @@ int capnp_canonicalize_struct(const capnp_ptr_t *s, uint8_t **out,
  * C stack use does not grow with depth_limit. A struct frame walks its
  * pointers, a pointer-list frame its elements and a composite frame
  * its elements. A head is the root head (-1) or the `own` head of the
- * composite frame at that index. */
+ * composite frame at that index. Each step starts with 2 spare frames,
+ * so a reader writes the next object into fr[n].p and a push is n + 1;
+ * frame addresses do not move within a step. */
 enum { IC_STRUCT, IC_ELEM, IC_PLIST, IC_CLIST };
 
 #define IC_INLINE_FRAMES 32
@@ -722,26 +724,39 @@ static size_t *ic_head(ic_walk *w, int h) {
   return h < 0 ? &w->root_head : &w->fr[h].own;
 }
 
-static ic_frame *ic_push(ic_walk *w) {
-  if (w->n == w->cap) {
-    ic_frame *nf;
-    size_t ncap;
-    if (w->cap > SIZE_MAX / 2u / sizeof(ic_frame))
-      return NULL;
-    ncap = w->cap * 2u;
-    if (w->fr == w->inl) {
-      nf = (ic_frame *)malloc(ncap * sizeof(ic_frame));
-      if (nf)
-        memcpy(nf, w->inl, w->n * sizeof(ic_frame));
-    } else {
-      nf = (ic_frame *)realloc(w->fr, ncap * sizeof(ic_frame));
-    }
-    if (!nf)
-      return NULL;
-    w->fr = nf;
-    w->cap = ncap;
+/* Make room for fr[n] and fr[n + 1]. */
+static int ic_spare(ic_walk *w) {
+  ic_frame *nf;
+  size_t ncap;
+  if (w->n + 1u < w->cap)
+    return CAPNP_OK;
+  if (w->cap > SIZE_MAX / 2u / sizeof(ic_frame))
+    return CAPNP_ERR_ALLOC;
+  ncap = w->cap * 2u;
+  if (w->fr == w->inl) {
+    nf = (ic_frame *)malloc(ncap * sizeof(ic_frame));
+    if (nf)
+      memcpy(nf, w->inl, w->n * sizeof(ic_frame));
+  } else {
+    nf = (ic_frame *)realloc(w->fr, ncap * sizeof(ic_frame));
   }
-  return &w->fr[w->n++];
+  if (!nf)
+    return CAPNP_ERR_ALLOC;
+  w->fr = nf;
+  w->cap = ncap;
+  return CAPNP_OK;
+}
+
+/* Push fr[n], whose p is already set. */
+static void ic_push(ic_walk *w, size_t at, int h, uint8_t type, int dt,
+                    int pt) {
+  ic_frame *f = &w->fr[w->n++];
+  f->at = at;
+  f->next = 0;
+  f->head = h;
+  f->type = type;
+  f->dt = (uint8_t)dt;
+  f->pt = (uint8_t)pt;
 }
 
 static int ic_charge(capnp_message_t *m, uint64_t words) {
@@ -799,7 +814,8 @@ static int ic_nonnull(capnp_message_t *m, uint32_t seg, size_t at,
  * and pointer truncation flags, and the read head past its sections.
  * Its pointers are walked after this returns. A failed read of the last
  * pointer sets *stop to that word. */
-static int ic_struct_open(const capnp_ptr_t *s, size_t *head, size_t *stop,
+static inline __attribute__((always_inline)) int
+ic_struct_open(const capnp_ptr_t *s, size_t *head, size_t *stop,
                           int *ok, int *dtrunc, int *ptrunc) {
   int rc;
   *ok = 0;
@@ -821,48 +837,32 @@ static int ic_struct_open(const capnp_ptr_t *s, size_t *head, size_t *stop,
   return CAPNP_OK;
 }
 
-/* The start of ListReader::isCanonical. `wd` is the list pointer word.
- * A list of primitives is checked whole. A pointer list or a composite
- * list with elements gets a frame. */
-static int ic_list_open(ic_walk *w, const capnp_ptr_t *l, uint64_t wd,
-                        size_t at, int h, int *ok) {
+/* The start of ListReader::isCanonical for the list in fr[n].p. `wd` is
+ * the list pointer word. A list of primitives is checked whole. A
+ * pointer list or a composite list with elements is pushed. */
+static inline __attribute__((always_inline)) int
+ic_list_open(ic_walk *w, uint64_t wd, size_t at, int h, int *ok) {
+  const capnp_ptr_t *l = &w->fr[w->n].p;
   size_t *head = ic_head(w, h);
-  ic_frame *f;
   *ok = 0;
   if (l->esize == CAPNP_SZ_COMPOSITE) {
     uint64_t elem = (uint64_t)l->dwords + l->pwords;
     uint64_t total = (uint64_t)l->count * elem;
-    size_t own;
     *head += 1;
     if (l->word != *head || total != capnp_wp_list_count(wd))
       return CAPNP_OK;
     *ok = 1;
     if (elem == 0)
       return CAPNP_OK;
-    own = *head + (size_t)total;
-    if (!(f = ic_push(w)))
-      return CAPNP_ERR_ALLOC;
-    f->p = *l;
-    f->at = at;
-    f->own = own;
-    f->next = 0;
-    f->head = h;
-    f->type = IC_CLIST;
-    f->dt = 0;
-    f->pt = 0;
+    w->fr[w->n].own = *head + (size_t)total;
+    ic_push(w, at, h, IC_CLIST, 0, 0);
     return CAPNP_OK;
   }
   if (l->word != *head)
     return CAPNP_OK;
   if (l->esize == CAPNP_SZ_PTR) {
     *head += l->count;
-    if (!(f = ic_push(w)))
-      return CAPNP_ERR_ALLOC;
-    f->p = *l;
-    f->at = at;
-    f->next = 0;
-    f->head = h;
-    f->type = IC_PLIST;
+    ic_push(w, at, h, IC_PLIST, 0, 0);
     *ok = 1;
     return CAPNP_OK;
   }
@@ -893,13 +893,14 @@ static int ic_list_open(ic_walk *w, const capnp_ptr_t *l, uint64_t wd,
 
 /* PointerReader::isCanonical of the word at `at` in holder's segment.
  * A far or other pointer is not positional and is not read. `get`
- * resolves the word, so a struct field and a pointer-list element each
- * charge and check nesting as their C++ readers do. A struct with
- * pointers, a pointer list and a composite list with elements push a
- * frame, which can move w->fr. */
-static int ic_slot(ic_walk *w, const capnp_ptr_t *holder, uint32_t idx,
+ * resolves the word into fr[n].p, so a struct field and a pointer-list
+ * element each charge and check nesting as their C++ readers do. A
+ * struct with pointers, a pointer list and a composite list with
+ * elements are pushed. */
+static inline __attribute__((always_inline)) int
+ic_slot(ic_walk *w, const capnp_ptr_t *holder, uint32_t idx,
                    int list, size_t at, int h, int *ok) {
-  capnp_ptr_t o;
+  capnp_ptr_t *o = &w->fr[w->n].p;
   uint64_t wd = seg_load(holder->msg, holder->seg, at);
   int rc;
   w->stop = at;
@@ -912,33 +913,28 @@ static int ic_slot(ic_walk *w, const capnp_ptr_t *holder, uint32_t idx,
     *ok = 0;
     return CAPNP_OK;
   }
-  rc = list ? capnp_list_getp(holder, idx, &o)
-            : capnp_getp(holder, (uint16_t)idx, &o);
+  rc = list ? capnp_list_getp(holder, idx, o)
+            : capnp_getp(holder, (uint16_t)idx, o);
   if (rc)
     return rc;
-  if (o.kind == CAPNP_PK_STRUCT) {
+  if (o->kind == CAPNP_PK_STRUCT) {
     int dt = 0, pt = 0;
-    ic_frame *f;
-    if (o.dwords == 0 && o.pwords == 0) {
-      *ok = o.seg == 0 && o.word == at;
+    if (o->dwords == 0 && o->pwords == 0) {
+      *ok = o->seg == 0 && o->word == at;
       return CAPNP_OK;
     }
-    rc = ic_struct_open(&o, ic_head(w, h), &w->stop, ok, &dt, &pt);
+    rc = ic_struct_open(o, ic_head(w, h), &w->stop, ok, &dt, &pt);
     if (rc || !*ok)
       return rc;
-    if (!(f = ic_push(w)))
-      return CAPNP_ERR_ALLOC;
-    f->p = o;
-    f->at = at;
-    f->next = 0;
-    f->head = h;
-    f->type = IC_STRUCT;
-    f->dt = (uint8_t)(dt && pt);
+    if (o->pwords == 0)
+      *ok = dt;
+    else
+      ic_push(w, at, h, IC_STRUCT, dt && pt, 0);
     return CAPNP_OK;
   }
-  if (o.kind == CAPNP_PK_LIST)
-    return ic_list_open(w, &o, wd, at, h, ok);
-  *ok = o.kind == CAPNP_PK_NULL;
+  if (o->kind == CAPNP_PK_LIST)
+    return ic_list_open(w, wd, at, h, ok);
+  *ok = o->kind == CAPNP_PK_NULL;
   return CAPNP_OK;
 }
 
@@ -946,26 +942,38 @@ static int ic_slot(ic_walk *w, const capnp_ptr_t *holder, uint32_t idx,
  * canonical ends the walk with *ok 0, as each C++ level returns false
  * at once. A struct still walks its pointers before its truncation
  * flags count, and a composite list walks every element before its
- * flags count. */
+ * flags count. A frame's loop stops after a push, and the pushed frame
+ * runs next. */
 static int ic_run(ic_walk *w, int *ok) {
+  int good = 1;
   *ok = 1;
   while (w->n > 0) {
-    ic_frame *f = &w->fr[w->n - 1];
-    capnp_ptr_t p;
-    uint32_t i;
-    int rc, h;
-    switch (f->type) {
-    case IC_STRUCT:
-    case IC_ELEM:
-      if (f->next < f->p.pwords) {
-        p = f->p;
-        i = f->next++;
-        h = f->head;
-        rc = ic_slot(w, &p, i, 0, p.word + p.dwords + (size_t)i, h, ok);
-        if (rc || !*ok)
+    size_t n = w->n;
+    ic_frame *f;
+    uint32_t i, end;
+    int rc = ic_spare(w);
+    if (rc)
+      return rc;
+    f = &w->fr[n - 1];
+    i = f->next;
+    if (f->type <= IC_ELEM) {
+      const capnp_ptr_t *s = &f->p;
+      size_t base = s->word + s->dwords;
+      int h = f->head;
+      end = s->pwords;
+      while (i < end) {
+        rc = ic_slot(w, s, i, 0, base + i, h, &good);
+        i++;
+        if (rc || !good) {
+          *ok = good;
           return rc;
-        continue;
+        }
+        if (w->n != n)
+          break;
       }
+      f->next = i;
+      if (w->n != n)
+        continue;
       if (f->type == IC_STRUCT) {
         if (!f->dt) {
           w->stop = f->at;
@@ -973,58 +981,81 @@ static int ic_run(ic_walk *w, int *ok) {
           return CAPNP_OK;
         }
       } else {
-        w->fr[f->head].dt |= f->dt;
-        w->fr[f->head].pt |= f->pt;
-      }
-      w->n--;
-      continue;
-    case IC_PLIST:
-      if (f->next < f->p.count) {
-        p = f->p;
-        i = f->next++;
-        h = f->head;
-        rc = ic_slot(w, &p, i, 1, p.word + i, h, ok);
-        if (rc || !*ok)
-          return rc;
-        continue;
-      }
-      w->n--;
-      continue;
-    default:
-      if (f->next < f->p.count) {
-        capnp_ptr_t el;
-        int dt = 0, pt = 0;
-        size_t at = f->at;
-        int self = (int)(w->n - 1);
-        p = f->p;
-        i = f->next++;
-        w->stop = at;
-        rc = capnp_list_get_struct(&p, i, &el);
-        if (rc)
-          return rc;
-        rc = ic_struct_open(&el, ic_head(w, f->head), &w->stop, ok, &dt, &pt);
-        if (rc || !*ok)
-          return rc;
-        if (!(f = ic_push(w)))
-          return CAPNP_ERR_ALLOC;
-        f->p = el;
-        f->at = at;
-        f->next = 0;
-        f->head = self;
-        f->type = IC_ELEM;
-        f->dt = (uint8_t)dt;
-        f->pt = (uint8_t)pt;
-        continue;
-      }
-      *ic_head(w, f->head) = f->own;
-      if (!(f->dt && f->pt)) {
-        w->stop = f->at;
-        *ok = 0;
-        return CAPNP_OK;
+        w->fr[h].dt |= f->dt;
+        w->fr[h].pt |= f->pt;
       }
       w->n--;
       continue;
     }
+    if (f->type == IC_PLIST) {
+      const capnp_ptr_t *l = &f->p;
+      int h = f->head;
+      end = l->count;
+      while (i < end) {
+        rc = ic_slot(w, l, i, 1, l->word + i, h, &good);
+        i++;
+        if (rc || !good) {
+          *ok = good;
+          return rc;
+        }
+        if (w->n != n)
+          break;
+      }
+      f->next = i;
+      if (w->n == n)
+        w->n--;
+      continue;
+    }
+    end = f->p.count;
+    while (i < end) {
+      capnp_ptr_t *el = &w->fr[n].p;
+      int dt = 0, pt = 0;
+      uint32_t k;
+      w->stop = f->at;
+      rc = capnp_list_get_struct(&f->p, i, el);
+      i++;
+      if (rc)
+        return rc;
+      rc = ic_struct_open(el, ic_head(w, f->head), &w->stop, &good, &dt, &pt);
+      if (rc || !good) {
+        *ok = good;
+        return rc;
+      }
+      /* The element's pointers run here, with the element held in
+       * fr[n]. Its frame is pushed only when a child is pushed above
+       * it. */
+      w->n = n + 1;
+      for (k = 0; k < el->pwords; k++) {
+        rc = ic_slot(w, el, k, 0, el->word + el->dwords + (size_t)k,
+                     (int)(n - 1), &good);
+        if (rc || !good) {
+          *ok = good;
+          return rc;
+        }
+        if (w->n != n + 1)
+          break;
+      }
+      if (w->n != n + 1) {
+        w->n = n;
+        ic_push(w, f->at, (int)(n - 1), IC_ELEM, dt, pt);
+        w->fr[n].next = k + 1;
+        w->n = n + 2;
+        break;
+      }
+      w->n = n;
+      f->dt |= (uint8_t)dt;
+      f->pt |= (uint8_t)pt;
+    }
+    f->next = i;
+    if (w->n != n)
+      continue;
+    *ic_head(w, f->head) = f->own;
+    if (!(f->dt && f->pt)) {
+      w->stop = f->at;
+      *ok = 0;
+      return CAPNP_OK;
+    }
+    w->n--;
   }
   return CAPNP_OK;
 }
