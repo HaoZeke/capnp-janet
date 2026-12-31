@@ -414,6 +414,11 @@ cmp "$TMP/onetag-ref.bin" "$TMP/onetag-our.bin"
 capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
 "$BIN" repeat "$TMP/bigconst.bin" big 400
 
+# A failed allocation during a load gives CAPNP_ERR_ALLOC or the same
+# result as the load without it, never a load that drops a rejection.
+"$BIN" oom-load "$TMP/request.bin" "$TMP/parity_req.bin" \
+  "$ROOT"/test/fixtures/schema-parity/*.bin "$ROOT"/test/fixtures/schema-crafted/*.bin
+
 # Annotation lists that are not composite are read as struct lists, as
 # JsonCodec::handleByAnnotation in capnp 1.6.1 reads them. With these
 # requests 1.6.1 encodes {"d":"AQI="}, {"d":[1,2]} and {"e":"aa"}, drops

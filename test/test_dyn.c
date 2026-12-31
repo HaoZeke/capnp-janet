@@ -38,6 +38,9 @@ static volatile int in_realloc;
 static int seen128;
 static int double_free;
 static int track_fail;
+/* When positive, counts malloc and realloc calls down, and the call
+ * that brings it to 0 fails. */
+static long oom_countdown;
 static void **livep;
 static size_t nlive, clive;
 static void **deadp;
@@ -97,6 +100,8 @@ void *malloc(size_t n) {
   void *r;
   if (!hook_ready || !real_malloc)
     return NULL;
+  if (oom_countdown > 0 && --oom_countdown == 0)
+    return NULL;
   /* realloc(NULL, n) is a fresh buffer, not a piece-list growth. */
   if (grow_arm && !in_realloc && n == 128) {
     seen128++;
@@ -134,6 +139,8 @@ void *realloc(void *p, size_t n) {
     return fresh;
   }
   if (!hook_ready || !real_realloc)
+    return NULL;
+  if (oom_countdown > 0 && --oom_countdown == 0)
     return NULL;
   was = grow_arm && take_live(p);
   r = real_realloc(p, n);
@@ -889,6 +896,57 @@ done:
   return rc;
 }
 
+/* Load each request with the 1st, 2nd, ... allocation failing in turn.
+ * Each load must give CAPNP_ERR_ALLOC or the result and text of the load
+ * with no failure, so a schema error is never lost to a failed record. */
+static int cmd_oom_load(int nreq, char **reqs) {
+  int r, bad = 0;
+  for (r = 0; r < nreq; r++) {
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    char want[1024], got[1024];
+    capnp_dyn_t *d = NULL;
+    int want_rc;
+    long k;
+    if (load_file(reqs[r], &buf, &len))
+      return 1;
+    want[0] = 0;
+    want_rc = capnp_dyn_init_ex(&d, buf, len, want, sizeof(want));
+    capnp_dyn_free(d);
+    for (k = 1;; k++) {
+      int rc;
+      d = NULL;
+      got[0] = 0;
+#ifndef CAPNP_ASAN
+      oom_countdown = k;
+#endif
+      rc = capnp_dyn_init_ex(&d, buf, len, got, sizeof(got));
+#ifdef CAPNP_ASAN
+      (void)rc;
+      (void)want_rc;
+      capnp_dyn_free(d);
+      break;
+#else
+      if (oom_countdown > 0) {
+        oom_countdown = 0;
+        capnp_dyn_free(d);
+        break;
+      }
+      oom_countdown = 0;
+      capnp_dyn_free(d);
+      if (rc != CAPNP_ERR_ALLOC && (rc != want_rc || strcmp(got, want) != 0)) {
+        fprintf(stderr, "%s: allocation %ld failed: rc %d \"%s\", want rc %d \"%s\"\n",
+                reqs[r], k, rc, got, want_rc, want);
+        bad = 1;
+        break;
+      }
+#endif
+    }
+    free(buf);
+  }
+  return bad;
+}
+
 /* Decode json as type, encode it back, and compare with want. A want of
  * "error" expects the decode to fail. */
 static int cmd_json_trip(const char *req, const char *type, const char *json,
@@ -931,6 +989,8 @@ done:
 }
 
 int main(int argc, char **argv) {
+  if (argc >= 3 && strcmp(argv[1], "oom-load") == 0)
+    return cmd_oom_load(argc - 2, argv + 2);
   if (argc == 6 && strcmp(argv[1], "json-trip") == 0)
     return cmd_json_trip(argv[2], argv[3], argv[4], argv[5]);
   if (argc == 4 && strcmp(argv[1], "read") == 0)

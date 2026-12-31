@@ -254,6 +254,10 @@ _Static_assert(sizeof(struct capnp_dyn) ==
  * thread: two encoders must not share it. */
 static _Thread_local int encode_oom;
 
+/* Set when a rejected node or a placeholder could not be recorded, so
+ * the load reports allocation failure instead of loading without it. */
+static _Thread_local int load_oom;
+
 /* Bytes the encoders have appended or moved within an output buffer.
  * Only the linear-time test compiles the count in. */
 #ifdef CAPNP_DYN_COUNT_COPIES
@@ -1081,8 +1085,10 @@ static void note_reject(capnp_dyn_t *d, const char *name, uint64_t id,
     uint32_t ncap = d->rcap ? d->rcap * 2u : 4u;
     dyn_reject_t *p =
         (dyn_reject_t *)realloc(d->rejects, (size_t)ncap * sizeof(*p));
-    if (!p)
+    if (!p) {
+      load_oom = 1;
       return;
+    }
     d->rejects = p;
     d->rcap = ncap;
   }
@@ -1091,6 +1097,7 @@ static void note_reject(capnp_dyn_t *d, const char *name, uint64_t id,
   r->name = name_dup(name ? name : "");
   if (!r->name) {
     d->nrejects--;
+    load_oom = 1;
     return;
   }
   r->id = id;
@@ -1337,8 +1344,10 @@ static void add_ph(capnp_dyn_t *d, uint64_t id) {
   if (ld->nph == ld->phcap) {
     uint32_t ncap = ld->phcap ? ld->phcap * 2u : 4u;
     p = (uint64_t *)realloc(ld->ph, (size_t)ncap * sizeof(*p));
-    if (!p)
+    if (!p) {
+      load_oom = 1;
       return;
+    }
     ld->ph = p;
     ld->phcap = ncap;
   }
@@ -3011,12 +3020,17 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
   w.errn = sizeof(err);
   n = capnp_list_len(&d->nodes_list);
   err[0] = 0;
+  load_oom = 0;
   for (i = 0;; i++) {
     capnp_ptr_t node;
     uint16_t which, prev = 0;
     uint64_t id;
     uint64_t name_budget;
     int bad = 0, rejected = 0;
+    if (load_oom) {
+      rc = -1;
+      goto done;
+    }
     /* SchemaLoader::load throws on the first node it rejects. A node's
      * last note is the load text; earlier ones are the text on use. */
     if (live && out && (err[0] || d->nrejects > nrej)) {
@@ -3205,9 +3219,10 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
   d = (capnp_dyn_t *)calloc(1, sizeof(*d));
   if (!d)
     return CAPNP_ERR_ALLOC;
-  if (capnp_message_from_flat(&d->msg, request, len) != CAPNP_OK) {
+  rc = capnp_message_from_flat(&d->msg, request, len);
+  if (rc != CAPNP_OK) {
     capnp_dyn_free(d);
-    return CAPNP_ERR_FRAMING;
+    return rc == CAPNP_ERR_ALLOC ? rc : CAPNP_ERR_FRAMING;
   }
   d->load.copy_on = copy_on ? 1 : 0;
   capnp_load_bind(&d->msg, &d->load);
@@ -3218,7 +3233,12 @@ static int dyn_init(capnp_dyn_t **out, const uint8_t *request, size_t len,
   /* getNodes is a struct list. A bit list or a struct pointer is the
    * load error. A null pointer is still a framing error. */
   if (capnp_get_struct_list(&root, 0, &nodes)) {
+    load_oom = 0;
     note_fault_reject(d, "", ~(uint64_t)0);
+    if (load_oom) {
+      capnp_dyn_free(d);
+      return CAPNP_ERR_ALLOC;
+    }
     if (strict) {
       if (err && errn)
         load_fail_text(err, errn, d->nrejects ? d->rejects[0].msg : "");
