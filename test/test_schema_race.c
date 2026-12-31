@@ -1,6 +1,8 @@
-/* Four threads load distinct schema messages at once. Each thread reads
- * its own copy of the bytes. A shared fault record or amplification
- * counter races here. */
+/* 7 threads load schema messages at once. Each thread reads its own
+ * copy of the bytes. A shared fault record or amplification counter races
+ * here. 4 threads use the node by node loader, and 3 use the public
+ * capnp_dyn_init, which fails the whole request on the first rejected
+ * node. */
 #include <capnp-janet/capnp_dyn.h>
 
 #include <pthread.h>
@@ -45,6 +47,9 @@ static uint8_t *slurp(const char *path, size_t *n) {
 struct job {
   char path[512];
   int loops;
+  /* 1 for capnp_dyn_init, which must return want. */
+  int strict;
+  int want;
   int rc;
 };
 
@@ -55,7 +60,10 @@ static void *worker(void *arg) {
     size_t n = 0;
     uint8_t *b = slurp(job->path, &n);
     capnp_dyn_t *d = NULL;
-    if (!b || capnp_dyn_init_copy(&d, b, n, 1) != 0) {
+    int rc = -1;
+    if (b)
+      rc = job->strict ? capnp_dyn_init(&d, b, n) : capnp_dyn_init_copy(&d, b, n, 1);
+    if (rc != (job->strict ? job->want : 0) || (rc == 0) != (d != NULL)) {
       job->rc = 1;
       capnp_dyn_free(d);
       free(b);
@@ -69,14 +77,22 @@ static void *worker(void *arg) {
 }
 
 int main(int argc, char **argv) {
-  static const char *names[] = {
-      "ann-farvoid.bin",
-      "brand-depth-32.bin",
-      "kind-ann.bin",
-      "super-c.bin",
+  static const struct {
+    const char *name;
+    int strict;
+    int want;
+  } names[] = {
+      {"ann-farvoid.bin", 0, 0},
+      {"brand-depth-32.bin", 0, 0},
+      {"kind-ann.bin", 0, 0},
+      {"super-c.bin", 0, 0},
+      {"brand-depth-32.bin", 1, CAPNP_OK},
+      {"kind-ann.bin", 1, CAPNP_OK},
+      {"super-c.bin", 1, CAPNP_ERR_SCHEMA},
   };
-  struct job jobs[4];
-  pthread_t th[4];
+  enum { NJOBS = sizeof(names) / sizeof(names[0]) };
+  struct job jobs[NJOBS];
+  pthread_t th[NJOBS];
   const char *dir;
   int i;
   if (argc < 2) {
@@ -84,24 +100,27 @@ int main(int argc, char **argv) {
     return 2;
   }
   dir = argv[1];
-  for (i = 0; i < 4; i++) {
-    int n = snprintf(jobs[i].path, sizeof(jobs[i].path), "%s/%s", dir, names[i]);
+  for (i = 0; i < NJOBS; i++) {
+    int n = snprintf(jobs[i].path, sizeof(jobs[i].path), "%s/%s", dir, names[i].name);
     if (n < 0 || (size_t)n >= sizeof(jobs[i].path))
       return 2;
     jobs[i].loops = 20;
+    jobs[i].strict = names[i].strict;
+    jobs[i].want = names[i].want;
     jobs[i].rc = -1;
   }
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < NJOBS; i++) {
     if (pthread_create(&th[i], NULL, worker, &jobs[i]) != 0) {
       fprintf(stderr, "thread %d failed to start\n", i);
       return 1;
     }
   }
-  for (i = 0; i < 4; i++)
+  for (i = 0; i < NJOBS; i++)
     pthread_join(th[i], NULL);
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < NJOBS; i++) {
     if (jobs[i].rc != 0) {
-      fprintf(stderr, "load failed: %s\n", jobs[i].path);
+      fprintf(stderr, "load failed: %s%s\n", jobs[i].path,
+              jobs[i].strict ? " (capnp_dyn_init)" : "");
       fails++;
     }
   }
