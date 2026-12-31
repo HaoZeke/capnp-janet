@@ -343,6 +343,10 @@ These differences stay because the C++ 1.6.1 behavior is a crash, undefined beha
   =capnp_dyn_init= refuses it before it reads any node, with =CAPNP_ERR_FRAMING= and no text.
   1.6.1 also refuses all 175 such inputs from a differential fuzz, but it reads later segments lazily, so its error can name a pointer fault or the traversal limit before =Premature EOF=.
   =test/fixtures/schema-damage= keeps 3 of them for =test_dyn.sh=.
+- A canonical check of a message nested 100000 levels deep with the nesting limit lifted.
+  =MessageReader::isCanonical= in 1.6.1 recurses once per level and overflows its stack, ending with signal 11.
+  =capnp_message_is_canonical= keeps its nesting on the heap and returns the answer.
+  =test_canonical.c= checks a chain of 20000 levels on a 256 KiB thread stack against the 1.6.1 result at that depth.
 - A type with more than 256 list levels.
   =capnp_dyn_init= fails it with =nestingLimit > 0=.
   1.6.1 has no limit of its own and overflows its stack at about 1382 levels.
