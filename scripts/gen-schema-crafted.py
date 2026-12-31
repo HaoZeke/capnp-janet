@@ -195,11 +195,132 @@ def wide_list_kind_near_limit():
     return r.bytes()
 
 
+def members_as(which, es, elems):
+    # A struct, enum or interface whose member list is a list of es
+    # elements. Pointer elements are texts, or a struct pointer for None.
+    # Data elements are the given integers.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x5555, "a:B", which)
+        at = r.ptr(s, NODE, 3)
+        if es == PTR:
+            t = r.m.alloc(len(elems))
+            r.m.lptr(at, t, PTR, len(elems))
+            for i, e in enumerate(elems):
+                if e is None:
+                    r.m.struct(t + i, (1, 0))
+                else:
+                    r.m.text(t + i, e[0], nul=e[1])
+        else:
+            width = {BYTE: 1, TWO: 2, FOUR: 4, EIGHT: 8}[es]
+            t = r.m.alloc((len(elems) * width + 7) // 8)
+            for i, e in enumerate(elems):
+                r.m.put_at(t, i * width, {1: "B", 2: "H", 4: "I", 8: "Q"}[width], e)
+            r.m.lptr(at, t, es, len(elems))
+        return r.bytes()
+    return make
+
+
+def nodes_as_pointers(elems):
+    # The request's node list is a list of pointers.
+    def make():
+        m = Msg()
+        root = m.struct(0, (0, 2))
+        t = m.alloc(len(elems))
+        m.lptr(root, t, PTR, len(elems))
+        for i, e in enumerate(elems):
+            if e is None:
+                m.struct(t + i, (1, 0))
+            else:
+                m.text(t + i, e[0], nul=e[1])
+        return m.bytes()
+    return make
+
+
+JSON_NAME, JSON_BASE64 = 0xFA5B1FD61C2E7C3D, 0xD7D879450A253E4B
+
+
+def name_ann_ptr(r, at):
+    # A pointer list whose 1 element is a struct pointer to an Annotation
+    # $Json.name("zz"). Read as a struct list, the element has id 0.
+    t = r.m.alloc(1)
+    r.m.lptr(at, t, PTR, 1)
+    a = r.m.struct(t, (1, 1))
+    r.m.put_at(a, 0, "Q", JSON_NAME)
+    v = r.m.struct(a + 1, VALUE)
+    r.m.put_at(v, 0, "H", 12)
+    r.m.text(r.ptr(v, VALUE, 0), "zz")
+
+
+def field_ann(es):
+    # Struct S has 1 Data field d whose annotation list has es elements.
+    # An EIGHT list holds the $Json.base64 id as the Annotation id.
+    def make():
+        r = Req(1)
+        s = r.node(0, 0x6001, "j:S", ND_STRUCT)
+        r.m.put_at(s, 24, "H", 1)
+        (f,) = r.members(s, 1, FIELD)
+        r.field_name(f, "d", 0)
+        t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+        r.m.put_at(t, 0, "H", 13)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", 13)
+        at = r.ptr(f, FIELD, 1)
+        if es == EIGHT:
+            t = r.m.alloc(1)
+            r.m.put_at(t, 0, "Q", JSON_BASE64)
+            r.m.lptr(at, t, EIGHT, 1)
+        else:
+            name_ann_ptr(r, at)
+        return r.bytes()
+    return make
+
+
+def enumerant_ann_ptr():
+    # Enum E has 1 enumerant aa whose annotation list is name_ann_ptr.
+    # Struct S has 1 field e of type E.
+    r = Req(2)
+    e = r.node(0, 0x6002, "j:E", ND_ENUM)
+    (t,) = r.members(e, 1, ENUMERANT)
+    r.m.text(r.ptr(t, ENUMERANT, 0), "aa")
+    name_ann_ptr(r, r.ptr(t, ENUMERANT, 1))
+    s = r.node(1, 0x6001, "j:S", ND_STRUCT)
+    r.m.put_at(s, 14, "H", 1)
+    (f,) = r.members(s, 1, FIELD)
+    r.field_name(f, "e", 0)
+    ty = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+    r.m.put_at(ty, 0, "H", TY_ENUM)
+    r.m.put_at(ty, 8, "Q", 0x6002)
+    v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+    r.m.put_at(v, 0, "H", TY_ENUM)
+    return r.bytes()
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
     "const-list70-struct-is-enum": const_deep_list_kind(70),
     "list-struct-is-enum-near-limit": wide_list_kind_near_limit,
+    "fields-ptr-name-no-nul": members_as(ND_STRUCT, PTR, [("abc", False)]),
+    "fields-ptr-dup": members_as(ND_STRUCT, PTR, [("a", True), ("a", True)]),
+    "fields-ptr-struct": members_as(ND_STRUCT, PTR, [None]),
+    "fields-four-dup": members_as(ND_STRUCT, FOUR, [0, 1]),
+    "fields-four-codeorder": members_as(ND_STRUCT, FOUR, [5]),
+    "enumerants-ptr-name-no-nul": members_as(ND_ENUM, PTR, [("abc", False)]),
+    "enumerants-ptr-dup": members_as(ND_ENUM, PTR, [("a", True), ("a", True)]),
+    "enumerants-two-dup": members_as(ND_ENUM, TWO, [0, 1]),
+    "enumerants-two-codeorder": members_as(ND_ENUM, TWO, [5]),
+    "enumerants-ptr-codeorder": members_as(ND_ENUM, PTR, [("a", True), ("b", True)]),
+    "methods-ptr-name-no-nul": members_as(ND_IFACE, PTR, [("abc", False)]),
+    "methods-ptr-dup": members_as(ND_IFACE, PTR, [("m", True), ("m", True)]),
+    "methods-eight-dup": members_as(ND_IFACE, EIGHT, [0, 1]),
+    "methods-eight-codeorder": members_as(ND_IFACE, EIGHT, [0x7]),
+    "nodes-ptr-struct": nodes_as_pointers([None]),
+    "nodes-ptr-name-no-nul": nodes_as_pointers([("f.capnp", False)]),
+    "nodes-ptr-files": nodes_as_pointers([("f.capnp", True), ("g.capnp", True)]),
+    "field-ann-eight-base64": field_ann(EIGHT),
+    "field-ann-ptr-name": field_ann(PTR),
+    "enumerant-ann-ptr-name": enumerant_ann_ptr,
 }
 
 

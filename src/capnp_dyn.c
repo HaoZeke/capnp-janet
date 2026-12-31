@@ -903,7 +903,7 @@ static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
   for (i = 0; i < n; i++) {
     capnp_ptr_t ann, val;
     uint64_t id;
-    if (capnp_list_getp(&anns, i, &ann) != CAPNP_OK)
+    if (capnp_list_get_struct(&anns, i, &ann) != CAPNP_OK)
       continue;
     id = capnp_get_u64(&ann, 0, 0);
     if (capnp_getp(&ann, 0, &val) != CAPNP_OK)
@@ -949,7 +949,7 @@ static int load_struct_annotations(const capnp_ptr_t *node, dyn_struct_t *st) {
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
     capnp_ptr_t ann, val;
-    if (capnp_list_getp(&anns, i, &ann) != CAPNP_OK)
+    if (capnp_list_get_struct(&anns, i, &ann) != CAPNP_OK)
       continue;
     if (capnp_get_u64(&ann, 0, 0) == JSON_DISC_ANN_ID &&
         capnp_getp(&ann, 0, &val) == CAPNP_OK) {
@@ -1140,7 +1140,7 @@ static int prior_member_name(const capnp_ptr_t *list, uint32_t idx,
   uint32_t j;
   for (j = 0; j < idx; j++) {
     capnp_ptr_t prev;
-    if (capnp_list_getp(list, j, &prev) != CAPNP_OK)
+    if (capnp_list_get_struct(list, j, &prev) != CAPNP_OK)
       continue;
     if (strcmp(node_text(&prev, 0), name) == 0)
       return 1;
@@ -1307,7 +1307,7 @@ static int prior_decl(const capnp_dyn_t *d, uint64_t id, uint16_t *kind,
   }
   for (i = 0; i < n; i++) {
     capnp_ptr_t node;
-    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK)
       continue;
     if (capnp_get_u64(&node, 0, 0) != id)
       continue;
@@ -1519,7 +1519,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       st->nparams = np;
       for (i = 0; i < np; i++) {
         capnp_ptr_t p;
-        if (capnp_list_getp(&params, i, &p) != CAPNP_OK)
+        if (capnp_list_get_struct(&params, i, &p) != CAPNP_OK)
           continue;
         st->params[i] = name_dup(node_text(&p, 0));
         if (!st->params[i])
@@ -1597,7 +1597,7 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       dyn_field_t *df;
       uint16_t fwhich;
       const char *fname;
-      if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
+      if (capnp_list_get_struct(&fields, i, &f) != CAPNP_OK)
         continue;
       fname = node_text(&f, 0);
       /* validateMemberName, then codeOrder, then the slot span. */
@@ -1885,7 +1885,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     for (i = 0; i < n; i++) {
       capnp_ptr_t ev, anns;
       uint16_t co;
-      if (capnp_list_getp(&enumerants, i, &ev) != CAPNP_OK)
+      if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK)
         continue;
       if (prior_member_name(&enumerants, i, node_text(&ev, 0))) {
         char msg[384];
@@ -1934,7 +1934,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         uint32_t j, na = capnp_list_len(&anns);
         for (j = 0; j < na; j++) {
           capnp_ptr_t ann, val;
-          if (capnp_list_getp(&anns, j, &ann) == CAPNP_OK &&
+          if (capnp_list_get_struct(&anns, j, &ann) == CAPNP_OK &&
               capnp_get_u64(&ann, 0, 0) == JSON_NAME_ANN_ID &&
               capnp_getp(&ann, 0, &val) == CAPNP_OK &&
               val.kind == CAPNP_PK_STRUCT) {
@@ -2121,7 +2121,7 @@ static void id_disp(const schema_walk_t *w, uint32_t src, int placeholder,
   capnp_ptr_t node;
   const char *nm = "";
   if (src != 0xffffffffu &&
-      capnp_list_getp(&w->d->nodes_list, src, &node) == CAPNP_OK)
+      capnp_list_get_struct(&w->d->nodes_list, src, &node) == CAPNP_OK)
     nm = node_text(&node, 0);
   if (placeholder)
     snprintf(buf, n, "(unknown type used by %s)", nm ? nm : "");
@@ -2135,7 +2135,7 @@ static uint32_t node_src_for_id(const schema_walk_t *w, uint64_t id) {
   uint32_t i, n = capnp_list_len(&w->d->nodes_list);
   for (i = 0; i < n; i++) {
     capnp_ptr_t node;
-    if (capnp_list_getp(&w->d->nodes_list, i, &node) != CAPNP_OK)
+    if (capnp_list_get_struct(&w->d->nodes_list, i, &node) != CAPNP_OK)
       continue;
     if (capnp_get_u64(&node, 0, 0) == id)
       return i;
@@ -2777,12 +2777,12 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     capnp_ptr_t m;
     uint16_t co;
     uint32_t j;
-    if (capnp_list_getp(&methods, i, &m) != CAPNP_OK ||
+    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK ||
         m.kind != CAPNP_PK_STRUCT)
       continue;
     for (j = 0; j < i; j++) {
       capnp_ptr_t prev;
-      if (capnp_list_getp(&methods, j, &prev) == CAPNP_OK &&
+      if (capnp_list_get_struct(&methods, j, &prev) == CAPNP_OK &&
           strcmp(node_text(&prev, 0), node_text(&m, 0)) == 0) {
         snprintf(w->err, w->errn,
                  "no schema node loaded; duplicate name; name = %s",
@@ -2800,7 +2800,7 @@ __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
     }
     for (j = 0; j < i; j++) {
       capnp_ptr_t prev;
-      if (capnp_list_getp(&methods, j, &prev) == CAPNP_OK &&
+      if (capnp_list_get_struct(&methods, j, &prev) == CAPNP_OK &&
           capnp_get_u16(&prev, 0, 0) == co) {
         snprintf(w->err, w->errn,
                  "no schema node loaded; expected method.getCodeOrder() < "
@@ -2869,7 +2869,7 @@ static int names_bad(schema_walk_t *w, uint16_t which) {
       list.kind == CAPNP_PK_LIST) {
     n = capnp_list_len(&list);
     for (i = 0; i < n && !bad; i++) {
-      if (capnp_list_getp(&list, i, &m) == CAPNP_OK &&
+      if (capnp_list_get_struct(&list, i, &m) == CAPNP_OK &&
           m.kind == CAPNP_PK_STRUCT)
         bad = text_bad(w, &m, 0);
     }
@@ -3007,8 +3007,10 @@ __attribute__((optimize("Os"))) static int walk_schemas(capnp_dyn_t *d, int live
     nrej = d->nrejects;
     err[0] = 0;
     capnp_amp_clear(&d->msg);
-    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK)
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK) {
+      fault_text(&w);
       continue;
+    }
     which = schema_u16(&node, 12);
     id = capnp_get_u64(&node, 0, 0);
     /* A placeholder that is not a struct is the schema-group kind change.
@@ -3575,7 +3577,7 @@ static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
       rtype_t *slot = &target->binds[j];
       slot->which = TY_ANY;
       target->nbinds = j + 1;
-      if (capnp_list_getp(&f->binds, j, &bnd) != CAPNP_OK)
+      if (capnp_list_get_struct(&f->binds, j, &bnd) != CAPNP_OK)
         continue;
       if (schema_u16(&bnd, 0) != 1 || capnp_getp(&bnd, 0, &btype) != CAPNP_OK ||
           btype.kind != CAPNP_PK_STRUCT)
@@ -3609,7 +3611,7 @@ static int resolve_type_proto(const capnp_dyn_t *d, const capnp_ptr_t *typ,
       uint16_t swhich;
       uint32_t j, nb;
       brand_scope_t *target = NULL;
-      if (capnp_list_getp(&f->scopes, f->si++, &sc) != CAPNP_OK)
+      if (capnp_list_get_struct(&f->scopes, f->si++, &sc) != CAPNP_OK)
         continue;
       sid = capnp_get_u64(&sc, 0, 0);
       swhich = schema_u16(&sc, 8);
@@ -10393,7 +10395,7 @@ static void text_type_name(const capnp_dyn_t *d, uint16_t which,
     for (i = 0; i < cnt; i++) {
       capnp_ptr_t node;
       const char *full, *shortn;
-      if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK ||
+      if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK ||
           capnp_get_u64(&node, 0, 0) != type_id)
         continue;
       name_parts(&node, &full, &shortn);
@@ -12479,7 +12481,7 @@ int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
   if (capnp_root(&d->msg, &root) != CAPNP_OK ||
       capnp_getp(&root, 1, &files) != CAPNP_OK ||
       files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
-      capnp_list_getp(&files, 0, &file) != CAPNP_OK ||
+      capnp_list_get_struct(&files, 0, &file) != CAPNP_OK ||
       file.kind != CAPNP_PK_STRUCT)
     return 1;
   file_id = capnp_get_u64(&file, 0, 0);
@@ -12488,7 +12490,7 @@ int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
   for (i = 0; i < cnt; i++) {
     capnp_ptr_t node;
     const char *full, *shortn;
-    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK ||
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK ||
         capnp_get_u64(&node, 16, 0) != file_id)
       continue;
     name_parts(&node, &full, &shortn);
@@ -12892,7 +12894,7 @@ static int eval_parse(const char *p, eval_part_t *parts, int *nparts) {
 static int eval_node(capnp_dyn_t *d, uint64_t id, capnp_ptr_t *node) {
   uint32_t i, n = capnp_list_len(&d->nodes_list);
   for (i = 0; i < n; i++) {
-    if (capnp_list_getp(&d->nodes_list, i, node) == CAPNP_OK &&
+    if (capnp_list_get_struct(&d->nodes_list, i, node) == CAPNP_OK &&
         node->kind == CAPNP_PK_STRUCT && capnp_get_u64(node, 0, 0) == id)
       return 0;
   }
@@ -12929,7 +12931,7 @@ static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
   if (capnp_root(&d->msg, &root) != CAPNP_OK ||
       capnp_getp(&root, 1, &files) != CAPNP_OK ||
       files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
-      capnp_list_getp(&files, 0, &file) != CAPNP_OK ||
+      capnp_list_get_struct(&files, 0, &file) != CAPNP_OK ||
       file.kind != CAPNP_PK_STRUCT)
     return -1;
   *id = capnp_get_u64(&file, 0, 0);

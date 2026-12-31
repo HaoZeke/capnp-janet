@@ -889,7 +889,50 @@ done:
   return rc;
 }
 
+/* Decode json as type, encode it back, and compare with want. A want of
+ * "error" expects the decode to fail. */
+static int cmd_json_trip(const char *req, const char *type, const char *json,
+                         const char *want) {
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m = {0};
+  capnp_ptr_t root;
+  uint8_t *buf = NULL, *msg = NULL;
+  size_t len = 0, mn = 0, tn = 0;
+  char *text = NULL;
+  int rc = 1, drc;
+  if (load_file(req, &buf, &len) || capnp_dyn_init(&d, buf, len) != CAPNP_OK) {
+    free(buf);
+    return 1;
+  }
+  drc = capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn);
+  if (strcmp(want, "error") == 0) {
+    rc = drc == CAPNP_OK;
+    if (rc)
+      fprintf(stderr, "%s: decode of %s did not fail\n", req, json);
+    goto done;
+  }
+  if (drc != CAPNP_OK) {
+    fprintf(stderr, "%s: decode of %s failed: %s\n", req, json, capnp_dyn_error(d));
+    goto done;
+  }
+  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK ||
+      capnp_dyn_encode_json(d, type, &root, &text, &tn) != CAPNP_OK)
+    goto done;
+  rc = tn != strlen(want) || memcmp(text, want, tn) != 0;
+  if (rc)
+    fprintf(stderr, "%s: got %.*s, want %s\n", req, (int)tn, text, want);
+done:
+  free(text);
+  capnp_message_free(&m);
+  free(msg);
+  capnp_dyn_free(d);
+  free(buf);
+  return rc;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 6 && strcmp(argv[1], "json-trip") == 0)
+    return cmd_json_trip(argv[2], argv[3], argv[4], argv[5]);
   if (argc == 4 && strcmp(argv[1], "read") == 0)
     return cmd_read(argv[2], argv[3]);
   if (argc == 4 && strcmp(argv[1], "edges") == 0)

@@ -414,4 +414,15 @@ cmp "$TMP/onetag-ref.bin" "$TMP/onetag-our.bin"
 capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
 "$BIN" repeat "$TMP/bigconst.bin" big 400
 
+# Annotation lists that are not composite are read as struct lists, as
+# JsonCodec::handleByAnnotation in capnp 1.6.1 reads them. With these
+# requests 1.6.1 encodes {"d":"AQI="}, {"d":[1,2]} and {"e":"aa"}, drops
+# the unknown member "zz", and rejects the enumerant "zz".
+CRAFTED="$ROOT/test/fixtures/schema-crafted"
+"$BIN" json-trip "$CRAFTED/field-ann-eight-base64.bin" S '{"d":"AQI="}' '{"d": "AQI="}'
+"$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"d":[1,2]}' '{"d": [1, 2]}'
+"$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"zz":[1,2]}' '{}'
+"$BIN" json-trip "$CRAFTED/enumerant-ann-ptr-name.bin" S '{"e":"aa"}' '{"e": "aa"}'
+"$BIN" json-trip "$CRAFTED/enumerant-ann-ptr-name.bin" S '{"e":"zz"}' error
+
 echo "ok dyn"
