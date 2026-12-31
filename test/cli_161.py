@@ -465,12 +465,12 @@ def run(argv, stdin):
 def run_capped(argv, stdin, cap=REPEAT_CAP, timeout=10):
     """The first `cap` bytes of each stream; the process is killed once both
     reach it or after `timeout` seconds. The status is None when killed."""
-    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+    with tempfile.TemporaryFile() as out_tmp, tempfile.TemporaryFile() as err_tmp:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE)
         p.stdin.write(stdin)
         p.stdin.close()
-        bufs = {p.stdout: fo, p.stderr: fe}
+        bufs = {p.stdout: out_tmp, p.stderr: err_tmp}
         sel = selectors.DefaultSelector()
         for s in bufs:
             sel.register(s, selectors.EVENT_READ)
@@ -489,9 +489,9 @@ def run_capped(argv, stdin, cap=REPEAT_CAP, timeout=10):
                 else:
                     bufs[key.fileobj].write(chunk)
         rc = p.wait()
-        fo.seek(0)
-        fe.seek(0)
-        so, se = fo.read(cap), fe.read(cap)
+        out_tmp.seek(0)
+        err_tmp.seek(0)
+        so, se = out_tmp.read(cap), err_tmp.read(cap)
     return (None if killed else rc), so, se.decode("utf-8", "replace")
 
 
