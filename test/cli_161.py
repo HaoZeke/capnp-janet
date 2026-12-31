@@ -424,6 +424,10 @@ for _name, _fmt, _data, _quiet in [
     CASES.append(("format-warning-" + _name, "warning",
                   ["convert"] + (["--quiet"] if _quiet else []) +
                   [_fmt + ":text", SCHEMA, "Root"], _data, None))
+# 2^21 runs of 256 zero words unpack to 1 segment of 2^29 words, 1 more
+# than a segment may hold. Recording touches 4 GiB in capnp.
+CASES.append(("flat-packed-segment-too-large", "uncaught",
+              ["convert", "flat-packed:binary"], b"\0\xff" * (1 << 21), None))
 for _name, _text in [
     ("unclosed", b"(u8 = 1"),
     ("extra-close", b"(u8 = 1))"),

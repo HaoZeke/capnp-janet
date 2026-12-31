@@ -891,6 +891,21 @@ static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
 
 /* The flat-packed reader in capnp.c++: unpack exactly the counted words
  * from a kj::ArrayInputStream, then require that nothing follows. */
+/* verifySegmentSize in capnp/arena.c++: a segment has fewer than 2^29
+ * words. */
+#define SEGMENT_MAX_WORDS ((size_t)1 << 29)
+
+static int segment_too_large(size_t words) {
+  if (words < SEGMENT_MAX_WORDS)
+    return 0;
+  fflush(stdout);
+  fprintf(stderr,
+          "capnp-eval: capnp/arena.c++:70: failed: segment is too large; "
+          "size = %zu\n",
+          words);
+  return 1;
+}
+
 static int read_flat_packed(const uint8_t *in, size_t len, uint8_t **out,
                             size_t *out_len, conv_err_t *e) {
   kj_stream_t st;
@@ -898,6 +913,8 @@ static int read_flat_packed(const uint8_t *in, size_t len, uint8_t **out,
   size_t words;
   uint8_t *buf;
   if (unpacked_words(in, len, &words) || words > SIZE_MAX / CAPNP_WORD_BYTES)
+    return -1;
+  if (segment_too_large(words))
     return -1;
   buf = (uint8_t *)calloc(words ? words : 1, CAPNP_WORD_BYTES);
   if (!buf)
@@ -1602,6 +1619,10 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
     }
     seg.data = raw;
     seg.words = rlen / CAPNP_WORD_BYTES;
+    if (segment_too_large(seg.words)) {
+      free(raw);
+      return 1;
+    }
     /* An empty segment holds no root pointer, which getRoot recovers
      * from as an empty struct. A canonical check fails on it, but passes
      * a lone null root word, and ignores bytes past the last whole word. */
