@@ -289,7 +289,7 @@ upgraded from a pointer list, and leave the struct-element level unchanged.
 
 | Feature | Status | Coverage | Test |
 |---------+--------+----------+------|
-| Text codec | supported | =capnp decode= / =capnp encode= struct literals. 64 empty parentheses decode, and depth 65 is a parse error. A value token inside those delimiters counts as 1 more level. A leaf inside 63 groups decodes. A leaf inside 64 groups is a parse error | =dyn=, =eval=, =example_dyn_note=, =verify_161= |
+| Text codec | supported | =capnp decode= / =capnp encode= struct literals. 64 empty parentheses decode, and depth 65 is a parse error. A value token inside those delimiters counts as 1 more level. A leaf inside 63 groups decodes. A leaf inside 64 groups is a parse error. A backtick line is a string literal that ends in a newline, and adjacent string literals join, as in the 1.6.1 lexer | =dyn=, =eval=, =example_dyn_note=, =verify_161=, =cli_161= |
 | JSON codec | partial | =capnp convert binary:json= matches on encoded values the tests cover. JSON annotations apply on convert. 64 empty JSON objects decode, and 65 fail. A chain of 64 empty objects decodes. A chain of 65 empty objects returns =CAPNP_ERR_KIND=. A leaf ={"v":1}= decodes in a chain of 64 objects and does not add a level. C++ 1.4.0 and C++ 1.6.1 accept 64 nested objects and reject a chain of 65 | =dyn= and =doc_bounds=. =convert_parity= and =eval= too |
 | =capnp eval= | supported | Constants and field defaults. Forms exercised are text and JSON. Forms exercised are also binary and packed. Forms exercised are also flat and canonical | =eval= |
 | Random and differential parity | supported | =capnp-eval= against the CLI on generated values | =random_parity=, =differential= |

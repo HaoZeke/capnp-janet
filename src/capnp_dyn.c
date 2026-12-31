@@ -7570,9 +7570,21 @@ static int op_ends(const scan_t *sc) {
          strchr("!$%&*+-./:<=>?@^|~", sc->s[sc->i]) == NULL;
 }
 
+/* A backtick runs to the end of the line, and the lexer replaces a `\r`
+ * or `\n` line end with `\n`. Adjacent string literals concatenate. */
+static int text_string_start(int c) { return c == '"' || c == '`'; }
+
 static int parse_text_quoted_one(scan_t *sc, buf_t *b) {
   char q;
   tskip(sc);
+  if (sc->i < sc->n && sc->s[sc->i] == '`') {
+    sc->i++;
+    while (sc->i < sc->n && sc->s[sc->i] != '\r' && sc->s[sc->i] != '\n') {
+      if (buf_ch(b, sc->s[sc->i++]))
+        return -1;
+    }
+    return buf_ch(b, '\n') ? -1 : 0;
+  }
   if (sc->i >= sc->n || sc->s[sc->i] != '"')
     return -1;
   q = sc->s[sc->i++];
@@ -7729,7 +7741,7 @@ static size_t text_item_end(const scan_t *sc) {
     if (t.i >= t.n)
       return t.n;
     c = (unsigned char)t.s[t.i];
-    if (c == '"') {
+    if (text_string_start(c)) {
       buf_t b;
       int r;
       memset(&b, 0, sizeof(b));
@@ -7939,7 +7951,7 @@ static int text_lexes(const char *s, size_t n) {
       break;
     }
     c = (unsigned char)s[sc.i];
-    if (c == '"') {
+    if (text_string_start(c)) {
       buf_t b;
       int r;
       memset(&b, 0, sizeof(b));
@@ -8150,11 +8162,11 @@ static vnode_t *parse_text_base(scan_t *sc) {
       sc->s[sc->i + 2] == '"') {
     return parse_text_hex_binary(sc);
   }
-  if (c == '"') {
+  if (text_string_start(c)) {
     buf_t b;
     vnode_t *v;
     memset(&b, 0, sizeof(b));
-    while (tpeek(sc) == '"') {
+    while (text_string_start(tpeek(sc))) {
       if (parse_text_quoted_one(sc, &b)) {
         free(b.data);
         return NULL;
@@ -8198,7 +8210,7 @@ static vnode_t *parse_text_base(scan_t *sc) {
     if (parse_text_ident(sc, id, sizeof(id)))
       return NULL;
     if ((strcmp(id, "import") == 0 || strcmp(id, "embed") == 0) &&
-        tpeek(sc) == '"') {
+        text_string_start(tpeek(sc))) {
       buf_t b;
       int r;
       memset(&b, 0, sizeof(b));

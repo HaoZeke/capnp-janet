@@ -655,6 +655,16 @@ if bash.found()
     },
   )
   test(
+    'cli_161',
+    bash,
+    args: [meson.project_source_root() / 'test/test_cli_161.sh'],
+    depends: [capnp_eval],
+    workdir: meson.project_source_root(),
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  test(
     'bump_hooks',
     bash,
     args: [meson.project_source_root() / 'test/test_bump_hooks.sh'],
