@@ -5926,15 +5926,33 @@ static int encode_json_float(buf_t *b, double v) {
   return buf_str(b, tmp);
 }
 
-static int encode_json_data_bytes(buf_t *b, const uint8_t *data, size_t len,
-                                  int mode, int indent, int *multiline,
-                                  int has_prefix, int pretty) {
+/* JsonCodec::encode builds a JsonValue message first, and a JsonValue
+ * array element takes 3 words. initStructListPointer fails when the
+ * array needs more words than 1 segment holds. */
+#define JSON_ARRAY_MAX_ELEMS (((1u << 29) - 2u) / 3u)
+#define JSON_ARRAY_TOO_BIG                                                     \
+  "capnp/layout.c++:1234: failed: total size of struct list is larger than "  \
+  "max segment size"
+
+static int json_array_fits(capnp_dyn_t *d, size_t n) {
+  if (n <= JSON_ARRAY_MAX_ELEMS)
+    return 1;
+  dyn_set_err(d, JSON_ARRAY_TOO_BIG);
+  return 0;
+}
+
+static int encode_json_data_bytes(buf_t *b, capnp_dyn_t *d,
+                                  const uint8_t *data, size_t len, int mode,
+                                  int indent, int *multiline, int has_prefix,
+                                  int pretty) {
   json_list_t jl;
   size_t i;
   if (mode == 1)
     return encode_base64(b, data, len);
   if (mode == 2)
     return encode_hex(b, data, len);
+  if (!json_array_fits(d, len))
+    return -1;
   if (buf_ch(b, '['))
     return -1;
   memset(&jl, 0, sizeof(jl));
@@ -6214,6 +6232,8 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
   if (!list || list->kind != CAPNP_PK_LIST)
     return buf_ch(b, ']');
   n = capnp_list_len(list);
+  if (!json_array_fits(d, n))
+    return -1;
   sub_indent = indent + (n > 1 ? 1 : 0);
   memset(&jl, 0, sizeof(jl));
   for (i = 0; i < n; i++) {
@@ -6289,7 +6309,8 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
         const uint8_t *p = NULL;
         size_t pn = 0;
         enc_list_data(list, i, &p, &pn);
-        rc = encode_json_data_bytes(&eb, p, pn, 0, sub_indent, &cm, 0, pretty);
+        rc = encode_json_data_bytes(&eb, d, p, pn, 0, sub_indent, &cm, 0,
+                                    pretty);
         break;
       }
       case TY_STRUCT: {
@@ -6443,7 +6464,7 @@ static int encode_json_field_item(buf_t *b, capnp_dyn_t *d,
     const uint8_t *p = NULL;
     size_t pn = 0;
     enc_field_blob(s, f, TY_DATA, (const void **)&p, &pn);
-    rc = encode_json_data_bytes(b, p, pn,
+    rc = encode_json_data_bytes(b, d, p, pn,
                                 drop_json_ann ? 0 : f->json_data_mode, indent,
                                 multiline, 1, pretty);
     break;

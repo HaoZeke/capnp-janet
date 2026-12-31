@@ -271,6 +271,12 @@ CASES += [
     ("eval-deep-item-label", "exact", ["eval", SCHEMA, "deep.items[0].label"], b"", None),
     ("eval-deep-child", "exact", ["eval", SCHEMA, "deep.child.u8"], b"", None),
     ("eval-union-inactive", "uncaught", ["eval", SCHEMA, "deep.name"], b"", None),
+    ("json-array-void-too-big", "uncaught", ["convert", "binary:json", SCHEMA, "Root"],
+     frame(*([0x000b000500000000] + [0] * 13 + [(178956971 << 35) | 1] + [0] * 2)),
+     None),
+    ("json-array-zero-size-structs", "uncaught", ["convert", "binary:json", SCHEMA, "Root"],
+     frame(*([0x000b000500000000] + [0] * 10 + [(7 << 32) | (5 << 2) | 1] + [0] * 5
+             + [((1 << 29) - 1) << 2])), None),
 ]
 
 for _name, _text in [
