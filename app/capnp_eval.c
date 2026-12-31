@@ -188,7 +188,20 @@ typedef struct {
   int pending;
   char desc[1024];
   char loc[64];
+  /* Why the run ended, where `capnp` throws an uncaught exception. */
+  char abort_msg[1024];
 } conv_err_t;
+
+static void conv_abort_note(conv_err_t *e, const char *msg) {
+  if (!e->abort_msg[0])
+    snprintf(e->abort_msg, sizeof(e->abort_msg), "%s", msg);
+}
+
+static void conv_abort(const conv_err_t *e) {
+  fflush(stdout);
+  fprintf(stderr, "capnp-eval: %s\n",
+          e->abort_msg[0] ? e->abort_msg : "the message cannot be converted");
+}
 
 static void conv_note(conv_err_t *e, const char *desc, const char *loc) {
   e->soft = 1;
@@ -553,8 +566,11 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
     }
     if (soft) {
       conv_note_rc(e, 0);
-      if (!is_canonical(bytes, len))
+      if (!is_canonical(bytes, len)) {
+        conv_abort_note(e, "capnp/layout.c++:2998: failed: expected "
+                           "builder.isCanonical()");
         break;
+      }
     }
     rc = write_bytes(bytes, len);
     break;
@@ -568,6 +584,11 @@ static int convert_root(capnp_dyn_t *dyn, const char *type_name,
     erc = capnp_dyn_encode_recover(dyn, type_name, root, to_fmt == FMT_JSON,
                                    pretty, &text, &len, &werr);
     if (erc != CAPNP_OK) {
+      if (capnp_dyn_error(dyn)[0])
+        conv_abort_note(e, capnp_dyn_error(dyn));
+      else if (erc == CAPNP_ERR_ALLOC)
+        conv_abort_note(e, "(unknown):-1: overloaded: std::bad_alloc: "
+                           "std::bad_alloc");
       conv_failed(e, erc);
       break;
     }
@@ -1088,6 +1109,9 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       if (!rc)
         conv_report(&e);
       if (rc || late_fatal) {
+        if (late_fatal && !rc)
+          conv_abort_note(&e, "premature EOF");
+        conv_abort(&e);
         free(in_buf);
         return 1;
       }
@@ -1135,12 +1159,15 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       if (capnp_message_is_canonical(&m, &canon) != CAPNP_OK)
         canon = 0;
       if (!canon) {
+        fprintf(stderr, "capnp-eval: capnp/compiler/capnp.c++:1059: failed: expected "
+                        "message.isCanonical()\n");
         capnp_message_free(&m);
         free(raw);
         return 1;
       }
     }
     if (convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words, &e)) {
+      conv_abort(&e);
       capnp_message_free(&m);
       free(raw);
       return 1;
@@ -1184,6 +1211,7 @@ static int run_convert(capnp_dyn_t *dyn, const char *type_name,
       lift_limits(&m);
       if (convert_message(dyn, type_name, &m, to_fmt, pretty, seg_words,
                           &e)) {
+        conv_abort(&e);
         capnp_message_free(&m);
         free(in_buf);
         return 1;

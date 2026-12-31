@@ -7,3 +7,10 @@ struct Ann {
   hex @1 :Data $Json.hex;
   plain @2 :Text;
 }
+
+interface Cap {}
+
+struct Opaque {
+  any @0 :AnyPointer;
+  cap @1 :Cap;
+}

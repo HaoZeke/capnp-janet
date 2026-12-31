@@ -206,6 +206,22 @@ for _name, _text in [
     CASES.append(("json-ann-" + _name + "-json", "exact",
                   ["convert", "--short", "json:json", ANN, "Ann"], _text, None))
 
+CASES += [
+    ("abort-json-anypointer", "status", ["convert", "binary:json", ANN, "Opaque"],
+     frame(2 << 48, (1 << 2) | (1 << 32), 0, 0),
+     "capnp/compat/json.c++:363: failed: don't know how to JSON-encode AnyPointer"),
+    ("abort-text-capability", "status", ["convert", "binary:text", ANN, "Opaque"],
+     frame(2 << 48, 0, 3), "capnp/layout.c++:2226: failed: expected brokenCapFactory"),
+    ("abort-json-capability", "status", ["convert", "binary:json", ANN, "Opaque"],
+     frame(2 << 48, 0, 3), "capnp/layout.c++:2226: failed: expected brokenCapFactory"),
+    ("abort-canonical-copy", "status", ["convert", "binary:canonical", SCHEMA, "Root"],
+     frame(1 << 48, 1 | (2 << 32) | (100 << 35)),
+     "capnp/layout.c++:2998: failed: expected builder.isCanonical()"),
+    ("abort-canonical-input", "status", ["convert", "canonical:text", SCHEMA, "Root"],
+     frame(1 << 48, 0)[8:] + b"\0" * 8,
+     "capnp/compiler/capnp.c++:1059: failed: expected message.isCanonical()"),
+]
+
 
 def run(argv, stdin):
     p = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

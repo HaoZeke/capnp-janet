@@ -3979,6 +3979,11 @@ static _Thread_local int encode_io_err;
  * reading any capability fails there and ends the conversion. */
 static _Thread_local int encode_no_caps;
 static _Thread_local int encode_cap_err;
+#define NO_CAP_CONTEXT_ERR                                                   \
+  "capnp/layout.c++:2226: failed: expected brokenCapFactory != nullptr [0 " \
+  "!= nullptr]; Trying to read capabilities without ever having created a " \
+  "capability context.  To read capabilities from a message, you must "     \
+  "imbue it with CapReaderContext, or use the Cap'n Proto RPC system."
 
 static void note_wire(int rc) {
   if (rc == CAPNP_ERR_IO)
@@ -5580,6 +5585,18 @@ static int encode_json_value_struct(buf_t *b, const capnp_ptr_t *s, int indent,
   }
 }
 
+/* JsonCodec::encode has no default for an AnyPointer (json.c++). A
+ * capability fails earlier, when `capnp convert` reads it with no
+ * capability context (layout.c++). */
+static void json_note_opaque(capnp_dyn_t *d, int which) {
+  if (which == TY_ANY)
+    dyn_set_err(d, "capnp/compat/json.c++:363: failed: don't know how to "
+                   "JSON-encode AnyPointer; please register a "
+                   "JsonCodec::Handler for this");
+  else if (which == TY_IFACE)
+    dyn_set_err(d, NO_CAP_CONTEXT_ERR);
+}
+
 static int encode_json_list(buf_t *b, capnp_dyn_t *d,
                             const rtype_t *elem_rt, const capnp_ptr_t *list,
                             int indent, int *multiline, int has_prefix,
@@ -5688,6 +5705,7 @@ static int encode_json_list(buf_t *b, capnp_dyn_t *d,
         break;
       }
       default:
+        json_note_opaque(d, elem_rt->which);
         rc = -1;
         break;
       }
@@ -5848,6 +5866,7 @@ static int encode_json_field_item(buf_t *b, capnp_dyn_t *d,
     break;
   }
   default:
+    json_note_opaque(d, ft.which);
     rc = -1;
     break;
   }
@@ -7028,6 +7047,8 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   encode_no_caps = 0;
   if (encode_io_err || encode_cap_err) {
     free(b.data);
+    if (!encode_io_err)
+      dyn_set_err(d, NO_CAP_CONTEXT_ERR);
     return encode_io_err ? CAPNP_ERR_IO : CAPNP_ERR_KIND;
   }
   if (rc || !b.data || (encode_wire_err && !wire_err)) {
