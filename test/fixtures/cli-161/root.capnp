@@ -23,6 +23,7 @@ struct Root {
   color @17 :Color;
   voids @18 :List(Void);
   nested @19 :List(List(Int32));
+  datas @20 :List(Data);
 }
 
 struct Item {

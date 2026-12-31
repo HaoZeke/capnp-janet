@@ -8482,9 +8482,16 @@ static int vnode_to_int(const vnode_t *v, uint16_t which, int json,
 }
 
 /* An element of a JSON byte array, which JsonCodec checks with
- * KJ_REQUIRE(byte(x) == x) and cannot recover from. */
+ * KJ_REQUIRE(byte(x) == x) and cannot recover from. JsonCodec reads
+ * every element with getNumber(), and a release build reads 0 from an
+ * element that is not a number, because no other JsonValue member
+ * shares that data word. */
 static int json_byte(const vnode_t *v, uint64_t *out) {
-  if (v->kind != VK_FLOAT || !(v->fval >= 0.0 && v->fval <= 255.0) ||
+  if (v->kind != VK_FLOAT) {
+    *out = 0;
+    return 0;
+  }
+  if (!(v->fval >= 0.0 && v->fval <= 255.0) ||
       v->fval != (double)(int)v->fval)
     return -1;
   *out = (uint64_t)v->fval;

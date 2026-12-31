@@ -51,6 +51,16 @@ CASES = [
      b"(text = `\n)", None),
     ("text-backtick-unclosed", "status", ["encode", SCHEMA, "Root"],
      b"(text = `abc)", "("),
+    ("json-data-string-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
+     b'{"data": ["a", 7, "bb"]}', None),
+    ("json-data-other-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
+     b'{"data": [true, false, null, {}, [1], 255]}', None),
+    ("json-data-list-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
+     b'{"datas": [["x", 1], [null]]}', None),  # codespell:ignore datas
+    ("json-data-fraction", "status", ["convert", "json:binary", SCHEMA, "Root"],
+     b'{"data": ["a", 1.5]}', "1.5"),
+    ("json-data-negative", "status", ["convert", "json:binary", SCHEMA, "Root"],
+     b'{"data": [-1]}', "-1"),
 ]
 
 
