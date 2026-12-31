@@ -955,6 +955,10 @@ def odd_type(r, t, how):
         not_struct(r, r.ptr(t, TYPE, 0), ptr)
 
 
+PRIMS = ("void", "bool", "int8", "int16", "int32", "int64", "uint8",
+         "uint16", "uint32", "uint64", "float32", "float64")
+
+
 def bind_brand(r, at, how):
     # A brand at pointer word at with 1 scope that binds 1 type of how,
     # or the not_struct how itself.
@@ -967,8 +971,25 @@ def bind_brand(r, at, how):
     (bd,) = r.m.comp(r.ptr(sc, SCOPE, 0), 1, BINDING)
     r.m.put_at(bd, 0, "H", 1)
     t = r.m.struct(r.ptr(bd, BINDING, 0), TYPE)
-    if how == "int32":
-        r.m.put_at(t, 0, "H", 4)
+    if how in PRIMS:
+        r.m.put_at(t, 0, "H", PRIMS.index(how))
+    elif how == "data":
+        r.m.put_at(t, 0, "H", 13)
+    elif how == "enum":
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+    elif how == "enum-brand":
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+        r.m.struct(r.ptr(t, TYPE, 0), BRAND)
+    elif how == "enum-scopes0":
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+        r.m.comp(r.m.struct(r.ptr(t, TYPE, 0), BRAND), 0, SCOPE)
+    elif how.startswith("enum-bind-"):
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+        bind_brand(r, r.ptr(t, TYPE, 0), how[10:])
     else:
         odd_type(r, t, how)
 
@@ -1159,6 +1180,21 @@ CASES = {
     # Listed in load-161-gaps.tsv.
     "brand-field-enum-eight-list-offset": odd_slot(ND_STRUCT, "enum-eight", dwords=0),
     "brand-result-bind-int32": iface_brand("result", "int32"),
+    # A non-pointer type bound to a generic parameter. 1.6.1 prints the
+    # bound type after the check.
+    "bind-field-void": odd_slot(ND_STRUCT, "bind-void"),
+    "bind-field-float64": odd_slot(ND_STRUCT, "bind-float64"),
+    "bind-field-enum": odd_slot(ND_STRUCT, "bind-enum"),
+    "bind-const-list-uint16": odd_slot(ND_CONST, "bind-uint16", lists=1),
+    "bind-ann-bool": odd_slot(ND_ANN, "bind-bool"),
+    "bind-super-int8": iface_brand("super", "int8"),
+    "bind-param-enum": iface_brand("param", "enum"),
+    "bind-param-enum-brand": iface_brand("param", "enum-brand"),
+    "bind-param-enum-scopes0": iface_brand("param", "enum-scopes0"),
+    "bind-field-enum-bind-int16": odd_slot(ND_STRUCT, "bind-enum-bind-int16"),
+    "bind-field-enum-bind-text": odd_slot(ND_STRUCT, "bind-enum-bind-text"),
+    # Listed in load-161-gaps.tsv.
+    "bind-field-enum-bind-data": odd_slot(ND_STRUCT, "bind-enum-bind-data"),
     # The node copy in 1.6.1 rejects a capability pointer anywhere in a
     # node, after totalSize has passed every pointer.
     "cap-nested-name": lambda: cap_slot("nested-name"),

@@ -29,6 +29,18 @@ rpc-restore-unterminated.bin	err	expected ref->kind() == WirePointer::LIST [0 ==
 rpc-restore-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 schema-crafted/ann-type-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/ann-type-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/bind-ann-bool.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (bool = void)
+schema-crafted/bind-const-list-uint16.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (uint16 = void)
+schema-crafted/bind-field-enum-bind-data.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584, brand = (scopes = [(scopeId = 30583, bind = [(type = (data = void))])])))
+schema-crafted/bind-field-enum-bind-int16.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int16 = void)
+schema-crafted/bind-field-enum-bind-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/bind-field-enum.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584))
+schema-crafted/bind-field-float64.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (float64 = void)
+schema-crafted/bind-field-void.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (void = void)
+schema-crafted/bind-param-enum-brand.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584, brand = ()))
+schema-crafted/bind-param-enum-scopes0.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584, brand = (scopes = [])))
+schema-crafted/bind-param-enum.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584))
+schema-crafted/bind-super-int8.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int8 = void)
 schema-crafted/brand-ann-enum-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/brand-ann-list-bind-struct-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/brand-const-iface-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.

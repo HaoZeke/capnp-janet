@@ -3041,13 +3041,44 @@ struct brand_sib {
 
 static void free_sibs(struct brand_sib **p) { free(*p); }
 
-static int brand_flush(schema_walk_t *w, uint16_t *checks, int *nc, int mark) {
+/* A bound enum type, for the text of its failed pointer check. brand is
+ * 0 for no brand, 1 for a brand with no scope list, 2 for an empty scope
+ * list, and 3 for a scope list with members. */
+typedef struct {
+  uint64_t id;
+  int brand;
+} bound_enum_t;
+
+static void free_bound(bound_enum_t **p) { free(*p); }
+
+/* The 1.6.1 text, which prints the bound type as a Type struct. A brand
+ * with scopes is not printed. */
+static void nonptr_text(schema_walk_t *w, uint16_t tw, const bound_enum_t *e) {
+  static const char *const prim[] = {"void",   "bool",    "int8",    "int16",
+                                     "int32",  "int64",   "uint8",   "uint16",
+                                     "uint32", "uint64",  "float32", "float64"};
+  static const char *const brand[] = {"", ", brand = ()",
+                                      ", brand = (scopes = [])"};
+  static const char pre[] = "no schema node loaded; expected isPointer; "
+                            "generic type parameter must be a pointer type";
+  if (tw < sizeof(prim) / sizeof(prim[0]))
+    snprintf(w->err, w->errn, "%s; type = (%s = void)", pre, prim[tw]);
+  else if (e && e->brand < 3)
+    snprintf(w->err, w->errn, "%s; type = (enum = (typeId = %llu%s))", pre,
+             (unsigned long long)e->id, brand[e->brand]);
+  else
+    snprintf(w->err, w->errn, "%s", pre);
+}
+
+static int brand_flush(schema_walk_t *w, uint16_t *checks, int *nc, int mark,
+                       const bound_enum_t *enums, int *ne) {
   while (*nc > mark) {
     uint16_t tw = checks[--(*nc)];
+    const bound_enum_t *e = NULL;
+    if (tw == TY_ENUM)
+      e = &enums[--(*ne)];
     if (!type_is_pointer(tw)) {
-      snprintf(w->err, w->errn,
-               "no schema node loaded; generic type parameter must be a "
-               "pointer type");
+      nonptr_text(w, tw, e);
       return 1;
     }
   }
@@ -3091,6 +3122,12 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
   uint16_t *checks = local;
   /* Only a brand with a later sibling needs this. A chain does not. */
   struct brand_sib *heap __attribute__((cleanup(free_sibs))) = NULL;
+  /* One entry per enum check. bound_at is 1 while the walk reads the
+   * brand of the last one, and 2 while it reads that brand's scopes. */
+  bound_enum_t elocal[8];
+  bound_enum_t *egrown __attribute__((cleanup(free_bound))) = NULL;
+  bound_enum_t *enums = elocal;
+  int ne = 0, ecap = 8, bound_at = 0;
 
   if (cur.depth_left < deep)
     cur.depth_left = deep;
@@ -3098,10 +3135,10 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
   for (;;) {
     if (phase == 9) {
       if (sp == 0)
-        return brand_flush(w, checks, &nc, 0);
+        return brand_flush(w, checks, &nc, 0, enums, &ne);
       {
         struct brand_sib s = heap[--sp];
-        if (brand_flush(w, checks, &nc, s.nc_mark))
+        if (brand_flush(w, checks, &nc, s.nc_mark, enums, &ne))
           return 1;
         scopes = s.scopes;
         binds = s.binds;
@@ -3140,6 +3177,13 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         if (rc) {
           fault_text(w);
           return 1;
+        }
+        if (bound_at == 1) {
+          bound_at = 0;
+          if (inner.kind == CAPNP_PK_STRUCT) {
+            enums[ne - 1].brand = 1;
+            bound_at = 2;
+          }
         }
         if (inner.kind == CAPNP_PK_NULL) {
           phase = 9;
@@ -3186,6 +3230,11 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
       if (rc) {
         fault_text(w);
         return 1;
+      }
+      if (bound_at == 2) {
+        bound_at = 0;
+        if (scopes.kind == CAPNP_PK_LIST)
+          enums[ne - 1].brand = capnp_list_len(&scopes) ? 3 : 2;
       }
       if (scopes.kind != CAPNP_PK_LIST) {
         phase = 9;
@@ -3313,7 +3362,25 @@ static int walk_tb(schema_walk_t *w, capnp_ptr_t cur, int as_brand, int depth) {
         s->depth = depth;
         s->nc_mark = nc;
       }
-      checks[nc++] = schema_u16(&typ, 0);
+      checks[nc] = schema_u16(&typ, 0);
+      if (checks[nc] == TY_ENUM) {
+        if (ne == ecap) {
+          bound_enum_t *ng = (bound_enum_t *)realloc(
+              egrown, (size_t)ecap * 2u * sizeof(*ng));
+          if (!ng)
+            return -1;
+          if (!egrown)
+            memcpy(ng, elocal, sizeof(elocal));
+          egrown = ng;
+          enums = ng;
+          ecap *= 2;
+        }
+        enums[ne].id = capnp_get_u64(&typ, 8, 0);
+        enums[ne].brand = 0;
+        ne++;
+        bound_at = 1;
+      }
+      nc++;
       cur = typ;
       as_brand = 0;
       depth++;
