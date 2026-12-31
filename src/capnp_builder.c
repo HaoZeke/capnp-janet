@@ -993,11 +993,12 @@ size_t capnp_builder_struct_body(const capnp_bptr_t *struct_ptr) {
   return (size_t)((int64_t)struct_ptr->word + 1 + off);
 }
 
-/* Locate `width` bytes at byte_offset inside the segment. A wrapped
- * offset must fail before any byte is stored. */
-static int body_span(const capnp_bptr_t *body, uint32_t byte_offset,
-                     size_t width, uint8_t **out) {
-  size_t base, abs, cap_bytes;
+/* Locate `width` bytes at byte_offset inside the segment capacity, or
+ * inside its used words when `used` is set. A wrapped offset must fail
+ * before any byte is stored. */
+static int body_span_in(const capnp_bptr_t *body, uint32_t byte_offset,
+                        size_t width, int used, uint8_t **out) {
+  size_t base, abs, lim_bytes;
   if (!body || !body->b || width == 0)
     return CAPNP_ERR_ARG;
   if (body->seg >= body->b->nsegs)
@@ -1010,11 +1011,25 @@ static int body_span(const capnp_bptr_t *body, uint32_t byte_offset,
   abs = base + (size_t)byte_offset;
   if (width > SIZE_MAX - abs)
     return CAPNP_ERR_BOUNDS;
-  cap_bytes = body->b->segs[body->seg].cap * CAPNP_WORD_BYTES;
-  if (abs + width > cap_bytes)
+  lim_bytes = (used ? body->b->segs[body->seg].words
+                    : body->b->segs[body->seg].cap) *
+              CAPNP_WORD_BYTES;
+  if (abs + width > lim_bytes)
     return CAPNP_ERR_BOUNDS;
   *out = body->b->segs[body->seg].data + abs;
   return CAPNP_OK;
+}
+
+static int body_span(const capnp_bptr_t *body, uint32_t byte_offset,
+                     size_t width, uint8_t **out) {
+  return body_span_in(body, byte_offset, width, 0, out);
+}
+
+/* The getters read only the used words. C++ 1.6.1 has no builder past
+ * them, and its data section check throws there. */
+static int body_span_used(const capnp_bptr_t *body, uint32_t byte_offset,
+                          size_t width, uint8_t **out) {
+  return body_span_in(body, byte_offset, width, 1, out);
 }
 
 int capnp_builder_set_u8(const capnp_bptr_t *body, uint32_t byte_offset,
@@ -4723,7 +4738,7 @@ int capnp_builder_get_u8(const capnp_bptr_t *body, uint32_t byte_offset,
   int rc;
   if (!out)
     return CAPNP_ERR_ARG;
-  if ((rc = body_span(body, byte_offset, 1, &p)) != CAPNP_OK)
+  if ((rc = body_span_used(body, byte_offset, 1, &p)) != CAPNP_OK)
     return rc;
   *out = *p;
   return CAPNP_OK;
@@ -4735,7 +4750,7 @@ int capnp_builder_get_u16(const capnp_bptr_t *body, uint32_t byte_offset,
   int rc;
   if (!out)
     return CAPNP_ERR_ARG;
-  if ((rc = body_span(body, byte_offset, 2, &p)) != CAPNP_OK)
+  if ((rc = body_span_used(body, byte_offset, 2, &p)) != CAPNP_OK)
     return rc;
   *out = capnp_load_le16(p);
   return CAPNP_OK;
@@ -4747,7 +4762,7 @@ int capnp_builder_get_u32(const capnp_bptr_t *body, uint32_t byte_offset,
   int rc;
   if (!out)
     return CAPNP_ERR_ARG;
-  if ((rc = body_span(body, byte_offset, 4, &p)) != CAPNP_OK)
+  if ((rc = body_span_used(body, byte_offset, 4, &p)) != CAPNP_OK)
     return rc;
   *out = capnp_load_le32(p);
   return CAPNP_OK;
@@ -4759,7 +4774,7 @@ int capnp_builder_get_u64(const capnp_bptr_t *body, uint32_t byte_offset,
   int rc;
   if (!out)
     return CAPNP_ERR_ARG;
-  if ((rc = body_span(body, byte_offset, 8, &p)) != CAPNP_OK)
+  if ((rc = body_span_used(body, byte_offset, 8, &p)) != CAPNP_OK)
     return rc;
   *out = capnp_load_le64(p);
   return CAPNP_OK;
@@ -4795,7 +4810,7 @@ int capnp_builder_get_bool(const capnp_bptr_t *body, uint32_t bit_offset,
   int rc;
   if (!out)
     return CAPNP_ERR_ARG;
-  if ((rc = body_span(body, bit_offset / 8u, 1, &p)) != CAPNP_OK)
+  if ((rc = body_span_used(body, bit_offset / 8u, 1, &p)) != CAPNP_OK)
     return rc;
   *out = (*p >> (bit_offset % 8u)) & 1u;
   return CAPNP_OK;

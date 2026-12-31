@@ -425,8 +425,10 @@ list, and =esize= is the wire encoding. Element =i= starts
 - =capnp_builder_get_f32= :: =int capnp_builder_get_f32(const capnp_bptr_t *body, uint32_t byte_offset, float *out)=.
 - =capnp_builder_get_f64= :: =int capnp_builder_get_f64(const capnp_bptr_t *body, uint32_t byte_offset, double *out)=.
 - =capnp_builder_get_bool= :: =int capnp_builder_get_bool(const capnp_bptr_t *body, uint32_t bit_offset, int *out)=.
-  Data reads with the segment rule of the setters. A byte outside the
-  segment returns =CAPNP_ERR_BOUNDS=.
+  Data reads. A read past the used words of the segment returns
+  =CAPNP_ERR_BOUNDS=. The setters write up to the segment capacity.
+  C++ 1.6.1 has no builder past the used words, and its data section
+  check throws there.
 - =capnp_builder_reader= :: =int capnp_builder_reader(const capnp_builder_t *b, capnp_message_t *m)=.
   Opens =m= over the used words of every segment. As with a C++ builder
   read as a reader, the view has no traversal or nesting limit. =m= must be zeroed or

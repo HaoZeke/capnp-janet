@@ -23,11 +23,18 @@ static const struct oracle_case k_oracle[] = {
 #include "builder_edit_oracle.inc"
 };
 
+static const struct oracle_case k_bounds[] = {
+#include "builder_get_bounds_oracle.inc"
+};
+
 static const struct oracle_case *oracle(const char *name) {
   size_t i;
   for (i = 0; i < sizeof(k_oracle) / sizeof(k_oracle[0]); i++)
     if (strcmp(k_oracle[i].name, name) == 0)
       return &k_oracle[i];
+  for (i = 0; i < sizeof(k_bounds) / sizeof(k_bounds[0]); i++)
+    if (strcmp(k_bounds[i].name, name) == 0)
+      return &k_bounds[i];
   fprintf(stderr, "no oracle case %s\n", name);
   abort();
 }
@@ -896,6 +903,66 @@ static void test_body_getters(void) {
   capnp_builder_free(&b);
 }
 
+/* A read of `width` bytes returned `rc` and, on success, `v`. C++ reads
+ * the same bytes or throws. */
+static void expect_read(int rc, uint64_t v, size_t width, const char *name) {
+  const struct oracle_case *c = oracle(name);
+  uint8_t got[8], *want;
+  size_t i, wlen;
+  if (!c->hex) {
+    if (rc != CAPNP_ERR_BOUNDS)
+      fprintf(stderr, "  %s rc %d\n", name, rc);
+    CHECK(rc == CAPNP_ERR_BOUNDS, name);
+    return;
+  }
+  CHECK(rc == CAPNP_OK, name);
+  for (i = 0; i < width; i++)
+    got[i] = (uint8_t)(v >> (8 * i));
+  want = unhex(c->hex, &wlen);
+  CHECK(wlen == width && memcmp(got, want, width) == 0, name);
+  free(want);
+}
+
+/* The struct ends the used words of a segment with room for 16 words, as
+ * in the C++ case, so each read past its data section is past the used
+ * words and inside the capacity. */
+static void test_body_getter_bounds(void) {
+  capnp_builder_t b;
+  capnp_bptr_t root, s;
+  uint8_t u8 = 0;
+  uint32_t u32 = 0, i;
+  uint64_t u64 = 0;
+  double f64 = 0;
+  int bit = 0, rc;
+
+  capnp_builder_init_sized(&b, 16);
+  capnp_builder_root(&b, &root);
+  capnp_builder_struct(&root, 2, 0, &s);
+  for (i = 0; i < 16; i++)
+    capnp_builder_set_u8(&s, i, (uint8_t)(i == 15 ? 0x80 : 0xa0 + i));
+  CHECK(capnp_builder_seg_words(&b, 0) == 3 && b.segs[0].cap == 16,
+        "struct ends the used words");
+  rc = capnp_builder_get_u8(&s, 15, &u8);
+  expect_read(rc, u8, 1, "rd_u8_last");
+  rc = capnp_builder_get_u8(&s, 16, &u8);
+  expect_read(rc, u8, 1, "rd_u8_past");
+  rc = capnp_builder_get_u8(&s, 64, &u8);
+  expect_read(rc, u8, 1, "rd_u8_far");
+  rc = capnp_builder_get_u32(&s, 14, &u32);
+  expect_read(rc, u32, 4, "rd_u32_straddle");
+  rc = capnp_builder_get_u64(&s, 8, &u64);
+  expect_read(rc, u64, 8, "rd_u64_last");
+  rc = capnp_builder_get_u64(&s, 16, &u64);
+  expect_read(rc, u64, 8, "rd_u64_past");
+  rc = capnp_builder_get_f64(&s, 16, &f64);
+  expect_read(rc, 0, 8, "rd_u64_past");
+  rc = capnp_builder_get_bool(&s, 127, &bit);
+  expect_read(rc, (uint64_t)bit, 1, "rd_bool_last");
+  rc = capnp_builder_get_bool(&s, 128, &bit);
+  expect_read(rc, (uint64_t)bit, 1, "rd_bool_past");
+  capnp_builder_free(&b);
+}
+
 int main(void) {
   test_list_upgrade();
   test_list_upgrade_far();
@@ -908,6 +975,7 @@ int main(void) {
   test_truncate_ptrs();
   test_truncate_other();
   test_body_getters();
+  test_body_getter_bounds();
   if (g_failures) {
     fprintf(stderr, "%d failures\n", g_failures);
     return 1;

@@ -298,7 +298,8 @@ CAPNP_JANET_EXPORT int capnp_builder_get_data(const capnp_bptr_t *slot,
                                               size_t dflt_len, uint8_t **out,
                                               size_t *len);
 
-/* Data-section reads with the same bounds as the setters. */
+/* Data-section reads. A read past the used words of the segment returns
+ * CAPNP_ERR_BOUNDS. The setters write up to the segment capacity. */
 CAPNP_JANET_EXPORT int capnp_builder_get_u8(const capnp_bptr_t *body,
                                             uint32_t byte_offset,
                                             uint8_t *out);
