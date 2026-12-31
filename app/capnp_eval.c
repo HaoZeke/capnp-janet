@@ -1269,6 +1269,68 @@ static void catch_crashes(void) {
     sigaction(sigs[i], &sa, NULL);
 }
 
+/* Length of the identifier at the start of @s. */
+static size_t lead_ident(const char *s) {
+  size_t n = 0;
+  if (!isalpha((unsigned char)s[0]) && s[0] != '_')
+    return 0;
+  while (isalnum((unsigned char)s[n]) || s[n] == '_')
+    n++;
+  return n;
+}
+
+/* A `using` alias is not a schema node, so the request does not show
+ * it. Whether the file text has `using <name> =`. */
+static int file_has_alias(const char *path, const char *name, size_t n) {
+  FILE *f = fopen(path, "rb");
+  size_t len = 0, i;
+  char *text;
+  int hit = 0;
+  if (!f)
+    return 0;
+  text = read_all(f, &len);
+  fclose(f);
+  if (!text)
+    return 0;
+  for (i = 0; !hit && i + 5 + n < len; i++) {
+    size_t j = i + 5;
+    if (memcmp(text + i, "using", 5) != 0 ||
+        (i > 0 && (isalnum((unsigned char)text[i - 1]) || text[i - 1] == '_')))
+      continue;
+    if (!isspace((unsigned char)text[j]))
+      continue;
+    while (j < len && isspace((unsigned char)text[j]))
+      j++;
+    if (j + n > len || memcmp(text + j, name, n) != 0)
+      continue;
+    j += n;
+    if (j < len && (isalnum((unsigned char)text[j]) || text[j] == '_'))
+      continue;
+    while (j < len && isspace((unsigned char)text[j]))
+      j++;
+    hit = j < len && text[j] == '=';
+  }
+  free(text);
+  return hit;
+}
+
+/* The compiler looks up the first name of an expression or a root type
+ * in the file's top-level scope only, not in nested scopes or imports. */
+static int name_in_scope(capnp_dyn_t *dyn, const char *schema_path,
+                         const char *expr, int as_type) {
+  size_t n = lead_ident(expr);
+  if (n == 0 || capnp_dyn_main_scope_has(dyn, expr, n) ||
+      file_has_alias(schema_path, expr, n))
+    return 1;
+  if (as_type)
+    fprintf(stderr, "capnp-eval: %s: 1-%zu: Not defined: %.*s\n", expr, n,
+            (int)n, expr);
+  else
+    fprintf(stderr, "capnp-eval: %s: '%.*s' is not defined.\n", expr, (int)n,
+            expr);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   const char *import_dirs[32];
   int nimports = 0;
@@ -1363,6 +1425,10 @@ int main(int argc, char **argv) {
       if (compile_schema(pos_args[2], import_dirs, nimports, &dyn))
         return 1;
       type_name = pos_args[3];
+      if (!name_in_scope(dyn, pos_args[2], type_name, 1)) {
+        capnp_dyn_free(dyn);
+        return 1;
+      }
     }
     rc = run_convert(dyn, type_name, from_fmt, to_fmt, pretty, seg_words,
                      flag_quiet);
@@ -1380,6 +1446,10 @@ int main(int argc, char **argv) {
       return 1;
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
+    if (!name_in_scope(dyn, pos_args[1], pos_args[2], 1)) {
+      capnp_dyn_free(dyn);
+      return 1;
+    }
     rc = run_convert(dyn, pos_args[2], from_fmt, FMT_TEXT, pretty, seg_words,
                      flag_quiet);
     capnp_dyn_free(dyn);
@@ -1396,6 +1466,10 @@ int main(int argc, char **argv) {
       return 1;
     if (compile_schema(pos_args[1], import_dirs, nimports, &dyn))
       return 1;
+    if (!name_in_scope(dyn, pos_args[1], pos_args[2], 1)) {
+      capnp_dyn_free(dyn);
+      return 1;
+    }
     rc = run_convert(dyn, pos_args[2], FMT_TEXT, to_fmt, pretty, seg_words,
                      0);
     capnp_dyn_free(dyn);
@@ -1427,6 +1501,10 @@ int main(int argc, char **argv) {
 
     if (compile_schema(schema_path, import_dirs, nimports, &dyn)) {
       fprintf(stderr, "capnp-eval: capnp compile failed\n");
+      return 1;
+    }
+    if (!name_in_scope(dyn, schema_path, expr, 0)) {
+      capnp_dyn_free(dyn);
       return 1;
     }
     if (eval_fmt == FMT_TEXT || eval_fmt == FMT_JSON) {

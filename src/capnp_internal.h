@@ -155,6 +155,12 @@ CAPNP_JANET_HIDDEN int capnp_dyn_decode_text_recover(capnp_dyn_t *d,
                                                      size_t len, uint8_t **out,
                                                      size_t *out_len,
                                                      int *soft);
+/* Whether name[0..n) is declared at the top level of the first
+ * requested file, where the compiler looks up the first name of a
+ * `capnp eval` expression or a root type. 1 when the request names no
+ * file. */
+CAPNP_JANET_HIDDEN int capnp_dyn_main_scope_has(capnp_dyn_t *d,
+                                                const char *name, size_t n);
 /* The kj description and code location of the first error the last
  * decode_*_recover call went on after, or "" when there was none. */
 CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_desc(void);

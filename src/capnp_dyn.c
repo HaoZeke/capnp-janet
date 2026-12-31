@@ -11229,6 +11229,33 @@ int capnp_dyn_decode_text_recover(capnp_dyn_t *d, const char *type_name,
     *soft = dec_soft;
   return rc;
 }
+int capnp_dyn_main_scope_has(capnp_dyn_t *d, const char *name,
+                             size_t n) {
+  capnp_ptr_t root, files, file;
+  uint64_t file_id;
+  uint32_t i, cnt;
+  if (!d || !name || capnp_root(&d->msg, &root) != CAPNP_OK ||
+      capnp_getp(&root, 1, &files) != CAPNP_OK ||
+      files.kind != CAPNP_PK_LIST || capnp_list_len(&files) == 0 ||
+      capnp_list_getp(&files, 0, &file) != CAPNP_OK ||
+      file.kind != CAPNP_PK_STRUCT)
+    return 1;
+  file_id = capnp_get_u64(&file, 0, 0);
+  cnt = d->nodes_list.kind == CAPNP_PK_LIST ? capnp_list_len(&d->nodes_list)
+                                            : 0;
+  for (i = 0; i < cnt; i++) {
+    capnp_ptr_t node;
+    const char *full, *shortn;
+    if (capnp_list_getp(&d->nodes_list, i, &node) != CAPNP_OK ||
+        capnp_get_u64(&node, 16, 0) != file_id)
+      continue;
+    name_parts(&node, &full, &shortn);
+    if (strlen(shortn) == n && memcmp(shortn, name, n) == 0)
+      return 1;
+  }
+  return 0;
+}
+
 const char *capnp_dyn_soft_desc(void) { return dec_soft_desc; }
 
 const char *capnp_dyn_soft_loc(void) { return dec_soft_loc; }

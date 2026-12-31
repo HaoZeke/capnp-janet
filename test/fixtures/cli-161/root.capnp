@@ -38,3 +38,10 @@ enum Color {
 }
 
 const nums :List(UInt32) = [1, 2, 3];
+
+struct Holder {
+  const k :UInt8 = 7;
+  struct Inner {
+    a @0 :UInt8;
+  }
+}

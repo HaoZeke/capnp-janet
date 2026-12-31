@@ -161,6 +161,11 @@ CASES += [
      "nums[4294967297]"),
     ("eval-index-2p64-plus-1", "exact", ["eval", SCHEMA, "nums[18446744073709551617]"], b"",
      None),
+    ("eval-bare-nested-const", "status", ["eval", SCHEMA, "k"], b"", "'k' is not defined"),
+    ("eval-scoped-const", "exact", ["eval", SCHEMA, "Holder.k"], b"", None),
+    ("encode-bare-nested-type", "status", ENCODE[:2] + ["Inner"], b"(a = 1)",
+     "Not defined: Inner"),
+    ("encode-scoped-type", "exact", ENCODE[:2] + ["Holder.Inner"], b"(a = 1)", None),
     ("eval-index-2p64-minus-1", "status", ["eval", SCHEMA, "nums[18446744073709551615]"], b"",
      "nums[18446744073709551615]"),
 ]
