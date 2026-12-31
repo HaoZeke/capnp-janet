@@ -362,6 +362,17 @@ static int node_by_id(const capnp_ptr_t *nodes, uint64_t id,
   return 0;
 }
 
+/* An element of a list inside a node. capnpc-c++ reads each node from
+ * the SchemaLoader copy, and that copy charges no nesting level for a
+ * struct list element, so neither does this read. */
+static int node_elem(const capnp_ptr_t *list, uint32_t index,
+                     capnp_ptr_t *out) {
+  int rc = capnp_list_getp(list, index, out);
+  if (rc == CAPNP_OK)
+    out->depth_left = list->depth_left;
+  return rc;
+}
+
 static uint32_t scalar_byte_offset(uint16_t type, uint32_t offset) {
   switch (type) {
   case TYPE_INT16:
@@ -631,7 +642,7 @@ static void emit_interface(FILE *out, const capnp_ptr_t *node,
   for (i = 0; i < count; i++) {
     capnp_ptr_t m, anns;
     char mname[128], title[512];
-    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK ||
+    if (node_elem(&methods, i, &m) != CAPNP_OK ||
         capnp_getp(&m, 1, &anns) != CAPNP_OK)
       continue;
     janet_field_ident(get_text(&m, 0), mname, sizeof(mname));
@@ -980,6 +991,10 @@ static int pointer_value_bytes(const capnp_ptr_t *value, uint8_t **canon,
   return 1;
 }
 
+/* Set when a constant, default or annotation value cannot be read.
+ * capnpc-c++ fails the whole run then, so the module is not kept. */
+static int value_failed;
+
 /* A schema Value as a Janet expression. A struct, list or AnyPointer
  * value is the root of a message holding its canonical bytes. */
 static void emit_value(FILE *out, const capnp_ptr_t *value) {
@@ -1073,16 +1088,16 @@ static void emit_value(FILE *out, const capnp_ptr_t *value) {
       fputs("(:root (capnp/message-from-buffer (buffer ", out);
       emit_hex_string(out, canon, clen);
       fputs(")))", out);
-    } else if (rc == 0) {
-      fputs("nil", out);
     } else {
-      fputs("(error \"unreadable Cap'n Proto pointer constant\")", out);
+      value_failed |= rc < 0;
+      fputs("nil", out);
     }
     free(canon);
     break;
   }
   default:
-    fputs("(error \"unsupported Cap'n Proto pointer constant\")", out);
+    value_failed = 1;
+    fputs("nil", out);
     break;
   }
 }
@@ -1100,7 +1115,7 @@ static void emit_annotation_list(FILE *out, const char *title,
   fprintf(out, "(def %s @[\n", title);
   for (i = 0; i < n; i++) {
     capnp_ptr_t ann, val;
-    if (capnp_list_getp(list, i, &ann) != CAPNP_OK)
+    if (node_elem(list, i, &ann) != CAPNP_OK)
       continue;
     fprintf(out, "  {:id (int/u64 \"0x%016llx\") :value ",
             (unsigned long long)capnp_get_u64(&ann, 0, 0));
@@ -1167,6 +1182,7 @@ static int emit_pointer_default(FILE *out, const char *sname, const char *fname,
       capnp_get_u16(&value, 0, 0xffff) == TYPE_ANY_POINTER)
     return 0;
   rc = pointer_value_bytes(&value, &canon, &clen);
+  value_failed |= rc < 0;
   if (rc <= 0)
     return rc;
   fprintf(out, "(def %s-%s-default ", sname, fname);
@@ -1316,7 +1332,7 @@ static void emit_struct(FILE *out, const capnp_ptr_t *node,
     capnp_ptr_t f, anns;
     char fname[128];
     char title[512];
-    if (capnp_list_getp(&fields, ai, &f) != CAPNP_OK)
+    if (node_elem(&fields, ai, &f) != CAPNP_OK)
       continue;
     if (capnp_getp(&f, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
       continue;
@@ -1496,7 +1512,7 @@ static void emit_struct(FILE *out, const capnp_ptr_t *node,
     capnp_ptr_t f;
     char fname[128];
     char dflt[96];
-    if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
+    if (node_elem(&fields, i, &f) != CAPNP_OK)
       continue;
     janet_field_ident(get_text(&f, 0), fname, sizeof(fname));
     uint16_t fwhich = capnp_get_u16(&f, 8, 0xffff);
@@ -1692,7 +1708,7 @@ static void emit_enum(FILE *out, const capnp_ptr_t *node) {
   for (uint32_t i = 0; i < n; i++) {
     capnp_ptr_t e, anns;
     char en[128], title[512];
-    if (capnp_list_getp(&enumerants, i, &e) != CAPNP_OK ||
+    if (node_elem(&enumerants, i, &e) != CAPNP_OK ||
         capnp_getp(&e, 1, &anns) != CAPNP_OK)
       continue;
     janet_ident(get_text(&e, 0), en, sizeof(en));
@@ -1726,6 +1742,7 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
    * including method parameter structs whose scopeId is 0. */
   capnp_ptr_t file_node;
   const char *file_name = NULL;
+  const char *failed_at = filename;
   size_t file_name_len = 0;
   if (node_by_id(nodes, file_id, &file_node)) {
     file_name = get_text(&file_node, 0);
@@ -1734,7 +1751,7 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
   }
 
   uint32_t nn = capnp_list_len(nodes);
-  for (uint32_t i = 0; i < nn; i++) {
+  for (uint32_t i = 0; i < nn && !value_failed; i++) {
     capnp_ptr_t node;
     const char *display;
     if (capnp_list_getp(nodes, i, &node) != CAPNP_OK)
@@ -1756,9 +1773,16 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
       emit_const(out, &node);
     else if (which == NODE_ANNOTATION)
       emit_annotation_decl(out, &node);
+    failed_at = display;
   }
 
   fclose(out);
+  if (value_failed) {
+    fprintf(stderr, "capnpc-janet: %s: a constant, default or annotation "
+                    "value cannot be read\n", failed_at);
+    remove(outpath);
+    return -1;
+  }
 
   /* Plugin protocol: print absolute or relative path of generated file */
   {
