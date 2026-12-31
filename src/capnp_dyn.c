@@ -1082,7 +1082,7 @@ static void note_reject(capnp_dyn_t *d, const char *name, uint64_t id,
     return;
   }
   r->id = id;
-  snprintf(r->msg, sizeof(r->msg), "%s", msg ? msg : "");
+  snprintf(r->msg, sizeof(r->msg), "%.*s", (int)sizeof(r->msg) - 1, msg ? msg : "");
 }
 
 static const char *reject_named(const capnp_dyn_t *d, const char *name) {
