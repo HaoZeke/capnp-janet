@@ -1988,6 +1988,25 @@ static void note_group_ref(capnp_dyn_t *d, const dyn_struct_t *st,
   note_reject(d, st->name, st->id, msg);
 }
 
+/* A validator read is not charged: 1.6.1 validates its unchecked copy.
+ * The counter, the pending amplification and the fault record are put
+ * back afterward. */
+typedef struct {
+  uint64_t left;
+  struct capnp_load_st load;
+} free_read_t;
+
+static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
+  r->left = d->msg.traversal_left;
+  r->load = *load_ids(d);
+  d->msg.traversal_left = UINT64_MAX;
+}
+
+static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
+  d->msg.traversal_left = r->left;
+  *load_ids(d) = r->load;
+}
+
 static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   dyn_struct_t *st;
   capnp_ptr_t fields, params;
@@ -2026,9 +2045,10 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->disc_byte = (uint32_t)(capnp_get_u32(node, 32, 0) * 2u);
   st->is_group = capnp_get_bool(node, 224, 0);
   {
-    capnp_fault_t keep = load_ids(d)->fault;
+    free_read_t fr;
+    free_read_begin(d, &fr);
     rc = struct_annotations(d, node, st);
-    load_ids(d)->fault = keep;
+    free_read_end(d, &fr);
     if (rc)
       return CAPNP_ERR_ALLOC;
   }
@@ -2226,9 +2246,11 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       fwhich = capnp_get_u16(&f, 8, 0);
       {
-        capnp_fault_t keep = load_ids(d)->fault;
-        int ar = field_annotations(d, &f, df);
-        load_ids(d)->fault = keep;
+        free_read_t fr;
+        int ar;
+        free_read_begin(d, &fr);
+        ar = field_annotations(d, &f, df);
+        free_read_end(d, &fr);
         if (ar) {
           free(saw);
           free(saw_disc);
@@ -2488,9 +2510,11 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
       }
       en->vals[i].code_order = co;
       {
-        capnp_fault_t keep = load_ids(d)->fault;
-        int ar = enumerant_annotations(d, &ev, &en->vals[i]);
-        load_ids(d)->fault = keep;
+        free_read_t fr;
+        int ar;
+        free_read_begin(d, &fr);
+        ar = enumerant_annotations(d, &ev, &en->vals[i]);
+        free_read_end(d, &fr);
         if (ar) {
           free(saw);
           return CAPNP_ERR_ALLOC;
@@ -2792,25 +2816,6 @@ static void fault_text(schema_walk_t *w);
  * are zero, so a short scope's discriminant is bind. */
 static uint16_t schema_u16(const capnp_ptr_t *s, uint32_t off) {
   return capnp_get_u16(s, off, 0);
-}
-
-/* A validator read is not charged: 1.6.1 validates its unchecked copy.
- * The counter, the pending amplification and the fault record are put
- * back afterward. */
-typedef struct {
-  uint64_t left;
-  struct capnp_load_st load;
-} free_read_t;
-
-static void free_read_begin(capnp_dyn_t *d, free_read_t *r) {
-  r->left = d->msg.traversal_left;
-  r->load = *load_ids(d);
-  d->msg.traversal_left = UINT64_MAX;
-}
-
-static void free_read_end(capnp_dyn_t *d, const free_read_t *r) {
-  d->msg.traversal_left = r->left;
-  *load_ids(d) = r->load;
 }
 
 static int schema_deep(const capnp_dyn_t *d);

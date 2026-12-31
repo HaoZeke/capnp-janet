@@ -492,6 +492,17 @@ if command -v python3 >/dev/null && command -v timeout >/dev/null; then
   done
 fi
 
+# Annotation reads at load are free, as 1.6.1 reads them from its
+# unchecked copy. With 300 aliased $Json.name annotations on each field,
+# 1.6.1 loads 3964 fields and fails 3965 on the traversal limit.
+if command -v python3 >/dev/null; then
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write ann-alias-json-3964 "$TMP/aa1.bin"
+  python3 "$ROOT/scripts/gen-schema-crafted.py" --write ann-alias-json-3965 "$TMP/aa2.bin"
+  "$BIN" json-trip "$TMP/aa1.bin" S '{}' '{}'
+  "$BIN" json-trip "$TMP/aa2.bin" S '{}' \
+    "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
+fi
+
 # Each generic level below binds its parameter in 250 more lists.
 # A binding past 65535 lists fails the JSON walk like a spent binding
 # budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read

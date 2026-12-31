@@ -289,6 +289,37 @@ def many_nodes(shape, n):
     return make
 
 
+def ann_alias(nf, na):
+    # Struct B has nf Void fields. Each field's annotation pointer aliases
+    # 1 list of na $Json.name("j") annotations. 1.6.1 reads annotations
+    # from its unchecked copy, so only the request size spends the
+    # traversal limit.
+    def make():
+        r = Req(3)
+        r.node(0, 0x5554, "a:S", ND_STRUCT)
+        r.node(1, 0x7777, "a:ann", ND_ANN)
+        s = r.node(2, 0x5555, "a:B", ND_STRUCT)
+        tag = None
+        for i, f in enumerate(r.members(s, nf, FIELD)):
+            r.m.put_at(f, 0, "H", i)
+            r.m.text(r.ptr(f, FIELD, 0), "f%d" % i)
+            r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+            r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+            at = r.ptr(f, FIELD, 1)
+            if tag is None:
+                anns = r.m.comp(at, na, (1, 2))
+                for a in anns:
+                    r.m.put_at(a, 0, "Q", JSON_NAME)
+                    val = r.m.struct(a + 1, VALUE)
+                    r.m.put_at(val, 0, "H", 12)
+                    r.m.text(val + 2, "j")
+                tag = anns[0] - 1
+            else:
+                r.m.lptr(at, tag, COMP, na * 3)
+        return r.bytes()
+    return make
+
+
 def nodes_as_pointers(elems):
     # The request's node list is a list of pointers.
     def make():
@@ -658,6 +689,9 @@ LARGE = {
     "many-consts": many_nodes("consts", 64000),
     "many-structs": many_nodes("structs", 64000),
     "many-after-orphan": many_nodes("orphan", 256000),
+    # 1.6.1 loads the first and fails the second on the traversal limit.
+    "ann-alias-json-3964": ann_alias(3964, 300),
+    "ann-alias-json-3965": ann_alias(3965, 300),
 }
 
 
