@@ -589,6 +589,16 @@ def slot_ptrs(typ, val):
     return make
 
 
+def ann_type(kind):
+    # Annotation A whose type pointer is the not_struct kind.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:A", ND_ANN)
+        not_struct(r, r.ptr(n, NODE, 3), kind)
+        return r.bytes()
+    return make
+
+
 def list_elem(kind, node, which=0):
     # A field or const of type List(x) whose element type pointer is the
     # not_struct kind. which sets the field's union tag; 1.6.1 validates
@@ -906,6 +916,8 @@ CASES = {
     "slot-type-eight-list": slot_ptrs("eight", None),
     "slot-value-text": slot_ptrs(None, "text"),
     "slot-value-eight-list": slot_ptrs(None, "eight"),
+    "ann-type-text": ann_type("text"),
+    "ann-type-eight-list": ann_type("eight"),
     "field-list-elem-text": list_elem("text", ND_STRUCT),
     "field-list-elem-eight-list": list_elem("eight", ND_STRUCT),
     "field-unknown-which-list-elem-eight-list": list_elem("eight", ND_STRUCT, 0x3900),

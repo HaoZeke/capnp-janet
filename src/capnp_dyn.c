@@ -3624,11 +3624,11 @@ static int consider_other(schema_walk_t *w, uint16_t which) {
     int rc;
     free_read_begin(w->d, &fr);
     rc = capnp_get_struct_ptr(w->node, 3, &slot);
-    free_read_end(w->d, &fr);
-    if (rc) {
+    if (rc)
       fault_text(w);
+    free_read_end(w->d, &fr);
+    if (rc)
       return 1;
-    }
     return validate_type_kind(w, slot);
   }
   return 0;
