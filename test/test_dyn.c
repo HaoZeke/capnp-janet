@@ -948,7 +948,8 @@ static int cmd_oom_load(int nreq, char **reqs) {
 }
 
 /* Decode json as type, encode it back, and compare with want. A want of
- * "error" expects the decode to fail. */
+ * "error" expects the decode to fail, and "error:TEXT" also expects the
+ * error text. */
 static int cmd_json_trip(const char *req, const char *type, const char *json,
                          const char *want) {
   capnp_dyn_t *d = NULL;
@@ -963,10 +964,12 @@ static int cmd_json_trip(const char *req, const char *type, const char *json,
     return 1;
   }
   drc = capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn);
-  if (strcmp(want, "error") == 0) {
-    rc = drc == CAPNP_OK;
+  if (strncmp(want, "error", 5) == 0) {
+    const char *text = want[5] == ':' ? want + 6 : NULL;
+    rc = drc == CAPNP_OK || (text && strcmp(capnp_dyn_error(d), text) != 0);
     if (rc)
-      fprintf(stderr, "%s: decode of %s did not fail\n", req, json);
+      fprintf(stderr, "%s: decode of %s gave rc %d \"%s\", want %s\n", req, json,
+              drc, drc == CAPNP_OK ? "" : capnp_dyn_error(d), want);
     goto done;
   }
   if (drc != CAPNP_OK) {

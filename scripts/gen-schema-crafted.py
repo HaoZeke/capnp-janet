@@ -296,6 +296,89 @@ def enumerant_ann_ptr():
     return r.bytes()
 
 
+JSON_FLATTEN, JSON_DISC = 0x82D3E852AF0336BF, 0xCFA794E8D19A0162
+
+
+def json_ann_list(r, at, shape, aid=0, value=None):
+    # An annotation list in the given shape: a struct pointer, a bit list,
+    # or 1 annotation aid whose value is a text pointer ("valtext"), null,
+    # a Value with a struct at pointer 0 ("ptr0struct"), a Value with a
+    # text at pointer 0 ("ptr0text"), or a Value whose pointer 0 is an
+    # options struct with a struct pointer as its name ("optname-struct").
+    # A Value with "prefix" holds FlattenOptions(prefix = "p_") under the
+    # Void union member.
+    if shape == "struct":
+        r.m.struct(at, (1, 0))
+        return
+    if shape == "bit":
+        r.m.lptr(at, r.m.alloc(1), BIT, 3)
+        return
+    (a,) = r.m.comp(at, 1, (1, 1))
+    r.m.put_at(a, 0, "Q", aid)
+    if value == "valtext":
+        r.m.text(a + 1, "zz")
+        return
+    if value is None:
+        return
+    v = r.m.struct(a + 1, VALUE)
+    p0 = r.ptr(v, VALUE, 0)
+    if value == "ptr0struct":
+        r.m.put_at(v, 0, "H", 12)
+        r.m.struct(p0, (1, 0))
+    elif value == "ptr0text":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        r.m.text(p0, "zz")
+    elif value == "optname-struct":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        o = r.m.struct(p0, (0, 2))
+        r.m.struct(o, (1, 0))
+    elif value == "prefix":
+        o = r.m.struct(p0, (0, 1))
+        r.m.text(o, "p_")
+
+
+def json_ann(field=None, node=None, enumerant=None, flat=False):
+    # Enum E has enumerant aa. Struct T has n :Int32. Struct S has d and
+    # e :E, where d is Data, or T when flat is set. The given annotation
+    # lists (json_ann_list arguments) go on d, on S and on aa.
+    def make():
+        r = Req(3)
+        e = r.node(0, 0x6002, "j:E", ND_ENUM)
+        (t,) = r.members(e, 1, ENUMERANT)
+        r.m.text(r.ptr(t, ENUMERANT, 0), "aa")
+        if enumerant:
+            json_ann_list(r, r.ptr(t, ENUMERANT, 1), *enumerant)
+        s = r.node(1, 0x6001, "j:S", ND_STRUCT)
+        r.m.put_at(s, 14, "H", 1)
+        r.m.put_at(s, 24, "H", 1)
+        if node:
+            json_ann_list(r, r.ptr(s, NODE, 2), *node)
+        tn = r.node(2, 0x6003, "j:T", ND_STRUCT)
+        r.m.put_at(tn, 14, "H", 1)
+        (n,) = r.members(tn, 1, FIELD)
+        r.field_name(n, "n", 0)
+        for idx, size in ((2, TYPE), (3, VALUE)):
+            r.m.put_at(r.m.struct(r.ptr(n, FIELD, idx), size), 0, "H", 6)
+        d, ef = r.members(s, 2, FIELD)
+        r.field_name(d, "d", 0)
+        ty = r.m.struct(r.ptr(d, FIELD, 2), TYPE)
+        v = r.m.struct(r.ptr(d, FIELD, 3), VALUE)
+        kind = TY_STRUCT if flat else 13
+        r.m.put_at(ty, 0, "H", kind)
+        r.m.put_at(v, 0, "H", kind)
+        if flat:
+            r.m.put_at(ty, 8, "Q", 0x6003)
+        if field:
+            json_ann_list(r, r.ptr(d, FIELD, 1), *field)
+        r.field_name(ef, "e", 1)
+        ty = r.m.struct(r.ptr(ef, FIELD, 2), TYPE)
+        r.m.put_at(ty, 0, "H", TY_ENUM)
+        r.m.put_at(ty, 8, "Q", 0x6002)
+        r.m.put_at(r.m.struct(r.ptr(ef, FIELD, 3), VALUE), 0, "H", TY_ENUM)
+        return r.bytes()
+    return make
+
+
 def not_struct(r, at, kind):
     # A text or a list of 1 EIGHT element at pointer word at.
     if kind == "text":
@@ -401,6 +484,17 @@ CASES = {
     "super-list-elem-text": super_list_elem("text"),
     "super-list-elem-eight-list": super_list_elem("eight"),
     "super-list-elem-null": super_list_elem(None),
+    "json-field-anns-struct": json_ann(field=("struct",)),
+    "json-field-anns-bit": json_ann(field=("bit",)),
+    "json-field-name-valtext": json_ann(field=("comp", JSON_NAME, "valtext")),
+    "json-field-name-ptr0struct": json_ann(field=("comp", JSON_NAME, "ptr0struct")),
+    "json-field-flatten-ptr0text": json_ann(field=("comp", JSON_FLATTEN, "ptr0text"), flat=True),
+    "json-field-flatten-void": json_ann(field=("comp", JSON_FLATTEN, "prefix"), flat=True),
+    "json-node-anns-struct": json_ann(node=("struct",)),
+    "json-node-disc-optname-struct": json_ann(node=("comp", JSON_DISC, "optname-struct")),
+    "json-enumerant-anns-struct": json_ann(enumerant=("struct",)),
+    "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
+    "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),
 }
 
 

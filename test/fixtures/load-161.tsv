@@ -44,6 +44,17 @@ schema-crafted/fields-four-dup.bin	err	duplicate name; name =
 schema-crafted/fields-ptr-dup.bin	err	duplicate name; name = a
 schema-crafted/fields-ptr-name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [c == 
 schema-crafted/fields-ptr-struct.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
+schema-crafted/json-enumerant-anns-struct.bin	ok
+schema-crafted/json-enumerant-name-null.bin	ok
+schema-crafted/json-enumerant-name-valtext.bin	ok
+schema-crafted/json-field-anns-bit.bin	ok
+schema-crafted/json-field-anns-struct.bin	ok
+schema-crafted/json-field-flatten-ptr0text.bin	ok
+schema-crafted/json-field-flatten-void.bin	ok
+schema-crafted/json-field-name-ptr0struct.bin	ok
+schema-crafted/json-field-name-valtext.bin	ok
+schema-crafted/json-node-anns-struct.bin	ok
+schema-crafted/json-node-disc-optname-struct.bin	ok
 schema-crafted/list-struct-is-enum-near-limit.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/methods-eight-codeorder.bin	err	expected method.getCodeOrder() < methods.size() && !sawCodeOrder[method.getCodeOrder()]; invalid codeOrder

@@ -430,4 +430,24 @@ CRAFTED="$ROOT/test/fixtures/schema-crafted"
 "$BIN" json-trip "$CRAFTED/enumerant-ann-ptr-name.bin" S '{"e":"aa"}' '{"e": "aa"}'
 "$BIN" json-trip "$CRAFTED/enumerant-ann-ptr-name.bin" S '{"e":"zz"}' error
 
+# JsonCodec in capnp 1.6.1 reads the JSON annotations of every type a
+# call reaches before it converts anything. A read that fails there fails
+# the call with the reader error. These requests load in 1.6.1 too.
+NEED_LIST="expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected."
+NEED_STRUCT="expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected."
+NEED_TEXT="expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected."
+BIT_LIST="Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported."
+for c in field-anns-struct:NEED_LIST field-anns-bit:BIT_LIST \
+  field-name-valtext:NEED_STRUCT field-name-ptr0struct:NEED_TEXT \
+  field-flatten-ptr0text:NEED_STRUCT node-anns-struct:NEED_LIST \
+  node-disc-optname-struct:NEED_TEXT enumerant-anns-struct:NEED_LIST \
+  enumerant-name-valtext:NEED_STRUCT; do
+  want=${c##*:}
+  "$BIN" json-trip "$CRAFTED/json-${c%%:*}.bin" S '{"e":"aa"}' "error:${!want}"
+done
+# A $Json.name with a null value names the enumerant "", and a
+# $Json.flatten value is read as FlattenOptions whatever its union member.
+"$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
+"$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
+
 echo "ok dyn"

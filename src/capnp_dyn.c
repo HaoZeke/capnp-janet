@@ -119,6 +119,9 @@ struct rtype {
 typedef struct {
   char *name;
   char *json_name;
+  /* Set when a JSON annotation read failed. A JSON call that uses this
+   * type fails with it, as JsonCodec::handleByAnnotation does. */
+  char *json_err;
   uint16_t code_order;
 } dyn_enum_val_t;
 
@@ -162,6 +165,7 @@ typedef struct {
   char *flatten_prefix;
   disc_opts_t sub_disc;
   int json_data_mode; /* 0 array, 1 base64, 2 hex */
+  char *json_err; /* as in dyn_enum_val_t */
 } dyn_field_t;
 
 typedef struct {
@@ -183,6 +187,7 @@ typedef struct {
    * A 96 byte array kept 95 bytes. */
   char **params;
   disc_opts_t disc_opts;
+  char *json_err; /* as in dyn_enum_val_t */
   capnp_ptr_t node_ptr;
 } dyn_struct_t;
 
@@ -862,59 +867,127 @@ static char *name_dup(const char *s) {
   return p;
 }
 
-static int parse_disc_options(const capnp_ptr_t *val, disc_opts_t *out) {
-  capnp_ptr_t st, p0, p1;
-  if (!val || val->kind != CAPNP_PK_STRUCT)
+/* JsonCodec::handleByAnnotation reads the JSON annotations when a JSON
+ * call starts, from the loaded schema. A read that fails there fails the
+ * call, so the fault text is kept on the field, struct or enumerant and
+ * the load goes on. 0 = recorded or already set, -1 = alloc. */
+static int ann_fault(capnp_dyn_t *d, char **slot);
+static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                          char **slot);
+
+/* Text pointer idx of s as getText reads it. 0 = read, 1 = fault kept. */
+static int ann_text(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                    const char **out, char **err) {
+  const char *t = NULL;
+  size_t n = 0;
+  *out = "";
+  if (s->kind != CAPNP_PK_STRUCT)
     return 0;
-  if (capnp_get_u16(val, 0, 0xffff) != TY_STRUCT)
+  if (capnp_get_text(s, idx, &t, &n) != CAPNP_OK)
+    return ann_text_fault(d, s, idx, err) ? -1 : 1;
+  *out = node_text(s, idx);
+  return 0;
+}
+
+/* Value.getStruct() of an annotation value, whatever its union says. */
+static int ann_value_struct(capnp_dyn_t *d, const capnp_ptr_t *val,
+                            capnp_ptr_t *out, char **err) {
+  memset(out, 0, sizeof(*out));
+  if (val->kind != CAPNP_PK_STRUCT)
     return 0;
-  if (capnp_getp(val, 0, &st) != CAPNP_OK || st.kind != CAPNP_PK_STRUCT)
+  if (capnp_get_struct_ptr(val, 0, out) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  return 0;
+}
+
+static int parse_disc_options(capnp_dyn_t *d, const capnp_ptr_t *val,
+                              disc_opts_t *out, char **err) {
+  capnp_ptr_t st, p;
+  const char *t;
+  int k, rc = ann_value_struct(d, val, &st, err);
+  if (rc)
+    return rc;
+  if (st.kind != CAPNP_PK_STRUCT)
     return 0;
   out->present = 1;
-  if (capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL) {
-    out->has_name = 1;
-    out->name = name_dup(node_text(&st, 0));
-    if (!out->name)
+  for (k = 0; k < 2; k++) {
+    char *copy;
+    if (capnp_getp(&st, (uint16_t)k, &p) != CAPNP_OK || p.kind == CAPNP_PK_NULL)
+      continue;
+    rc = ann_text(d, &st, (uint16_t)k, &t, err);
+    if (rc)
+      return rc;
+    copy = name_dup(t);
+    if (!copy)
       return -1;
-  }
-  if (capnp_getp(&st, 1, &p1) == CAPNP_OK && p1.kind != CAPNP_PK_NULL) {
-    out->has_value_name = 1;
-    out->value_name = name_dup(node_text(&st, 1));
-    if (!out->value_name)
-      return -1;
+    if (k == 0) {
+      out->has_name = 1;
+      free(out->name);
+      out->name = copy;
+    } else {
+      out->has_value_name = 1;
+      free(out->value_name);
+      out->value_name = copy;
+    }
   }
   return 0;
 }
 
-static int parse_flatten_options(const capnp_ptr_t *val, char **prefix) {
-  capnp_ptr_t st, p0;
+static int parse_flatten_options(capnp_dyn_t *d, const capnp_ptr_t *val,
+                                 char **prefix, char **err) {
+  capnp_ptr_t st;
   const char *text = "";
-  if (val && val->kind == CAPNP_PK_STRUCT &&
-      capnp_get_u16(val, 0, 0xffff) == TY_STRUCT &&
-      capnp_getp(val, 0, &st) == CAPNP_OK && st.kind == CAPNP_PK_STRUCT &&
-      capnp_getp(&st, 0, &p0) == CAPNP_OK && p0.kind != CAPNP_PK_NULL)
-    text = node_text(&st, 0);
-  *prefix = name_dup(text);
-  return *prefix ? 0 : -1;
+  int rc = ann_value_struct(d, val, &st, err);
+  if (rc == 0)
+    rc = ann_text(d, &st, 0, &text, err);
+  if (rc < 0)
+    return -1;
+  *prefix = name_dup(rc ? "" : text);
+  return *prefix ? rc : -1;
 }
 
-static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
+/* The annotation list of s at pointer idx. 0 = read, 1 = fault kept. */
+static int ann_list(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                    capnp_ptr_t *anns, char **err) {
+  if (capnp_get_struct_list(s, idx, anns) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  return 0;
+}
+
+/* Annotation i of anns and its value. 0 = read, 1 = fault kept. */
+static int ann_at(capnp_dyn_t *d, const capnp_ptr_t *anns, uint32_t i,
+                  int want_value, uint64_t *id, capnp_ptr_t *val, char **err) {
+  capnp_ptr_t ann;
+  memset(val, 0, sizeof(*val));
+  if (capnp_list_get_struct(anns, i, &ann) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  *id = capnp_get_u64(&ann, 0, 0);
+  if (want_value && capnp_get_struct_ptr(&ann, 0, val) != CAPNP_OK)
+    return ann_fault(d, err) ? -1 : 1;
+  return 0;
+}
+
+static int field_annotations(capnp_dyn_t *d, const capnp_ptr_t *fnode,
+                             dyn_field_t *df) {
   capnp_ptr_t anns;
   uint32_t i, n;
-  if (capnp_getp(fnode, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-    return 0;
+  int rc = ann_list(d, fnode, 1, &anns, &df->json_err);
+  if (rc || anns.kind != CAPNP_PK_LIST)
+    return rc < 0 ? -1 : 0;
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
-    capnp_ptr_t ann, val;
-    uint64_t id;
-    if (capnp_list_get_struct(&anns, i, &ann) != CAPNP_OK)
-      continue;
-    id = capnp_get_u64(&ann, 0, 0);
-    if (capnp_getp(&ann, 0, &val) != CAPNP_OK)
-      memset(&val, 0, sizeof(val));
-    if (id == JSON_NAME_ANN_ID && val.kind == CAPNP_PK_STRUCT) {
-      char *jn = name_dup(node_text(&val, 0));
-      char *dn;
+    capnp_ptr_t val;
+    uint64_t id = 0;
+    rc = ann_at(d, &anns, i, 1, &id, &val, &df->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    if (id == JSON_NAME_ANN_ID) {
+      const char *t;
+      char *jn, *dn;
+      rc = ann_text(d, &val, 0, &t, &df->json_err);
+      if (rc)
+        return rc < 0 ? -1 : 0;
+      jn = name_dup(t);
       if (!jn)
         return -1;
       dn = name_dup(jn);
@@ -929,13 +1002,17 @@ static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
     } else if (id == JSON_FLATTEN_ANN_ID) {
       char *px = NULL;
       df->json_flatten = 1;
-      if (parse_flatten_options(&val, &px))
+      rc = parse_flatten_options(d, &val, &px, &df->json_err);
+      if (rc < 0)
         return -1;
       free(df->flatten_prefix);
       df->flatten_prefix = px;
+      if (rc)
+        return 0;
     } else if (id == JSON_DISC_ANN_ID) {
-      if (parse_disc_options(&val, &df->sub_disc))
-        return -1;
+      rc = parse_disc_options(d, &val, &df->sub_disc, &df->json_err);
+      if (rc)
+        return rc < 0 ? -1 : 0;
     } else if (id == JSON_BASE64_ANN_ID) {
       df->json_data_mode = 1;
     } else if (id == JSON_HEX_ANN_ID) {
@@ -945,21 +1022,59 @@ static int load_field_annotations(const capnp_ptr_t *fnode, dyn_field_t *df) {
   return 0;
 }
 
-static int load_struct_annotations(const capnp_ptr_t *node, dyn_struct_t *st) {
+static int struct_annotations(capnp_dyn_t *d, const capnp_ptr_t *node,
+                              dyn_struct_t *st) {
   capnp_ptr_t anns;
   uint32_t i, n;
-  if (capnp_getp(node, 2, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
-    return 0;
+  int rc = ann_list(d, node, 2, &anns, &st->json_err);
+  if (rc || anns.kind != CAPNP_PK_LIST)
+    return rc < 0 ? -1 : 0;
   n = capnp_list_len(&anns);
   for (i = 0; i < n; i++) {
-    capnp_ptr_t ann, val;
-    if (capnp_list_get_struct(&anns, i, &ann) != CAPNP_OK)
+    capnp_ptr_t val;
+    uint64_t id = 0;
+    rc = ann_at(d, &anns, i, 0, &id, &val, &st->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    if (id != JSON_DISC_ANN_ID)
       continue;
-    if (capnp_get_u64(&ann, 0, 0) == JSON_DISC_ANN_ID &&
-        capnp_getp(&ann, 0, &val) == CAPNP_OK) {
-      if (parse_disc_options(&val, &st->disc_opts))
-        return -1;
-    }
+    rc = ann_at(d, &anns, i, 1, &id, &val, &st->json_err);
+    if (rc == 0)
+      rc = parse_disc_options(d, &val, &st->disc_opts, &st->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+  }
+  return 0;
+}
+
+static int enumerant_annotations(capnp_dyn_t *d, const capnp_ptr_t *ev,
+                                 dyn_enum_val_t *v) {
+  capnp_ptr_t anns;
+  uint32_t i, n;
+  int rc = ann_list(d, ev, 1, &anns, &v->json_err);
+  if (rc || anns.kind != CAPNP_PK_LIST)
+    return rc < 0 ? -1 : 0;
+  n = capnp_list_len(&anns);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t val;
+    uint64_t id = 0;
+    const char *t;
+    char *jn;
+    rc = ann_at(d, &anns, i, 0, &id, &val, &v->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    if (id != JSON_NAME_ANN_ID)
+      continue;
+    rc = ann_at(d, &anns, i, 1, &id, &val, &v->json_err);
+    if (rc == 0)
+      rc = ann_text(d, &val, 0, &t, &v->json_err);
+    if (rc)
+      return rc < 0 ? -1 : 0;
+    jn = name_dup(t);
+    if (!jn)
+      return -1;
+    free(v->json_name);
+    v->json_name = jn;
   }
   return 0;
 }
@@ -1044,6 +1159,7 @@ static void release_fields(dyn_struct_t *st) {
     free(f->flatten_prefix);
     free(f->sub_disc.name);
     free(f->sub_disc.value_name);
+    free(f->json_err);
   }
   free(st->fields);
   st->fields = NULL;
@@ -1071,6 +1187,7 @@ static void drop_last_struct(capnp_dyn_t *d) {
   release_fields(st);
   free(st->disc_opts.name);
   free(st->disc_opts.value_name);
+  free(st->json_err);
   free_param_names(st);
   free(st->name);
   free(st->short_name);
@@ -1516,8 +1633,13 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
   st->disc_count = capnp_get_u16(node, 30, 0);
   st->disc_byte = (uint32_t)(capnp_get_u32(node, 32, 0) * 2u);
   st->is_group = capnp_get_bool(node, 224, 0);
-  if (load_struct_annotations(node, st))
-    return CAPNP_ERR_ALLOC;
+  {
+    capnp_fault_t keep = load_ids(d)->fault;
+    rc = struct_annotations(d, node, st);
+    load_ids(d)->fault = keep;
+    if (rc)
+      return CAPNP_ERR_ALLOC;
+  }
 
   if (params.kind == CAPNP_PK_LIST) {
     uint32_t np = capnp_list_len(&params);
@@ -1705,10 +1827,15 @@ static int load_struct_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         non_disc++;
       }
       fwhich = capnp_get_u16(&f, 8, 0);
-      if (load_field_annotations(&f, df)) {
-        free(saw);
-        free(saw_disc);
-        return CAPNP_ERR_ALLOC;
+      {
+        capnp_fault_t keep = load_ids(d)->fault;
+        int ar = field_annotations(d, &f, df);
+        load_ids(d)->fault = keep;
+        if (ar) {
+          free(saw);
+          free(saw_disc);
+          return CAPNP_ERR_ALLOC;
+        }
       }
       if (fwhich == 1) {
         uint16_t kind = 0;
@@ -1905,7 +2032,7 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
     }
     en->nvals = n;
     for (i = 0; i < n; i++) {
-      capnp_ptr_t ev, anns;
+      capnp_ptr_t ev;
       uint16_t co;
       if (capnp_list_get_struct(&enumerants, i, &ev) != CAPNP_OK) {
         note_fault_reject(d, en->name, en->id);
@@ -1960,23 +2087,13 @@ static int load_enum_node(capnp_dyn_t *d, const capnp_ptr_t *node) {
         return CAPNP_ERR_ALLOC;
       }
       en->vals[i].code_order = co;
-      if (capnp_getp(&ev, 1, &anns) == CAPNP_OK &&
-          anns.kind == CAPNP_PK_LIST) {
-        uint32_t j, na = capnp_list_len(&anns);
-        for (j = 0; j < na; j++) {
-          capnp_ptr_t ann, val;
-          if (capnp_list_get_struct(&anns, j, &ann) == CAPNP_OK &&
-              capnp_get_u64(&ann, 0, 0) == JSON_NAME_ANN_ID &&
-              capnp_getp(&ann, 0, &val) == CAPNP_OK &&
-              val.kind == CAPNP_PK_STRUCT) {
-            char *jn = name_dup(node_text(&val, 0));
-            if (!jn) {
-              free(saw);
-              return CAPNP_ERR_ALLOC;
-            }
-            free(en->vals[i].json_name);
-            en->vals[i].json_name = jn;
-          }
+      {
+        capnp_fault_t keep = load_ids(d)->fault;
+        int ar = enumerant_annotations(d, &ev, &en->vals[i]);
+        load_ids(d)->fault = keep;
+        if (ar) {
+          free(saw);
+          return CAPNP_ERR_ALLOC;
         }
       }
     }
@@ -2049,6 +2166,7 @@ static void free_enum_vals(dyn_enum_t *en) {
   for (i = 0; i < en->nvals; i++) {
     free(en->vals[i].name);
     free(en->vals[i].json_name);
+    free(en->vals[i].json_err);
   }
   free(en->vals);
   en->vals = NULL;
@@ -2735,6 +2853,24 @@ __attribute__((noinline)) static void note_fault_reject(capnp_dyn_t *d,
   note_reject(d, name, id, msg);
 }
 
+static int ann_fault(capnp_dyn_t *d, char **slot) {
+  static const char pre[] = "no schema node loaded; ";
+  schema_walk_t walk;
+  char msg[512];
+  const char *text = msg;
+  if (*slot)
+    return 0;
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = sizeof(msg);
+  fault_text(&walk);
+  if (strncmp(text, pre, sizeof(pre) - 1) == 0)
+    text += sizeof(pre) - 1;
+  *slot = name_dup(text);
+  return *slot ? 0 : -1;
+}
+
 __attribute__((aligned(64))) static int validate_iface(schema_walk_t *w) {
   capnp_ptr_t prefix, supers, methods, params, sc, brand;
   uint32_t i, n;
@@ -2886,6 +3022,23 @@ static int text_bad(schema_walk_t *w, const capnp_ptr_t *s, uint16_t idx) {
              ((const char *)(list.msg->segs[list.seg].data +
                              list.word * CAPNP_WORD_BYTES))[list.count - 1]);
   return 1;
+}
+
+static int ann_text_fault(capnp_dyn_t *d, const capnp_ptr_t *s, uint16_t idx,
+                          char **slot) {
+  static const char pre[] = "no schema node loaded; ";
+  schema_walk_t walk;
+  char msg[512];
+  if (*slot)
+    return 0;
+  memset(&walk, 0, sizeof(walk));
+  walk.d = d;
+  walk.err = msg;
+  walk.errn = sizeof(msg);
+  text_bad(&walk, s, idx);
+  *slot = name_dup(strncmp(msg, pre, sizeof(pre) - 1) == 0 ? msg + sizeof(pre) - 1
+                                                          : msg);
+  return *slot ? 0 : -1;
 }
 
 /* The display name, then each member name validateMemberName reads. */
@@ -3392,6 +3545,7 @@ void capnp_dyn_free(capnp_dyn_t *d) {
     release_fields(&d->structs[i]);
     free(d->structs[i].disc_opts.name);
     free(d->structs[i].disc_opts.value_name);
+    free(d->structs[i].json_err);
     free_param_names(&d->structs[i]);
     free(d->structs[i].name);
     free(d->structs[i].short_name);
@@ -7153,6 +7307,11 @@ static int flat_enum_names(capnp_dyn_t *d, const dyn_enum_t *en) {
   memset(&items, 0, sizeof(items));
   for (i = 0; rc == 0 && i < en->nvals; i++) {
     const char *nm = en->vals[i].json_name ? en->vals[i].json_name : "";
+    if (en->vals[i].json_err) {
+      dyn_set_err(d, en->vals[i].json_err);
+      rc = -1;
+      break;
+    }
     rc = flat_nm_insert(d, &items, nm);
   }
   flat_nms_free(&items);
@@ -7584,6 +7743,11 @@ static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
         rc = -1;
         break;
       }
+      if (fr->st->json_err) {
+        dyn_set_err(d, fr->st->json_err);
+        rc = -1;
+        break;
+      }
       fr->i = 0;
       fr->state = 1;
       if (!fr->names_ready) {
@@ -7613,6 +7777,11 @@ static int flat_json_cycle_walk(capnp_dyn_t *d, dyn_struct_t *root,
         brand_env_t edge;
         int immediate = 0, depend = 0;
         memset(&edge, 0, sizeof(edge));
+        if (f->json_err) {
+          dyn_set_err(d, f->json_err);
+          rc = -1;
+          break;
+        }
         if (f->json_flatten && !f->is_group) {
           int through = 0;
           dyn_struct_t *raw = flat_field_struct(d, f, &through);
