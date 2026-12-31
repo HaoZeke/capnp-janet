@@ -275,11 +275,15 @@ uint64_t capnp_dyn_encode_bytes_copied(void) { return encode_bytes_copied; }
 #endif
 
 static int buf_add(buf_t *b, const char *s, size_t n) {
+  if (n > SIZE_MAX - 1u - b->n) {
+    encode_oom = 1;
+    return -1;
+  }
   if (b->n + n + 1 > b->cap) {
-    size_t c = b->cap ? b->cap * 2u : 128u;
+    size_t need = b->n + n + 1, c = b->cap ? b->cap : 128u;
     char *p;
-    while (c < b->n + n + 1)
-      c *= 2u;
+    while (c < need)
+      c = c > SIZE_MAX / 2u ? need : c * 2u;
     p = (char *)realloc(b->data, c);
     if (!p) {
       encode_oom = 1;
@@ -3897,6 +3901,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
   char *name __attribute__((cleanup(free_charp))) = NULL;
   const char *start;
   size_t nlen;
+  int r;
   memset(out, 0, sizeof(*out));
   if (depth > TYPE_MAX_DEPTH)
     return -1;
@@ -3911,7 +3916,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     return -1;
   name = (char *)malloc(nlen + 1u);
   if (!name)
-    return -1;
+    return -2;
   memcpy(name, start, nlen);
   name[nlen] = 0;
   skip_spaces(pp);
@@ -3995,8 +4000,9 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
     if (**pp != '(')
       return -1;
     (*pp)++;
-    if (parse_type_expr(d, pp, out, depth + 1))
-      return -1;
+    r = parse_type_expr(d, pp, out, depth + 1);
+    if (r)
+      return r;
     skip_spaces(pp);
     if (**pp != ')') {
       free_rtype(out);
@@ -4026,14 +4032,14 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
       memset(&bld, 0, sizeof(bld));
       bld.scopes = (brand_scope_t *)calloc(1, sizeof(brand_scope_t));
       if (!bld.scopes)
-        return -1;
+        return -2;
       bld.nscopes = 1;
       sc = &bld.scopes[0];
       sc->scope_id = st->id;
       sc->binds = (rtype_t *)calloc(cap, sizeof(rtype_t));
       if (!sc->binds) {
         free_brand_build(&bld);
-        return -1;
+        return -2;
       }
       skip_spaces(pp);
       while (**pp && **pp != ')') {
@@ -4043,16 +4049,17 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
           if (!nb_arr) {
             sc->nbinds = nb;
             free_brand_build(&bld);
-            return -1;
+            return -2;
           }
           memset(nb_arr + cap, 0, cap * sizeof(rtype_t));
           sc->binds = nb_arr;
           cap *= 2;
         }
-        if (parse_type_expr(d, pp, &sc->binds[nb], depth + 1)) {
+        r = parse_type_expr(d, pp, &sc->binds[nb], depth + 1);
+        if (r) {
           sc->nbinds = nb;
           free_brand_build(&bld);
-          return -1;
+          return r;
         }
         nb++;
         skip_spaces(pp);
@@ -4072,7 +4079,7 @@ static int parse_type_expr(const capnp_dyn_t *d, const char **pp, rtype_t *out,
       }
       (*pp)++;
       if (brand_seal(&bld))
-        return -1;
+        return -2;
       out->brand = bld;
     }
     return 0;
@@ -4083,8 +4090,12 @@ static int resolve_root_type_name(const capnp_dyn_t *d, const char *type_name,
                                   rtype_t *out, dyn_struct_t **st_out) {
   const char *p = type_name;
   dyn_struct_t *st;
-  if (!type_name || parse_type_expr(d, &p, out, 0))
+  int r;
+  if (!type_name)
     return CAPNP_ERR_KIND;
+  r = parse_type_expr(d, &p, out, 0);
+  if (r)
+    return r == -2 ? CAPNP_ERR_ALLOC : CAPNP_ERR_KIND;
   skip_spaces(&p);
   if (*p != 0 || out->list_depth != 0 || out->which != TY_STRUCT) {
     free_rtype(out);
@@ -4172,10 +4183,12 @@ static int lookup_active(const capnp_dyn_t *d, const capnp_ptr_t *s,
                          dyn_struct_t **st, dyn_field_t **f, rtype_t *ft) {
   rtype_t rt;
   uint16_t active = 0xffff;
+  int rc;
   if (!type_name || !field)
     return CAPNP_ERR_ARG;
-  if (resolve_root_type_name(d, type_name, &rt, st) != CAPNP_OK)
-    return CAPNP_ERR_KIND;
+  rc = resolve_root_type_name(d, type_name, &rt, st);
+  if (rc != CAPNP_OK)
+    return rc;
   *f = find_field(*st, field);
   if (!*f) {
     free_rtype(&rt);
@@ -4202,11 +4215,13 @@ int capnp_dyn_which(const capnp_dyn_t *d, const capnp_ptr_t *s,
   dyn_struct_t *st;
   uint16_t active = 0xffff;
   uint32_t i;
+  int rc;
   if (!d || !s || !type_name || !out)
     return CAPNP_ERR_ARG;
   dyn_call_begin(d);
-  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK)
-    return CAPNP_ERR_KIND;
+  rc = resolve_root_type_name(d, type_name, &rt, &st);
+  if (rc != CAPNP_OK)
+    return rc;
   free_rtype(&rt);
   if (!st->disc_count)
     return CAPNP_ERR_KIND;
@@ -5714,7 +5729,8 @@ static void free_flat_json_list(flat_json_list_t *fl) {
   memset(fl, 0, sizeof(*fl));
 }
 
-static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
+static int push_flat_json_item(flat_json_list_t *fl,
+                               const flat_json_field_t *item) {
   char *namecopy = NULL;
   char *tagcopy = NULL;
   if (fl->count == fl->cap) {
@@ -5758,6 +5774,14 @@ static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
   return 0;
 }
 
+static int push_flat_json(flat_json_list_t *fl, const flat_json_field_t *item) {
+  if (push_flat_json_item(fl, item)) {
+    encode_oom = 1;
+    return -1;
+  }
+  return 0;
+}
+
 static const char *json_out_name(const dyn_field_t *f) {
   if (!drop_json_ann && f->json_name)
     return f->json_name;
@@ -5790,11 +5814,11 @@ static char *gather_prefix(const char *prefix, const char *leaf) {
   size_t np = prefix ? strlen(prefix) : 0;
   size_t nl = leaf ? strlen(leaf) : 0;
   char *p;
-  if (np > SIZE_MAX - nl - 1u)
+  if (np > SIZE_MAX - nl - 1u ||
+      !(p = (char *)malloc(np + nl + 1u))) {
+    encode_oom = 1;
     return NULL;
-  p = (char *)malloc(np + nl + 1u);
-  if (!p)
-    return NULL;
+  }
   if (np)
     memcpy(p, prefix, np);
   if (nl)
@@ -5806,12 +5830,12 @@ static char *gather_prefix(const char *prefix, const char *leaf) {
 static int gather_grow(gather_fr_t **frs, uint32_t *cap) {
   uint32_t ncap;
   gather_fr_t *p;
-  if (*cap > UINT32_MAX / 2u)
-    return -1;
   ncap = *cap ? *cap * 2u : 8u;
-  p = (gather_fr_t *)realloc(*frs, (size_t)ncap * sizeof(*p));
-  if (!p)
+  if (*cap > UINT32_MAX / 2u ||
+      !(p = (gather_fr_t *)realloc(*frs, (size_t)ncap * sizeof(*p)))) {
+    encode_oom = 1;
     return -1;
+  }
   memset(p + *cap, 0, (size_t)(ncap - *cap) * sizeof(*p));
   *frs = p;
   *cap = ncap;
@@ -5874,8 +5898,10 @@ static int gather_push(gather_fr_t **frs, uint32_t *nfr, uint32_t *cap,
   c = &(*frs)[*nfr];
   memset(c, 0, sizeof(*c));
   c->st = st;
-  if (clone_brand_env(env ? &env_copy : NULL, &c->brand))
+  if (clone_brand_env(env ? &env_copy : NULL, &c->brand)) {
+    encode_oom = 1;
     return -1;
+  }
   c->has_brand = 1;
   if (has_body)
     c->s = body_copy;
@@ -5909,8 +5935,10 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
   else if (d && d->nstructs == UINT32_MAX)
     cap = d->nstructs;
   frs = (gather_fr_t *)calloc(cap, sizeof(*frs));
-  if (!frs)
+  if (!frs) {
+    encode_oom = 1;
     return -1;
+  }
   nfr = 0;
   rc = 0;
   memset(&ps, 0, sizeof(ps));
@@ -5943,6 +5971,7 @@ static int gather_json_fields(capnp_dyn_t *d, const dyn_struct_t *st,
         continue;
       }
       if (path_add(&ps, fr->st->id, &fr->brand)) {
+        encode_oom = 1;
         rc = -1;
         break;
       }
@@ -7995,7 +8024,10 @@ static int encode_root_impl(capnp_dyn_t *d, const char *type_name,
   value_depth = dyn_max_depth;
   if (s->kind != CAPNP_PK_STRUCT && s->kind != CAPNP_PK_NULL)
     return CAPNP_ERR_KIND;
-  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
+  rc = resolve_root_type_name(d, type_name, &rt, &st);
+  if (rc == CAPNP_ERR_ALLOC)
+    return rc;
+  if (rc != CAPNP_OK) {
     if (!d->err[0]) {
       const char *why = reject_named(d, type_name);
       if (why)
@@ -12549,7 +12581,10 @@ static int decode_root_impl(capnp_dyn_t *d, const char *type_name,
   d->bad_src = NULL;
   d->bad_n = 0;
   value_depth = dyn_max_depth;
-  if (resolve_root_type_name(d, type_name, &rt, &st) != CAPNP_OK) {
+  rc = resolve_root_type_name(d, type_name, &rt, &st);
+  if (rc == CAPNP_ERR_ALLOC)
+    return rc;
+  if (rc != CAPNP_OK) {
     if (!d->err[0]) {
       char extra[512];
       const char *why = reject_named(d, type_name);

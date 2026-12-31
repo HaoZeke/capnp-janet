@@ -419,6 +419,15 @@ capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
 "$BIN" oom-load "$TMP/request.bin" "$TMP/parity_req.bin" \
   "$ROOT"/test/fixtures/schema-parity/*.bin "$ROOT"/test/fixtures/schema-crafted/*.bin
 
+# The same holds for a JSON or text encode, including the read of a
+# generic type name and the flattened fields of a JSON encode.
+"$BIN" oom-call "$TMP/parity_req.bin" 'Box(Pair(Point, Text))' \
+  '{"value":{"left":{"x":1},"right":"r"}}'
+"$BIN" oom-call "$TMP/parity_req.bin" Parity \
+  '{"vText":"t","lStruct":[{"x":1}],"lNested":[[{"y":2}]],"fg.alpha":3,"beta_key":"b","vEnum":"emerald"}'
+"$BIN" oom-call "$TMP/request.bin" Conform \
+  '{"title":"hi","buckets":[{"name":"a","scores":[1,2]}],"matrix":[["x"]]}'
+
 # Annotation lists that are not composite are read as struct lists, as
 # JsonCodec::handleByAnnotation in capnp 1.6.1 reads them. With these
 # requests 1.6.1 encodes {"d":"AQI="}, {"d":[1,2]} and {"e":"aa"}, drops

@@ -947,6 +947,74 @@ static int cmd_oom_load(int nreq, char **reqs) {
   return bad;
 }
 
+enum { CALL_DECODE, CALL_JSON, CALL_TEXT };
+
+static int run_call(capnp_dyn_t *d, int call, const char *type, const char *json,
+                    const capnp_ptr_t *root, char **out, size_t *n) {
+  if (call == CALL_DECODE)
+    return capnp_dyn_decode_json(d, type, json, strlen(json), (uint8_t **)out, n);
+  if (call == CALL_JSON)
+    return capnp_dyn_encode_json(d, type, root, out, n);
+  return capnp_dyn_encode_text(d, type, root, out, n);
+}
+
+/* Runs a JSON decode of json as type, then a JSON and a text encode of
+ * the result, with the 1st, 2nd, ... allocation of each call failing in
+ * turn. Each call must give CAPNP_ERR_ALLOC or its result with no
+ * failure. */
+static int cmd_oom_call(const char *req, const char *type, const char *json) {
+  capnp_dyn_t *d = NULL;
+  capnp_message_t m = {0};
+  capnp_ptr_t root;
+  uint8_t *buf = NULL, *msg = NULL;
+  size_t len = 0, mn = 0;
+  int call, bad = 0;
+  if (load_file(req, &buf, &len) || capnp_dyn_init(&d, buf, len) != CAPNP_OK ||
+      capnp_dyn_decode_json(d, type, json, strlen(json), &msg, &mn) != CAPNP_OK ||
+      capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK) {
+    fprintf(stderr, "%s: no baseline for %s\n", req, type);
+    bad = 1;
+    goto done;
+  }
+  for (call = CALL_JSON; call <= CALL_TEXT && !bad; call++) {
+    char *want = NULL;
+    size_t wn = 0;
+    int want_rc = run_call(d, call, type, json, &root, &want, &wn);
+    long k;
+    for (k = 1;; k++) {
+      char *got = NULL;
+      size_t gn = 0;
+      int rc, left;
+#ifndef CAPNP_ASAN
+      oom_countdown = k;
+#endif
+      rc = run_call(d, call, type, json, &root, &got, &gn);
+#ifdef CAPNP_ASAN
+      left = 1;
+#else
+      left = oom_countdown > 0;
+      oom_countdown = 0;
+#endif
+      if (rc != CAPNP_ERR_ALLOC &&
+          (rc != want_rc || gn != wn || (wn && memcmp(got, want, wn) != 0))) {
+        fprintf(stderr, "%s: call %d allocation %ld failed: rc %d, want rc %d\n",
+                type, call, k, rc, want_rc);
+        bad = 1;
+      }
+      free(got);
+      if (left || bad)
+        break;
+    }
+    free(want);
+  }
+done:
+  capnp_message_free(&m);
+  free(msg);
+  capnp_dyn_free(d);
+  free(buf);
+  return bad;
+}
+
 /* Decode json as type, encode it back, and compare with want. A want of
  * "error" expects the decode to fail, and "error:TEXT" also expects the
  * error text. */
@@ -994,6 +1062,8 @@ done:
 int main(int argc, char **argv) {
   if (argc >= 3 && strcmp(argv[1], "oom-load") == 0)
     return cmd_oom_load(argc - 2, argv + 2);
+  if (argc == 5 && strcmp(argv[1], "oom-call") == 0)
+    return cmd_oom_call(argv[2], argv[3], argv[4]);
   if (argc == 6 && strcmp(argv[1], "json-trip") == 0)
     return cmd_json_trip(argv[2], argv[3], argv[4], argv[5]);
   if (argc == 4 && strcmp(argv[1], "read") == 0)
