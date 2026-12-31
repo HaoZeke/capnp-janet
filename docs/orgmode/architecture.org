@@ -90,7 +90,7 @@ room, or in a new segment.
 The new segment's capacity is the greater of the requested word count
 and the running next size. =append_segment_fit= clamps that capacity to
 the segment word limit. That limit is =max_seg_words=, or
-=CAPNP_BUILDER_MAX_SEGMENT_WORDS= when that max is 0.
+=CAPNP_BUILDER_MAX_SEGMENT_WORDS= when that max is 0 or above it.
 The next size starts at the first segment's capacity.
 A segment opened for the object and its 1-word pad adds its capacity to that sum.
 The double-far object segment and the pad segment leave that sum unchanged.

@@ -40,7 +40,7 @@ typedef struct capnp_builder {
   capnp_bseg_t *segs;
   uint32_t nsegs;
   uint32_t segs_cap;
-  size_t max_seg_words; /* 0 => CAPNP_BUILDER_MAX_SEGMENT_WORDS */
+  size_t max_seg_words; /* 0 or past it => CAPNP_BUILDER_MAX_SEGMENT_WORDS */
   int force_single;     /* grow last seg instead of appending */
 } capnp_builder_t;
 

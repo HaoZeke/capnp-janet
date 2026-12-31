@@ -283,7 +283,7 @@ the call. A Janet setter does that when you pass the optional default.
 - =capnp_builder_init_sized= :: =void capnp_builder_init_sized(capnp_builder_t *b, size_t first_words)=.
 - =capnp_builder_free= :: =void capnp_builder_free(capnp_builder_t *b)=.
 - =capnp_builder_set_max_seg_words= :: =void capnp_builder_set_max_seg_words(capnp_builder_t *b, size_t max_words)=.
-  0 selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
+  0, or a value above =CAPNP_BUILDER_MAX_SEGMENT_WORDS=, selects =CAPNP_BUILDER_MAX_SEGMENT_WORDS=.
 - =capnp_builder_nsegs= :: =uint32_t capnp_builder_nsegs(const capnp_builder_t *b)=.
 - =capnp_builder_seg_words= :: =size_t capnp_builder_seg_words(const capnp_builder_t *b, uint32_t seg)=.
 - =capnp_builder_seg_data= :: =const uint8_t *capnp_builder_seg_data(const capnp_builder_t *b, uint32_t seg)=.

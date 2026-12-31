@@ -24,6 +24,8 @@ EOF
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/test" "$ROOT/test/test_inline_redirect.c" "$ROOT/test/inline_redirect_peer.c" $objs -o "$out/test_inline_redirect"
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_struct_list_view.c" $objs -o "$out/test_struct_list_view"
   "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" "$ROOT/test/test_abi_layout.c" $objs -o "$out/test_abi_layout"
+  "$cc" -m32 -std=c11 -Wall -Wextra -pthread -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/test" "$ROOT/test/test_size32.c" $objs -o "$out/test_size32"
+  "$out/test_size32"
   "$out/test_clear_zero"
   "$out/test_list_access_diff" "$ROOT/test/fixtures/list-access-diff/expected.txt"
   "$out/test_inline_redirect"

@@ -168,6 +168,15 @@ test_robust = executable(
 )
 test('robust', test_robust)
 
+test_size32 = executable(
+  'test_size32',
+  'test/test_size32.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc, include_directories('src')],
+  dependencies: [threads],
+)
+test('size32', test_size32, timeout: 120)
+
 test_flat_root = executable(
   'test_flat_root',
   'test/test_flat_root.c',
