@@ -265,6 +265,23 @@ for type in M.MS DOkA M.MS.Up MD.DOk.In M.Sy.SysS M.MS.MI M.D.Missing \
   M.Gone M.nope; do
   same_run encode -I"$B/inc" "$B/lib/main.capnp" "$type"
 done
+# Aliases resolve past 4096 of them, with one name in 4200 scopes, and
+# through a chain of 40 hops.
+{
+  echo '@0xd1c3a2b4e5f60800;'
+  echo 'const c :Int32 = 123;'
+  echo 'struct P { p @0 :Int32; }'
+  echo 'using c0 = c;'
+  awk 'BEGIN { for (i = 1; i <= 40; i++) printf "using c%d = c%d;\n", i, i - 1
+    for (i = 0; i < 4200; i++) {
+      printf "struct T%d { using x = c; }\n", i
+      printf "using a%d = T%d.x;\nusing P%d = P;\n", i, i, i } }'
+} >"$TMP/many.capnp"
+printf '()' >"$TMP/in.bin"
+for expr in c40 T4199.x a4199 T4199.y; do
+  same_run eval "$TMP/many.capnp" "$expr"
+done
+same_run encode "$TMP/many.capnp" P4199
 # A struct with an unknown field type loads with the compiler error and
 # exit status 1, after the output.
 printf '(d = 3)' >"$TMP/in.bin"

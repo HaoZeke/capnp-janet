@@ -14882,8 +14882,131 @@ static int eval_parse(const char *p, eval_part_t *parts, int *nparts) {
   return 0;
 }
 
+/* Request nodes by id and nested names by scope and name, as the scans
+ * of eval_node and eval_child find them. The alias lookups of 1 eval
+ * path build it, and the path frees it when it ends. */
+typedef struct {
+  const capnp_dyn_t *d;
+  id_map_t nodes;
+  uint64_t *scope;
+  uint64_t *child;
+  const char **nm;
+  size_t *nl;
+  uint32_t mask;
+  int built, off;
+} eval_ix_t;
+
+static _Thread_local eval_ix_t eval_ix;
+
+static void eval_ix_free(void) {
+  id_map_free(&eval_ix.nodes);
+  free(eval_ix.scope);
+  free(eval_ix.child);
+  free((void *)eval_ix.nm);
+  free(eval_ix.nl);
+  memset(&eval_ix, 0, sizeof(eval_ix));
+}
+
+static uint32_t eval_ix_slot(uint64_t scope, const char *nm, size_t nl) {
+  uint64_t h = 14695981039346656037ull ^ scope;
+  uint32_t i;
+  size_t k;
+  for (k = 0; k < nl; k++)
+    h = (h ^ (unsigned char)nm[k]) * 1099511628211ull;
+  for (i = id_hash(h) & eval_ix.mask; eval_ix.nm[i];
+       i = (i + 1u) & eval_ix.mask) {
+    if (eval_ix.scope[i] == scope && eval_ix.nl[i] == nl &&
+        memcmp(eval_ix.nm[i], nm, nl) == 0)
+      break;
+  }
+  return i;
+}
+
+/* The build is not charged: 1.6.1 looks names up in maps. */
+static void eval_ix_build(capnp_dyn_t *d) {
+  capnp_message_t *m = &d->msg;
+  struct capnp_load_st *ld = load_ids(d), keep = *ld;
+  uint64_t left = m->traversal_left, total = 0, cap = 16;
+  uint32_t i, j, n = capnp_list_len(&d->nodes_list);
+  eval_ix_free();
+  eval_ix.d = d;
+  eval_ix.off = 1;
+  m->traversal_left = UINT64_MAX;
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t node, nested;
+    uint64_t id;
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK ||
+        node.kind != CAPNP_PK_STRUCT)
+      continue;
+    id = capnp_get_u64(&node, 0, 0);
+    if (id_map_get(&eval_ix.nodes, id))
+      continue;
+    if (id_map_put(&eval_ix.nodes, id, i))
+      goto out;
+    if (capnp_getp(&node, 1, &nested) == CAPNP_OK &&
+        nested.kind == CAPNP_PK_LIST)
+      total += capnp_list_len(&nested);
+  }
+  while (cap < total * 2u && cap <= (1u << 30))
+    cap *= 2u;
+  if (cap < total * 2u)
+    goto out;
+  eval_ix.mask = (uint32_t)cap - 1u;
+  eval_ix.scope = (uint64_t *)malloc(cap * sizeof(uint64_t));
+  eval_ix.child = (uint64_t *)malloc(cap * sizeof(uint64_t));
+  eval_ix.nm = (const char **)calloc(cap, sizeof(char *));
+  eval_ix.nl = (size_t *)malloc(cap * sizeof(size_t));
+  if (!eval_ix.scope || !eval_ix.child || !eval_ix.nm || !eval_ix.nl)
+    goto out;
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t node, nested;
+    uint64_t id, *row;
+    if (capnp_list_get_struct(&d->nodes_list, i, &node) != CAPNP_OK ||
+        node.kind != CAPNP_PK_STRUCT)
+      continue;
+    id = capnp_get_u64(&node, 0, 0);
+    row = id_map_get(&eval_ix.nodes, id);
+    if (!row || *row != i || capnp_getp(&node, 1, &nested) != CAPNP_OK ||
+        nested.kind != CAPNP_PK_LIST)
+      continue;
+    for (j = 0; j < capnp_list_len(&nested); j++) {
+      capnp_ptr_t nn;
+      const char *nm = NULL;
+      size_t nl = 0;
+      uint32_t s;
+      if (capnp_list_get_struct(&nested, j, &nn) != CAPNP_OK ||
+          capnp_get_text(&nn, 0, &nm, &nl) != CAPNP_OK || !nm || !nl)
+        continue;
+      s = eval_ix_slot(id, nm, nl);
+      if (eval_ix.nm[s])
+        continue;
+      eval_ix.scope[s] = id;
+      eval_ix.child[s] = capnp_get_u64(&nn, 0, 0);
+      eval_ix.nm[s] = nm;
+      eval_ix.nl[s] = nl;
+    }
+  }
+  eval_ix.built = 1;
+  eval_ix.off = 0;
+out:
+  if (eval_ix.off) {
+    eval_ix_free();
+    eval_ix.d = d;
+    eval_ix.off = 1;
+  }
+  m->traversal_left = left;
+  *ld = keep;
+}
+
 static int eval_node(capnp_dyn_t *d, uint64_t id, capnp_ptr_t *node) {
   uint32_t i, n = capnp_list_len(&d->nodes_list);
+  if (eval_ix.built && eval_ix.d == d) {
+    uint64_t *row = id_map_get(&eval_ix.nodes, id);
+    return row && capnp_list_get_struct(&d->nodes_list, (uint32_t)*row,
+                                        node) == CAPNP_OK
+               ? 0
+               : -1;
+  }
   for (i = 0; i < n; i++) {
     if (capnp_list_get_struct(&d->nodes_list, i, node) == CAPNP_OK &&
         node->kind == CAPNP_PK_STRUCT && capnp_get_u64(node, 0, 0) == id)
@@ -14897,6 +15020,13 @@ static int eval_child(capnp_dyn_t *d, uint64_t scope, const char *name,
                       uint64_t *child) {
   capnp_ptr_t node, nested;
   uint32_t i, n;
+  if (eval_ix.built && eval_ix.d == d) {
+    i = eval_ix_slot(scope, name, strlen(name));
+    if (!eval_ix.nm[i])
+      return -1;
+    *child = eval_ix.child[i];
+    return 0;
+  }
   if (eval_node(d, scope, &node) ||
       capnp_getp(&node, 1, &nested) != CAPNP_OK ||
       nested.kind != CAPNP_PK_LIST)
@@ -14919,17 +15049,52 @@ static int eval_child(capnp_dyn_t *d, uint64_t scope, const char *name,
 
 static _Thread_local const capnp_eval_alias_t *eval_alias_tab;
 static _Thread_local size_t eval_alias_n;
-/* Lookups left for the aliases of one eval path. The compiler has
+/* Rows of eval_alias_tab with a name, by name, scope and row. NULL
+ * when it could not be allocated, and lookups scan the table. */
+static _Thread_local uint32_t *eval_alias_ix;
+static _Thread_local size_t eval_alias_nix;
+/* Lookups left for the aliases of one eval path. Each lookup and each
+ * alias row its name and scope text select costs 1. The compiler has
  * resolved every alias, so only a file the request does not hold makes
  * a lookup fail. */
 static _Thread_local uint32_t eval_alias_steps;
 
-#define EVAL_MAX_ALIAS 32
-#define EVAL_ALIAS_STEPS 4096u
+/* capnp 1.6.1 follows an alias chain until its stack runs out, at 2206
+ * to 2552 hops with an 8 MiB stack. A longer chain than this is
+ * refused, so no chain that 1.6.1 crashes on resolves. */
+#define EVAL_MAX_ALIAS 2048
+#define EVAL_ALIAS_STEPS (1u << 20)
+
+static const char *eval_alias_scope_text(const capnp_eval_alias_t *a) {
+  return a->scope ? a->scope : "";
+}
+
+static int eval_alias_row_cmp(const void *x, const void *y) {
+  uint32_t i = *(const uint32_t *)x, j = *(const uint32_t *)y;
+  int c = strcmp(eval_alias_tab[i].name, eval_alias_tab[j].name);
+  if (!c)
+    c = strcmp(eval_alias_scope_text(&eval_alias_tab[i]),
+               eval_alias_scope_text(&eval_alias_tab[j]));
+  return c ? c : (i > j) - (i < j);
+}
 
 void capnp_dyn_eval_aliases(const capnp_eval_alias_t *a, size_t n) {
+  size_t i;
   eval_alias_tab = a;
   eval_alias_n = a ? n : 0;
+  free(eval_alias_ix);
+  eval_alias_ix = NULL;
+  eval_alias_nix = 0;
+  if (!eval_alias_n || eval_alias_n > UINT32_MAX)
+    return;
+  eval_alias_ix = (uint32_t *)malloc(eval_alias_n * sizeof(uint32_t));
+  if (!eval_alias_ix)
+    return;
+  for (i = 0; i < eval_alias_n; i++) {
+    if (a[i].name)
+      eval_alias_ix[eval_alias_nix++] = (uint32_t)i;
+  }
+  qsort(eval_alias_ix, eval_alias_nix, sizeof(uint32_t), eval_alias_row_cmp);
 }
 
 static int requested_file_ptr(capnp_dyn_t *d, uint32_t i, capnp_ptr_t *file) {
@@ -15060,26 +15225,95 @@ static int eval_alias_target(capnp_dyn_t *d, const capnp_eval_alias_t *a,
   return 0;
 }
 
-/* eval_child, then the `using` declarations of @scope. */
-static int eval_lookup(capnp_dyn_t *d, uint64_t scope, const char *name,
-                       uint64_t *out, int hops) {
-  size_t i;
-  if (eval_child(d, scope, name, out) == 0)
-    return 0;
-  if (hops >= EVAL_MAX_ALIAS)
-    return -1;
+static int eval_alias_key_cmp(const capnp_eval_alias_t *a, const char *name,
+                              const char *scope, size_t sl) {
+  const char *as = eval_alias_scope_text(a);
+  size_t al = strlen(as);
+  int c = strcmp(a->name, name);
+  if (c)
+    return c;
+  c = memcmp(as, scope, al < sl ? al : sl);
+  return c ? c : (al > sl) - (al < sl);
+}
+
+/* Charges 1 step per row. -1 when there is no row, -2 when the steps
+ * run out. */
+static long eval_alias_rows(capnp_dyn_t *d, uint64_t scope, const char *name,
+                            const char *key, size_t kl, size_t *best) {
+  size_t lo = 0, hi = eval_alias_nix;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (eval_alias_key_cmp(&eval_alias_tab[eval_alias_ix[mid]], name, key,
+                           kl) < 0)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  for (; lo < eval_alias_nix &&
+         eval_alias_key_cmp(&eval_alias_tab[eval_alias_ix[lo]], name, key,
+                            kl) == 0;
+       lo++) {
+    uint32_t r = eval_alias_ix[lo];
+    uint64_t s;
+    if (eval_alias_steps == 0)
+      return -2;
+    eval_alias_steps--;
+    if (r < *best && eval_alias_scope(d, &eval_alias_tab[r], &s) == 0 &&
+        s == scope) {
+      *best = r;
+      break;
+    }
+  }
+  return 0;
+}
+
+/* First row of the table that declares @name in @scope. A row whose
+ * scope is not "" names @scope only when the display name of @scope
+ * ends in ":" and that scope, so only those rows are tried. -1 when
+ * there is none, -2 when the steps run out. */
+static long eval_alias_find(capnp_dyn_t *d, uint64_t scope, const char *name) {
+  capnp_ptr_t node;
+  const char *disp = NULL;
+  size_t dl = 0, best = SIZE_MAX, at = 0, i;
+  if (eval_alias_ix && eval_node(d, scope, &node) == 0 &&
+      capnp_get_text(&node, 0, &disp, &dl) == CAPNP_OK && disp) {
+    if (eval_alias_rows(d, scope, name, "", 0, &best))
+      return -2;
+    for (; at < dl; at++) {
+      if (disp[at] == ':' && at + 1 < dl &&
+          eval_alias_rows(d, scope, name, disp + at + 1, dl - at - 1, &best))
+        return -2;
+    }
+    return best == SIZE_MAX ? -1 : (long)best;
+  }
   for (i = 0; i < eval_alias_n; i++) {
     const capnp_eval_alias_t *a = &eval_alias_tab[i];
     uint64_t s;
-    if (eval_alias_steps == 0)
-      return -1;
-    eval_alias_steps--;
-    if (!a->name || strcmp(a->name, name) != 0 ||
-        eval_alias_scope(d, a, &s) || s != scope)
+    if (!a->name || strcmp(a->name, name) != 0)
       continue;
-    return eval_alias_target(d, a, s, out, hops + 1);
+    if (eval_alias_steps == 0)
+      return -2;
+    eval_alias_steps--;
+    if (eval_alias_scope(d, a, &s) == 0 && s == scope)
+      return (long)i;
   }
   return -1;
+}
+
+/* eval_child, then the `using` declarations of @scope. */
+static int eval_lookup(capnp_dyn_t *d, uint64_t scope, const char *name,
+                       uint64_t *out, int hops) {
+  long r;
+  if (eval_alias_n && !(eval_ix.d == d && (eval_ix.built || eval_ix.off)))
+    eval_ix_build(d);
+  if (eval_alias_steps == 0)
+    return -1;
+  eval_alias_steps--;
+  if (eval_child(d, scope, name, out) == 0)
+    return 0;
+  if (hops >= EVAL_MAX_ALIAS || (r = eval_alias_find(d, scope, name)) < 0)
+    return -1;
+  return eval_alias_target(d, &eval_alias_tab[r], scope, out, hops + 1);
 }
 
 static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
@@ -15094,20 +15328,26 @@ static int eval_file_id(capnp_dyn_t *d, uint64_t *id) {
   return 0;
 }
 
+/* 1 also when the steps run out, so the caller cannot tell. */
 static int eval_alias_named(capnp_dyn_t *d, uint64_t scope, const char *name) {
-  size_t i;
-  for (i = 0; i < eval_alias_n; i++) {
-    uint64_t s;
-    if (eval_alias_tab[i].name && strcmp(eval_alias_tab[i].name, name) == 0 &&
-        eval_alias_scope(d, &eval_alias_tab[i], &s) == 0 && s == scope)
-      return 1;
-  }
-  return 0;
+  return eval_alias_find(d, scope, name) != -1;
 }
+
+static int eval_type_path_at(capnp_dyn_t *d, const char *name, size_t len,
+                             uint64_t *id, size_t *bad);
 
 /* See capnp_dyn_type_path. */
 static int eval_type_path(capnp_dyn_t *d, const char *name, size_t len,
                           uint64_t *id, size_t *bad) {
+  int r;
+  eval_ix_free();
+  r = eval_type_path_at(d, name, len, id, bad);
+  eval_ix_free();
+  return r;
+}
+
+static int eval_type_path_at(capnp_dyn_t *d, const char *name, size_t len,
+                             uint64_t *id, size_t *bad) {
   uint64_t cur;
   size_t i = 0;
   char part[160];
@@ -15393,6 +15633,7 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
   if (eval_file_id(d, &scope))
     goto out;
   eval_alias_steps = EVAL_ALIAS_STEPS;
+  eval_ix_free();
   for (; pos < nparts; pos++) {
     uint64_t child;
     if (eval_lookup(d, scope, parts[pos].name, &child, 0))
@@ -15403,6 +15644,7 @@ static int resolve_eval_expr(capnp_dyn_t *d, const char *expr, ev_t *ev) {
       break;
     }
   }
+  eval_ix_free();
   if (eval_node(d, scope, &node))
     goto out;
   name_parts(&node, &full, &shortn);
