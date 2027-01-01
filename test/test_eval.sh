@@ -282,6 +282,83 @@ for expr in c40 T4199.x a4199 T4199.y; do
   same_run eval "$TMP/many.capnp" "$expr"
 done
 same_run encode "$TMP/many.capnp" P4199
+# A file that fails to compile is compiled again in a temporary mirror of
+# its imports. Paths keep the names they were given: `..` after a
+# symlinked directory is taken by name, as capnp does for imports, schema
+# arguments and -I, and errors name the files as given. Nothing is written
+# outside the mirror, and the mirror is removed.
+S="$TMP/links"
+sch() {
+  mkdir -p "$(dirname "$S/$1")"
+  printf '@0x%s;\n%s\n' "$2" "$3" >"$S/$1"
+}
+lib() { sch "$1" "$2" "const v :UInt32 = $3; const bad :UInt32 = nope;"; }
+# Exit status and the compiler errors match capnp, and stdout on success.
+link_run() {
+  local ref=0 ours=0
+  capnp eval "$@" >"$TMP/ref.txt" 2>"$TMP/ref.err" || ref=$?
+  "$BIN" eval "$@" >"$TMP/ours.txt" 2>"$TMP/ours.err" || ours=$?
+  if [[ $ref != "$ours" ]] || { [[ $ref == 0 ]] &&
+    ! cmp -s "$TMP/ref.txt" "$TMP/ours.txt"; } ||
+    [[ "$(grep ': error: ' "$TMP/ref.err")" != \
+      "$(grep ': error: ' "$TMP/ours.err")" ]]; then
+    echo "capnp-eval eval $*: differs from capnp, exit $ours, capnp exit $ref" >&2
+    cat "$TMP/ref.err" "$TMP/ours.err" >&2
+    exit 1
+  fi
+}
+lib real/x.capnp d1c3a2b4e5f60801 1
+lib other/x.capnp d1c3a2b4e5f60802 2
+lib real/y.capnp d1c3a2b4e5f60803 4
+lib other/y.capnp d1c3a2b4e5f60804 5
+lib pkg/sub/lib.capnp d1c3a2b4e5f60805 7
+lib d2/peer.capnp d1c3a2b4e5f60806 88
+lib col/q.capnp d1c3a2b4e5f60807 9
+lib deep/x2.capnp d1c3a2b4e5f60808 20
+lib mid/x2.capnp d1c3a2b4e5f60809 30
+sch real/main.capnp d1c3a2b4e5f60810 'using X = import "sub_link/../x.capnp";'
+sch real/m2.capnp d1c3a2b4e5f60811 'using X = import "x.capnp";'
+sch other/m2.capnp d1c3a2b4e5f60812 'using X = import "x.capnp";'
+sch real/inc.capnp d1c3a2b4e5f60813 'using Y = import "/y.capnp";'
+sch pkg/main.capnp d1c3a2b4e5f60814 'using L = import "sub/lib.capnp";'
+sch pkg/both.capnp d1c3a2b4e5f60815 'using A = import "sub/lib.capnp";
+using B = import "../link_dir/sub/lib.capnp";'
+sch d2/f.capnp d1c3a2b4e5f60816 'using P = import "peer.capnp";'
+sch nest.capnp d1c3a2b4e5f60817 'using F = import "l1/l2/f.capnp";'
+sch col/a.capnp d1c3a2b4e5f60818 'using Q = import "q.capnp";
+using R = import "self/q.capnp";'
+sch col/c.capnp d1c3a2b4e5f60819 'using R = import "back/q.capnp";
+using Q = import "q.capnp";'
+sch deep/w/m.capnp d1c3a2b4e5f6081a 'using X = import "../x2.capnp";'
+mkdir -p "$S/other/sub" "$S/d1" "$S/deep/w/sub2" "$S/mt"
+ln -s ../other/sub "$S/real/sub_link"
+ln -s pkg "$S/link_dir"
+ln -s ../d2 "$S/d1/l2"
+ln -s d1 "$S/l1"
+ln -s . "$S/col/self"
+ln -s ../col "$S/col/back"
+ln -s ../deep/w "$S/mid/l"
+find "$S" | sort >"$TMP/tree.txt"
+(
+  export TMPDIR="$S/mt"
+  cd "$S/real"
+  for expr in X.v X.bad; do link_run main.capnp "$expr"; done
+  link_run -I sub_link/.. inc.capnp Y.v
+  link_run -I "$S/real/sub_link/.." inc.capnp Y.bad
+  cd "$S"
+  link_run real/sub_link/../m2.capnp X.v
+  link_run "$S/real/sub_link/../m2.capnp" X.bad
+  for arg in link_dir/main.capnp "$S/link_dir/main.capnp"; do
+    link_run "$arg" L.bad
+  done
+  for expr in F.P.v F.P.bad; do link_run nest.capnp "$expr"; done
+  link_run col/a.capnp R.v
+  link_run col/c.capnp Q.v
+  link_run pkg/both.capnp B.v
+  cd "$S/mid/l/sub2"
+  for expr in X.v X.bad; do link_run ../m.capnp "$expr"; done
+)
+find "$S" | sort | cmp "$TMP/tree.txt" -
 # A struct with an unknown field type loads with the compiler error and
 # exit status 1, after the output.
 printf '(d = 3)' >"$TMP/in.bin"
