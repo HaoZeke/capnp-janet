@@ -95,6 +95,21 @@ static int put_finish(buf_t *out, uint32_t qid) {
   return emit(&b, out);
 }
 
+/* A Return for `qid` that takes the results of this vat's answer `from`. */
+static int put_take(buf_t *out, uint32_t qid, uint32_t from) {
+  capnp_builder_t b;
+  capnp_bptr_t ret;
+  capnp_builder_init(&b);
+  if (begin(&b, CAPNP_RPC_MSG_RETURN, 2, 1, &ret) ||
+      capnp_builder_set_u32(&ret, 0, qid) ||
+      capnp_builder_set_u16(&ret, 6, 4) ||
+      capnp_builder_set_u32(&ret, 8, from)) {
+    capnp_builder_free(&b);
+    return -1;
+  }
+  return emit(&b, out);
+}
+
 enum { CALL_PLAIN, CALL_QUIET, CALL_YOURSELF };
 
 /* add(a, b) on the bootstrap capability, export 0 on both vats, with
@@ -282,6 +297,55 @@ static int check_all(void) {
   return g_failures;
 }
 
+/* --- frames handed to capnp_rpc_handle -------------------------------- */
+
+/* Hand the frame in `b` to the vat and empty `b`. */
+static int fed(capnp_rpc_conn_t *c, buf_t *b, int built) {
+  int rc = built == 0 ? capnp_rpc_handle(c, b->data, b->n) : -1;
+  free(b->data);
+  memset(b, 0, sizeof *b);
+  return rc;
+}
+
+/* A caller of capnp_rpc_handle can pass on a Finish, or a Return that
+ * takes redirected results, while the limit holds reading back. Once
+ * that lowers the count below the limit the next check reads again, as
+ * rpc.c++ fulfils its flowWaiter when a call's words go. */
+static void check_resume(void) {
+  static const char *const what[] = {
+      "check after a Finish of a held answer",
+      "check after a Return takes a held answer",
+      "check after a Return takes a held answer for a finished question"};
+  int how;
+  for (how = 0; how < 3; how++) {
+    capnp_rpc_conn_t *c = (capnp_rpc_conn_t *)calloc(1, sizeof *c);
+    buf_t lines = {0}, f = {0};
+    uint32_t q = 0;
+    if (c == NULL) {
+      CHECK(0, what[how]);
+      continue;
+    }
+    capnp_rpc_init(c, note_sent, &lines);
+    capnp_rpc_set_bootstrap(c, &g_server, adder);
+    CHECK(capnp_rpc_set_flow_limit(c, 10) == CAPNP_OK, what[how]);
+    if (how > 0)
+      q = capnp_rpc_send_call(c, 0, ADDER_IFACE, 0, 0, 0, NULL, NULL);
+    if (how == 2)
+      CHECK(capnp_rpc_send_finish(c, q) == CAPNP_OK, what[how]);
+    CHECK(fed(c, &f, put_bootstrap(&f, 0)) == CAPNP_OK, what[how]);
+    CHECK(fed(c, &f, put_call(&f, 1, CALL_YOURSELF, 0)) == CAPNP_OK,
+          what[how]);
+    CHECK(capnp_rpc_flow_check(c) == CAPNP_ERR_FLOW, what[how]);
+    CHECK(fed(c, &f, how == 0 ? put_finish(&f, 1) : put_take(&f, q, 1)) ==
+              CAPNP_OK,
+          what[how]);
+    CHECK(capnp_rpc_flow_check(c) == CAPNP_OK, what[how]);
+    capnp_rpc_free(c);
+    free(c);
+    free(lines.data);
+  }
+}
+
 static int read_file(const char *path, buf_t *out) {
   FILE *f = fopen(path, "rb");
   uint8_t chunk[4096];
@@ -350,7 +414,9 @@ int main(int argc, char **argv) {
                     "<limit> <file>]\n");
     return 2;
   }
-  if (check_all() != 0)
+  check_all();
+  check_resume();
+  if (g_failures != 0)
     return 1;
   printf("ok rpc flow limit\n");
   return 0;

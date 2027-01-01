@@ -991,6 +991,7 @@ static void answer_drop(capnp_rpc_conn_t *c, uint32_t qid)
   if (a) {
     frame_clear(a->frame, &a->len);
     a->used = 0;
+    flow_maybe_unblock(c);
   }
 }
 
@@ -3507,6 +3508,7 @@ static int handle_return(capnp_rpc_conn_t *c, const capnp_ptr_t *ret,
       question_drop(q);
       if (a != NULL && a->used == SLOT_MARKED) {
         a->used = SLOT_TAKEN;
+        flow_maybe_unblock(c);
         return send_results_sent_elsewhere(c, a->question_id);
       }
       return CAPNP_OK;
@@ -3552,6 +3554,7 @@ static int handle_return(capnp_rpc_conn_t *c, const capnp_ptr_t *ret,
     /* The results go to this question, once; the answer itself stays
      * until Finish for anything pipelined on it. */
     a->used = SLOT_TAKEN;
+    flow_maybe_unblock(c);
     q->answered = 1;
     q->failed = 1;
     if (capnp_message_from_flat(&kept, frame_bytes(a->frame, a->len), a->len) ==
