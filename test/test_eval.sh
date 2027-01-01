@@ -379,6 +379,11 @@ find "$S" | sort >"$TMP/tree.txt"
   link_run pkg/both.capnp B.v
   cd "$S/mid/l/sub2"
   for expr in X.v X.bad; do link_run ../m.capnp "$expr"; done
+  # $PWD takes ".." by name before it is compared with the working
+  # directory, so this one names real/, not other/, and is not used.
+  cd "$S/other"
+  export PWD="$S/real/sub_link/.."
+  link_run m2.capnp X.v
 )
 find "$S" | sort | cmp "$TMP/tree.txt" -
 # A struct with an unknown field type loads with the compiler error and

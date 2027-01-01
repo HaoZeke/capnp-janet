@@ -2189,14 +2189,17 @@ static char *norm_abs_path(const char *cwd, const char *p) {
   return out;
 }
 
-/* The directory kj reads relative paths from: $PWD when it names the
- * working directory and does not end in a symlink, else getcwd(). */
+/* The directory kj reads relative paths from: $PWD, with ".." taken by
+ * name, when that path names the working directory and does not end in
+ * a symlink, else getcwd(). */
 static char *kj_cwd(void) {
   const char *pwd = getenv("PWD");
+  char *norm = pwd && pwd[0] == '/' ? norm_abs_path("/", pwd) : NULL;
   struct stat a, b;
-  if (pwd && pwd[0] == '/' && lstat(pwd, &a) == 0 && lstat(".", &b) == 0 &&
+  if (norm && lstat(norm, &a) == 0 && lstat(".", &b) == 0 &&
       a.st_ino == b.st_ino && a.st_dev == b.st_dev)
-    return norm_abs_path("/", pwd);
+    return norm;
+  free(norm);
   return getcwd(NULL, 0);
 }
 
