@@ -751,6 +751,8 @@ connection must end with an Abort of its own. Send functions return
   =capnp_rpc_free= leaves that pointer stored.
   With no bootstrap and no restorer, Bootstrap returns that refusal.
   A vat with no public interface returns the same refusal.
+  =dispatch= must return normally. It must not longjmp out of
+  =capnp_rpc_handle= or =capnp_rpc_recv_fd=, which keep state for the call on their stack.
 - =capnp_rpc_set_restorer= :: =void capnp_rpc_set_restorer(capnp_rpc_conn_t *c, void *ctx, capnp_rpc_restorer_fn restore)=.
   =object_id= is text and is valid only for the call. A failed read skips
   the callback. A null server from the callback declines the name.
@@ -758,6 +760,7 @@ connection must end with an Abort of its own. Send functions return
   A returned server leaves that exception unsent.
 - =capnp_rpc_export= :: =int capnp_rpc_export(capnp_rpc_conn_t *c, void *server, capnp_rpc_dispatch_fn dispatch)=.
   Returns the export id, or -1 when the table is full.
+  =dispatch= follows the same rule as for =capnp_rpc_set_bootstrap=.
 - =capnp_rpc_handle= :: =int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)=.
 - =capnp_rpc_idle= :: =int capnp_rpc_idle(capnp_rpc_conn_t *c)=.
   Reports that no complete frame is waiting, and completes a loopback

@@ -71,7 +71,10 @@ struct capnp_rpc_conn;
  * fill that body. Return 0 to answer, non-zero for an exception.
  * Capabilities the caller put in the params are released as rpc.c++
  * releases them: after a Return with no capability in it, after an
- * exception, and otherwise when the caller finishes the call. */
+ * exception, and otherwise when the caller finishes the call.
+ * The vat keeps state for the call on the stack of capnp_rpc_handle, so
+ * the callback must return normally and must not longjmp out of
+ * capnp_rpc_handle or capnp_rpc_recv_fd. */
 typedef int (*capnp_rpc_dispatch_fn)(void *server, uint64_t interface_id,
                                      uint16_t method_id,
                                      const capnp_ptr_t *params,
