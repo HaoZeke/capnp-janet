@@ -15236,8 +15236,10 @@ static int eval_alias_key_cmp(const capnp_eval_alias_t *a, const char *name,
   return c ? c : (al > sl) - (al < sl);
 }
 
-/* Charges 1 step per row. -1 when there is no row, -2 when the steps
- * run out. */
+/* Lowers @best to the first row with @name and scope text @key that
+ * declares @name in @scope. The rows of 1 key are in table order, so
+ * rows from @best on are not read. Charges 1 step per row read, and
+ * returns -2 when the steps run out. */
 static long eval_alias_rows(capnp_dyn_t *d, uint64_t scope, const char *name,
                             const char *key, size_t kl, size_t *best) {
   size_t lo = 0, hi = eval_alias_nix;
@@ -15255,11 +15257,12 @@ static long eval_alias_rows(capnp_dyn_t *d, uint64_t scope, const char *name,
        lo++) {
     uint32_t r = eval_alias_ix[lo];
     uint64_t s;
+    if (r >= *best)
+      break;
     if (eval_alias_steps == 0)
       return -2;
     eval_alias_steps--;
-    if (r < *best && eval_alias_scope(d, &eval_alias_tab[r], &s) == 0 &&
-        s == scope) {
+    if (eval_alias_scope(d, &eval_alias_tab[r], &s) == 0 && s == scope) {
       *best = r;
       break;
     }
@@ -15269,7 +15272,8 @@ static long eval_alias_rows(capnp_dyn_t *d, uint64_t scope, const char *name,
 
 /* First row of the table that declares @name in @scope. A row whose
  * scope is not "" names @scope only when the display name of @scope
- * ends in ":" and that scope, so only those rows are tried. -1 when
+ * ends in ":" and that scope. Scope text holds no ":", so only the text
+ * after the last ":" is tried, whatever the file path holds. -1 when
  * there is none, -2 when the steps run out. */
 static long eval_alias_find(capnp_dyn_t *d, uint64_t scope, const char *name) {
   capnp_ptr_t node;
@@ -15279,11 +15283,11 @@ static long eval_alias_find(capnp_dyn_t *d, uint64_t scope, const char *name) {
       capnp_get_text(&node, 0, &disp, &dl) == CAPNP_OK && disp) {
     if (eval_alias_rows(d, scope, name, "", 0, &best))
       return -2;
-    for (; at < dl; at++) {
-      if (disp[at] == ':' && at + 1 < dl &&
-          eval_alias_rows(d, scope, name, disp + at + 1, dl - at - 1, &best))
-        return -2;
-    }
+    for (at = dl; at > 0 && disp[at - 1] != ':'; at--)
+      ;
+    if (at > 0 && at < dl &&
+        eval_alias_rows(d, scope, name, disp + at, dl - at, &best))
+      return -2;
     return best == SIZE_MAX ? -1 : (long)best;
   }
   for (i = 0; i < eval_alias_n; i++) {

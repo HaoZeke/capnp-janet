@@ -282,6 +282,28 @@ for expr in c40 T4199.x a4199 T4199.y; do
   same_run eval "$TMP/many.capnp" "$expr"
 done
 same_run encode "$TMP/many.capnp" P4199
+# The colons in a schema path do not add alias lookups. Each alias names
+# the one before it 8 times, so S.A6.k spends every step of its path,
+# here from a directory whose path holds 1000 colons.
+C="$TMP/colons"
+for i in 1 2 3 4; do C="$C/$(printf ':%.0s' $(seq 250))"; done
+mkdir -p "$C"
+{
+  echo '@0xd1c3a2b4e5f60820;'
+  echo 'struct S { const k :UInt32 = 5; using A0 = S;'
+  for i in 1 2 3 4 5 6; do
+    p="A$((i - 1))"
+    echo "using A$i = $p.$p.$p.$p.$p.$p.$p.$p;"
+  done
+  echo '}'
+} >"$C/f.capnp"
+check "$C/f.capnp" S.A5.k
+rc=0
+timeout 5 "$BIN" eval "$C/f.capnp" S.A6.k >/dev/null 2>&1 || rc=$?
+if [[ $rc == 124 ]]; then
+  echo "capnp-eval eval S.A6.k: no answer in 5 seconds" >&2
+  exit 1
+fi
 # A file that fails to compile is compiled again in a temporary mirror of
 # its imports. Paths keep the names they were given: `..` after a
 # symlinked directory is taken by name, as capnp does for imports, schema
