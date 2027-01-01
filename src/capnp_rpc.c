@@ -346,6 +346,10 @@ static rpc_extra_t *extra_get(const capnp_rpc_conn_t *c, int create)
 typedef struct rpc_running {
   const capnp_rpc_conn_t *conn;
   uint64_t words;
+  uint32_t qid;
+  /* A Finish for the call came while it ran. rpc.c++ lets such a call
+   * run to its end, then drops its answer and its words. */
+  int finished;
   struct rpc_running *next;
 } rpc_running_t;
 static _Thread_local rpc_running_t *running_calls;
@@ -3924,6 +3928,38 @@ static int handle_unimplemented(capnp_rpc_conn_t *c, const capnp_ptr_t *orig)
   return protocol_abort(c, reason);
 }
 
+/* Finish for answer `qid`. `workaround` is the Finish's
+ * requireEarlyCancellationWorkaround, and `release_caps` its
+ * releaseResultCaps. */
+static int finish_answer(capnp_rpc_conn_t *c, uint32_t qid, int workaround,
+                         int release_caps)
+{
+  capnp_rpc_answer_t *a = answer_find(c, qid);
+  int rc = CAPNP_OK;
+  /* rpc.c++ defers cancelling a call that is still running when the
+   * Finish asks for the workaround; an onlyPromisePipeline call never
+   * stops running. */
+  int later = a != NULL && a->used == SLOT_QUIET && workaround &&
+              finish_waits(c);
+  /* Redirected results nobody took: rpc.c++ answers the call as it
+   * tears it down. The call's params go with it, and only then are
+   * the results' exports released, which aborts on one that is not
+   * there. */
+  if (a != NULL && a->used == SLOT_MARKED)
+    rc = send_results_sent_elsewhere(c, qid);
+  if (rc == CAPNP_OK)
+    rc = holds_take(c, qid, later);
+  if (rc == CAPNP_OK && release_caps)
+    rc = answer_release_caps(c, qid);
+  if (later) {
+    rpc_extra_t *extra = extra_get(c, 0);
+    if (extra != NULL)
+      extra->deferred += extra->awords[a - c->answers];
+  }
+  answer_drop(c, qid);
+  return rc;
+}
+
 int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
 {
   capnp_message_t m = {0};
@@ -3983,14 +4019,27 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
     {
       rpc_running_t running;
       rpc_extra_t *extra;
+      int kept;
       running.conn = c;
       running.words = call_words;
+      running.qid = capnp_get_u32(&body, QUESTIONID_OFF, 0);
+      running.finished = 0;
       running.next = running_calls;
       running_calls = &running;
       rc = handle_call(c, &body);
       running_calls = running.next;
+      kept = call_kept;
+      if (running.finished) {
+        capnp_rpc_answer_t *a = answer_find(c, running.qid);
+        if (a != NULL && (a->used == SLOT_MARKED || a->used == SLOT_QUIET)) {
+          int r = finish_answer(c, running.qid, 0, 0);
+          if (rc == CAPNP_OK)
+            rc = r;
+          kept = 0;
+        }
+      }
       extra = extra_get(c, 0);
-      if (extra != NULL && rc == CAPNP_OK && !call_kept)
+      if (extra != NULL && rc == CAPNP_OK && !kept)
         extra->pending = call_words;
       else
         flow_maybe_unblock(c);
@@ -4001,29 +4050,17 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
      * pipelined against can go. */
     {
       uint32_t qid = capnp_get_u32(&body, QUESTIONID_OFF, 0);
-      capnp_rpc_answer_t *a = answer_find(c, qid);
-      /* rpc.c++ defers cancelling a call that is still running when the
-       * Finish asks for the workaround; an onlyPromisePipeline call never
-       * stops running. */
-      int later = a != NULL && a->used == SLOT_QUIET &&
-                  !capnp_get_bool(&body, FINISH_WORKAROUND_BIT, 0) &&
-                  finish_waits(c);
-      /* Redirected results nobody took: rpc.c++ answers the call as it
-       * tears it down. The call's params go with it, and only then are
-       * the results' exports released, which aborts on one that is not
-       * there. */
-      if (a != NULL && a->used == SLOT_MARKED)
-        rc = send_results_sent_elsewhere(c, qid);
-      if (rc == CAPNP_OK)
-        rc = holds_take(c, qid, later);
-      if (rc == CAPNP_OK && !capnp_get_bool(&body, FINISH_RELEASE_CAPS_BIT, 0))
-        rc = answer_release_caps(c, qid);
-      if (later) {
-        rpc_extra_t *extra = extra_get(c, 0);
-        if (extra != NULL)
-          extra->deferred += extra->awords[a - c->answers];
-      }
-      answer_drop(c, qid);
+      rpc_running_t *r = NULL;
+      if (answer_find(c, qid) == NULL)
+        for (r = running_calls; r != NULL; r = r->next)
+          if (r->conn == c && r->qid == qid)
+            break;
+      if (r != NULL)
+        r->finished = 1;
+      else
+        rc = finish_answer(
+            c, qid, !capnp_get_bool(&body, FINISH_WORKAROUND_BIT, 0),
+            !capnp_get_bool(&body, FINISH_RELEASE_CAPS_BIT, 0));
     }
     break;
   case CAPNP_RPC_MSG_RELEASE:

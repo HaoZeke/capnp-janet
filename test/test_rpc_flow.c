@@ -349,13 +349,15 @@ static void check_resume(void) {
 /* --- handlers that read while they run --------------------------------- */
 
 /* Serves add, and first reads 1 more frame on the connection, so the next
- * Call runs inside this one, up to `depth_max` calls deep. */
+ * Call runs inside this one, up to `depth_max` calls deep and for `reads`
+ * frames in all. */
 typedef struct {
   capnp_rpc_conn_t *c;
   int fd;
   size_t set_limit;
   int depth;
   int depth_max;
+  int reads;
   int got[8];
 } nest_t;
 
@@ -367,8 +369,10 @@ static int nest_serve(void *server, uint64_t interface_id, uint16_t method_id,
     capnp_rpc_set_flow_limit(n->c, n->set_limit);
     n->set_limit = SIZE_MAX;
   }
-  if (d + 1 < n->depth_max)
+  if (d + 1 < n->depth_max && n->reads > 0) {
+    n->reads--;
     n->got[d] = capnp_rpc_recv_fd(n->c, n->fd);
+  }
   n->depth--;
   return adder(server, interface_id, method_id, params, results);
 }
@@ -426,6 +430,7 @@ static void check_nested(void) {
       n.fd = sv[0];
       n.set_limit = nc->in_call;
       n.depth_max = nc->depth_max;
+      n.reads = nc->depth_max;
       for (i = 0; i < 8; i++)
         n.got[i] = -1;
       capnp_rpc_init(c, note_sent, &lines);
@@ -459,6 +464,91 @@ static void check_nested(void) {
       free(frames.data);
       free(lines.data);
     }
+  }
+}
+
+/* A Finish that the handler of its own call reads. rpc.c++ lets the call
+ * run to its end and then drops its words, with or without the
+ * cancellation workaround, and answers a redirected call with
+ * resultsSentElsewhere then. The lines are what a C++ 1.6.1 RpcSystem
+ * sends for the same order of messages when the call completes after
+ * the Finish. */
+static void check_finish_running(void) {
+  static const struct {
+    int how;
+    int workaround;
+    const char *want;
+  } cases[] = {
+      {CALL_QUIET, 1, "return 0 0\nreturn 101 0\n"},
+      {CALL_QUIET, 0, "return 0 0\nreturn 101 0\n"},
+      {CALL_YOURSELF, 1, "return 0 0\nreturn 1 3\nreturn 101 0\n"},
+      {CALL_YOURSELF, 0, "return 0 0\nreturn 1 3\nreturn 101 0\n"},
+  };
+  buf_t call = {0};
+  size_t w, k;
+  if (put_call(&call, 1, CALL_QUIET, 0) != 0) {
+    CHECK(0, "finish while running call frame");
+    return;
+  }
+  w = (call.n - 8) / 8;
+  free(call.data);
+  for (k = 0; k < 2 * sizeof cases / sizeof cases[0]; k++) {
+    size_t limit = k % 2 ? 2 * w - 1 : w;
+    int how = cases[k / 2].how;
+    capnp_rpc_conn_t *c = (capnp_rpc_conn_t *)calloc(1, sizeof *c);
+    buf_t frames = {0}, lines = {0};
+    nest_t n;
+    char what[96];
+    int sv[2], i, rc = 0;
+    snprintf(what, sizeof what, "Finish read while its call runs, case %zu",
+             k);
+    if (c == NULL || socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+      free(c);
+      CHECK(0, what);
+      continue;
+    }
+    rc |= put_bootstrap(&frames, 0);
+    rc |= put_call(&frames, 1, how, 0);
+    if (cases[k / 2].workaround) {
+      rc |= put_finish(&frames, 1);
+    } else {
+      capnp_builder_t b;
+      capnp_bptr_t fin;
+      capnp_builder_init(&b);
+      rc |= begin(&b, CAPNP_RPC_MSG_FINISH, 1, 0, &fin) ||
+            capnp_builder_set_u32(&fin, 0, 1) ||
+            capnp_builder_set_bool(&fin, 33, 1);
+      rc |= emit(&b, &frames);
+    }
+    rc |= put_call(&frames, 2, how, 0);
+    rc |= put_bootstrap(&frames, 101);
+    memset(&n, 0, sizeof n);
+    n.c = c;
+    n.fd = sv[0];
+    n.set_limit = SIZE_MAX;
+    n.depth_max = 2;
+    n.reads = 1;
+    capnp_rpc_init(c, note_sent, &lines);
+    capnp_rpc_set_bootstrap(c, &n, nest_serve);
+    rc |= capnp_rpc_set_flow_limit(c, limit);
+    rc |= capnp_write_all(sv[1], frames.data, frames.n);
+    for (i = 0; rc == 0 && i < 4; i++)
+      if (capnp_rpc_recv_fd(c, sv[0]) != CAPNP_OK)
+        break;
+    rc |= n.got[0] != CAPNP_OK;
+    capnp_rpc_free(c);
+    free(c);
+    close(sv[0]);
+    close(sv[1]);
+    if (rc != 0 || buf_add(&lines, (const uint8_t *)"", 1) != 0) {
+      CHECK(0, what);
+    } else if (strcmp((const char *)lines.data, cases[k / 2].want) != 0) {
+      fprintf(stderr, "%s at limit %zu:\n got:\n%s want:\n%s", what, limit,
+              (const char *)lines.data, cases[k / 2].want);
+      CHECK(0, what);
+    }
+    free(frames.data);
+    free(lines.data);
   }
 }
 
@@ -533,6 +623,7 @@ int main(int argc, char **argv) {
   check_all();
   check_resume();
   check_nested();
+  check_finish_running();
   if (g_failures != 0)
     return 1;
   printf("ok rpc flow limit\n");
