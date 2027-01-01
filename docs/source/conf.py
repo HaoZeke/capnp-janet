@@ -28,6 +28,7 @@ html_extra_path = [
     "robots.txt",
     "404.html",
     "_headers",
+    "_routes.json",
     "capnp-janet-badge.svg",
     "capnp-janet-badge-light.svg",
     "capnp-janet-shield.svg",
@@ -341,13 +342,24 @@ def _write_discovery_artifacts(app, exception):
         encoding="utf-8",
     )
 
-    security_txt = (
-        "Contact: mailto:security@rgoswami.me\n"
-        "Contact: https://github.com/HaoZeke/capnp-janet/security/advisories/new\n"
-        f"Canonical: {base_url}/.well-known/security.txt\n"
-        "Expires: 2027-12-31T23:59:59.000Z\n"
-        "Preferred-Languages: en\n"
-    )
+    security_txt = """-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Contact: mailto:security@rgoswami.me
+Contact: https://github.com/HaoZeke/capnp-janet/security/advisories/new
+Expires: 2027-12-31T23:59:59.000Z
+Encryption: openpgp4fpr:74b1f67d8e43a94a755407689ccce36402cb49a6
+Preferred-Languages: en
+Canonical: https://capnp-janet.rgoswami.me/.well-known/security.txt
+
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQTLWnIjE7Jxfx+YNxaG0nKo6W94UwUCazcQnwAKCRCG0nKo6W94
+U4oUAP4naecdCBRPtdu+uQqcqgPT7BJl11KC9zeQD+x4yTKyTAD/XcqYUolEg6V8
+BFHq0nXsMO2ReMy4VN3CAnY6HX4uwAc=
+=yKld
+-----END PGP SIGNATURE-----
+"""
     (well_known_root / "security.txt").write_text(security_txt, encoding="utf-8")
 
 
