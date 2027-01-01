@@ -284,9 +284,11 @@ done
 same_run encode "$TMP/many.capnp" P4199
 # The colons in a schema path do not add alias lookups. Each alias names
 # the one before it 8 times, so S.A6.k spends every step of its path,
-# here from a directory whose path holds 1000 colons.
+# here from a directory whose path holds 3000 colons. That took 33 s when
+# each colon added a search, and takes 0.07 s now; the limit leaves room for
+# an emulated CPU.
 C="$TMP/colons"
-for i in 1 2 3 4; do C="$C/$(printf ':%.0s' $(seq 250))"; done
+for i in $(seq 12); do C="$C/$(printf ':%.0s' $(seq 250))"; done
 mkdir -p "$C"
 {
   echo '@0xd1c3a2b4e5f60820;'
@@ -299,9 +301,9 @@ mkdir -p "$C"
 } >"$C/f.capnp"
 check "$C/f.capnp" S.A5.k
 rc=0
-timeout 5 "$BIN" eval "$C/f.capnp" S.A6.k >/dev/null 2>&1 || rc=$?
+timeout 20 "$BIN" eval "$C/f.capnp" S.A6.k >/dev/null 2>&1 || rc=$?
 if [[ $rc == 124 ]]; then
-  echo "capnp-eval eval S.A6.k: no answer in 5 seconds" >&2
+  echo "capnp-eval eval S.A6.k: no answer in 20 seconds" >&2
   exit 1
 fi
 # A file that fails to compile is compiled again in a temporary mirror of
