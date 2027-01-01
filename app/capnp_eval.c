@@ -1714,7 +1714,13 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
       seg.words = 1;
       conv_note(&e, NO_ROOT_DESC, NO_ROOT_LOC);
     }
-    if (capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK) {
+    if (seg.words == 0 ||
+        capnp_message_from_segments(&m, &seg, 1) != CAPNP_OK) {
+      if (seg.words == 0)
+        fprintf(stderr, "capnp-eval: capnp/compiler/capnp.c++:1059: failed: "
+                        "expected message.isCanonical()\n");
+      else
+        conv_abort(&e);
       free(raw);
       return 1;
     }

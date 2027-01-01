@@ -1,0 +1,1 @@
+`capnp-eval` now prints `capnp/compiler/capnp.c++:1059: failed: expected message.isCanonical()` for canonical input shorter than 1 word, as `capnp` 1.6.1 does, where it used to exit with status 1 and print nothing.

@@ -471,6 +471,11 @@ for _name, _mode, _loud, _data, _token in [
     CASES.append(("flat-packed-invalid-quiet-" + _name, _mode,
                   FLAT_PACKED[:1] + ["--quiet"] + FLAT_PACKED[1:], _data,
                   _token))
+# A canonical message needs 1 word; `capnp` checks the empty one it reads
+# from a shorter input.
+CASES.append(("canonical-short", "uncaught",
+              ["convert", "--quiet", "canonical:text", SCHEMA, "Root"], b"\1\2",
+              None))
 for _name, _text in [
     ("unclosed", b"(u8 = 1"),
     ("extra-close", b"(u8 = 1))"),
