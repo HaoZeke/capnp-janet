@@ -307,8 +307,9 @@ fi
 # A file that fails to compile is compiled again in a temporary mirror of
 # its imports. Paths keep the names they were given: `..` after a
 # symlinked directory is taken by name, as capnp does for imports, schema
-# arguments and -I, and errors name the files as given. Nothing is written
-# outside the mirror, and the mirror is removed.
+# arguments and -I, and errors name the files as given. Nothing outside
+# the mirror changes: no name, inode, link count, size or time. The
+# mirror is removed.
 S="$TMP/links"
 sch() {
   mkdir -p "$(dirname "$S/$1")"
@@ -360,7 +361,10 @@ ln -s d1 "$S/l1"
 ln -s . "$S/col/self"
 ln -s ../col "$S/col/back"
 ln -s ../deep/w "$S/mid/l"
-find "$S" | sort >"$TMP/tree.txt"
+tree() {
+  find "$S" -path "$S/mt" -prune -o -printf '%p %i %n %s %T@ %C@\n' | sort
+}
+tree >"$TMP/tree.txt"
 (
   export TMPDIR="$S/mt"
   cd "$S/real"
@@ -385,7 +389,8 @@ find "$S" | sort >"$TMP/tree.txt"
   export PWD="$S/real/sub_link/.."
   link_run m2.capnp X.v
 )
-find "$S" | sort | cmp "$TMP/tree.txt" -
+tree | cmp "$TMP/tree.txt" -
+[[ -z "$(ls -A "$S/mt")" ]]
 # A struct with an unknown field type loads with the compiler error and
 # exit status 1, after the output.
 printf '(d = 3)' >"$TMP/in.bin"
