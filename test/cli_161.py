@@ -451,6 +451,26 @@ for _name, _fmt, _data, _quiet in [
 # than a segment may hold. Recording touches 4 GiB in capnp.
 CASES.append(("flat-packed-segment-too-large", "uncaught",
               ["convert", "flat-packed:binary"], b"\0\xff" * (1 << 21), None))
+# flat-packed input is sized by computeUnpackedSizeInWords before it is
+# unpacked, and a too short result fails the first read. The checks on a
+# tag at the end print 2 pointers, so only their text is compared. Without
+# --quiet, the format check rejects input that starts with a full word.
+FLAT_PACKED = ["convert", "flat-packed:text", SCHEMA, "Root"]
+for _name, _mode, _loud, _data, _token in [
+    ("text", "uncaught", "uncaught", b'(u8 = 1, text = "hi")', None),
+    ("ascii", "uncaught", "uncaught", b"hello world\n" * 4, None),
+    ("short-run", "uncaught", "usage",
+     b"\xff" + b"\1" * 8 + b"\2" + b"\1" * 8, None),
+    ("zero-tag-last", "status", "status", b"\0",
+     "capnp/serialize-packed.c++:493: failed: expected ptr < end ["),
+    ("full-tag-last", "status", "usage", b"\xff" + b"\1" * 8,
+     "capnp/serialize-packed.c++:496: failed: expected ptr < end ["),
+]:
+    CASES.append(("flat-packed-invalid-" + _name, _loud, FLAT_PACKED, _data,
+                  _token))
+    CASES.append(("flat-packed-invalid-quiet-" + _name, _mode,
+                  FLAT_PACKED[:1] + ["--quiet"] + FLAT_PACKED[1:], _data,
+                  _token))
 for _name, _text in [
     ("unclosed", b"(u8 = 1"),
     ("extra-close", b"(u8 = 1))"),

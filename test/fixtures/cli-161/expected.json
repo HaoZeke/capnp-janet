@@ -374,6 +374,56 @@
   "stderr": "*** ERROR CONVERTING PREVIOUS MESSAGE ***\nThe following error occurred while converting the message above.\nThis probably means the input data is invalid/corrupted.\nException description: expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.\nCode location: capnp/layout.c++:2198\n*** END ERROR ***\n",
   "stdout": "7b227538223a20302c2022693136223a20302c2022753332223a20302c2022693634223a202230222c2022663332223a20302c2022663634223a20302c202262223a2066616c73652c2022636f6c6f72223a2022726564222c20226e6f6e65223a206e756c6c7d0a"
  },
+ "flat-packed-invalid-ascii": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to be in \"flat-packed\" format, nor\nin any other known format. I'll try to parse it in \"flat-packed\"\nformat anyway, as you requested. Use --quiet to suppress this warning.\n*** END WARNING ***\ncapnp-eval: capnp/serialize-packed.c++:489: failed: expected end - ptr >= count [5 >= 6]; invalid packed data\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-full-tag-last": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"flat-packed\" format.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-quiet-ascii": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-packed.c++:489: failed: expected end - ptr >= count [5 >= 6]; invalid packed data\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-quiet-full-tag-last": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "flat-packed-invalid-quiet-short-run": {
+  "ok": false,
+  "stderr": "capnp-eval: capnp/serialize-packed.c++:500: failed: expected end - ptr >= bytes [8 >= 16]; invalid packed data\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-quiet-text": {
+  "ok": false,
+  "stderr": "capnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-quiet-zero-tag-last": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
+ "flat-packed-invalid-short-run": {
+  "ok": false,
+  "stderr": "capnp-eval convert: The input is not in \"flat-packed\" format.\nTry 'capnp-eval convert --help' for more information.\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-text": {
+  "ok": false,
+  "stderr": "*** WARNING ***\nThe input data does not appear to be in \"flat-packed\" format. It\nlooks like it may be in \"text\" format. I'll try to parse\nit in \"flat-packed\" format as you requested, but if it doesn't work,\ntry \"flat-packed\" instead. Use --quiet to suppress this warning.\n*** END WARNING ***\ncapnp-eval: kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF\n",
+  "stdout": ""
+ },
+ "flat-packed-invalid-zero-tag-last": {
+  "ok": false,
+  "stderr": "",
+  "stdout": ""
+ },
  "flat-packed-segment-too-large": {
   "ok": false,
   "stderr": "capnp-eval: capnp/arena.c++:70: failed: segment is too large; size = 536870912\n",

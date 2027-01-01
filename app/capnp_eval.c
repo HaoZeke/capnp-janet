@@ -21,6 +21,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <ftw.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
@@ -875,8 +876,16 @@ static int read_stream_message(kj_stream_t *st, int packed,
   return 0;
 }
 
-/* computeUnpackedSizeInWords: its checks cannot be recovered from. */
-static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
+/* BufferedInputStream::getReadBuffer on an empty buffer, which kj_stream
+ * reports as fatal. */
+#define KJ_PREMATURE_EOF                                                       \
+  "kj/io.c++:118: failed: expected result.size() > 0 [0 > 0]; Premature EOF"
+
+/* computeUnpackedSizeInWords: its checks cannot be recovered from, and
+ * @why gets the line `capnp` prints for the one that fails. kj prints
+ * the 2 pointers of the ptr < end checks as hex. */
+static int unpacked_words(const uint8_t *p, size_t n, size_t *out, char *why,
+                          size_t why_n) {
   size_t pos = 0;
   uint64_t total = 0;
   while (pos < n) {
@@ -884,21 +893,33 @@ static int unpacked_words(const uint8_t *p, size_t n, size_t *out) {
     for (bit = 0; bit < 8; bit++)
       count += (tag >> bit) & 1u;
     total += 1;
-    if (n - pos < count)
+    if (n - pos < count) {
+      snprintf(why, why_n,
+               "capnp/serialize-packed.c++:489: failed: expected end - ptr "
+               ">= count [%zu >= %u]; invalid packed data",
+               n - pos, count);
       return -1;
+    }
     pos += count + 1u;
+    if ((tag == 0 || tag == 0xff) && pos >= n) {
+      snprintf(why, why_n,
+               "capnp/serialize-packed.c++:%d: failed: expected ptr < end "
+               "[%" PRIxPTR " < %" PRIxPTR "]; invalid packed data",
+               tag == 0 ? 493 : 496, (uintptr_t)p + pos, (uintptr_t)p + n);
+      return -1;
+    }
     if (tag == 0) {
-      if (pos >= n)
-        return -1;
       total += p[pos++];
     } else if (tag == 0xff) {
-      size_t words;
-      if (pos >= n)
-        return -1;
-      words = p[pos++];
+      size_t words = p[pos++];
       total += words;
-      if (n - pos < words * CAPNP_WORD_BYTES)
+      if (n - pos < words * CAPNP_WORD_BYTES) {
+        snprintf(why, why_n,
+                 "capnp/serialize-packed.c++:500: failed: expected end - ptr "
+                 ">= bytes [%zu >= %zu]; invalid packed data",
+                 n - pos, words * CAPNP_WORD_BYTES);
         return -1;
+      }
       pos += words * CAPNP_WORD_BYTES;
     }
   }
@@ -929,20 +950,37 @@ static int read_flat_packed(const uint8_t *in, size_t len, uint8_t **out,
                             size_t *out_len, conv_err_t *e) {
   kj_stream_t st;
   uint8_t dummy[8];
-  size_t words;
+  size_t words, extra;
   uint8_t *buf;
-  if (unpacked_words(in, len, &words) || words > SIZE_MAX / CAPNP_WORD_BYTES)
+  char why[160];
+  fflush(stdout);
+  if (unpacked_words(in, len, &words, why, sizeof(why))) {
+    fprintf(stderr, "capnp-eval: %s\n", why);
     return -1;
+  }
   if (segment_too_large(words))
     return -1;
-  buf = (uint8_t *)calloc(words ? words : 1, CAPNP_WORD_BYTES);
-  if (!buf)
+  buf = words <= SIZE_MAX / CAPNP_WORD_BYTES
+            ? (uint8_t *)calloc(words ? words : 1, CAPNP_WORD_BYTES)
+            : NULL;
+  if (!buf) {
+    fprintf(stderr, "capnp-eval: (unknown):-1: overloaded: std::bad_alloc: "
+                    "std::bad_alloc\n");
     return -1;
+  }
   kj_stream_init(&st, in, len, len);
   kj_stream_read(&st, 1, buf, words * CAPNP_WORD_BYTES,
                  words * CAPNP_WORD_BYTES, NULL);
-  if (st.fatal || kj_stream_packed_try_read(&st, dummy, 8, 8) != 0 ||
-      st.fatal) {
+  extra = st.fatal ? 0 : kj_stream_packed_try_read(&st, dummy, 8, 8);
+  if (st.fatal)
+    fprintf(stderr, "capnp-eval: %s\n", KJ_PREMATURE_EOF);
+  else if (extra != 0)
+    fprintf(stderr,
+            "capnp-eval: capnp/compiler/capnp.c++:1071: failed: expected "
+            "unpacker.tryRead(&dummy, sizeof(dummy), sizeof(dummy)) == 0 "
+            "[%zu == 0]\n",
+            extra);
+  if (st.fatal || extra != 0) {
     free(buf);
     return -1;
   }
@@ -1586,8 +1624,7 @@ static int convert_input(capnp_dyn_t *dyn, const char *type_name,
   /* Without --quiet, `capnp` reads a first buffer to judge the format,
    * so empty input is a premature end of file. */
   if (!quiet && in_len == 0) {
-    fprintf(stderr, "capnp-eval: kj/io.c++:118: failed: expected result.size() "
-                    "> 0 [0 > 0]; Premature EOF\n");
+    fprintf(stderr, "capnp-eval: %s\n", KJ_PREMATURE_EOF);
     free(in_buf);
     return 1;
   }
