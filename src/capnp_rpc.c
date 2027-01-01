@@ -263,9 +263,9 @@ typedef struct rpc_extra {
   uint32_t qbytes[CAPNP_RPC_MAX_QUESTIONS];
   /* rpc.c++ callWordsInFlight is the words of each answer slot that is
    * SLOT_MARKED or SLOT_QUIET, plus `deferred`, the calls a Finish
-   * cancels from kj::evalLast. `pending` is the call just answered:
-   * rpc.c++ checks the limit for the next message before that call
-   * returns. */
+   * cancels from kj::evalLast, plus the calls in running_calls.
+   * `pending` is the call just answered: rpc.c++ checks the limit for
+   * the next message before that call returns. */
   uint64_t awords[CAPNP_RPC_MAX_ANSWERS];
   uint64_t deferred;
   uint64_t pending;
@@ -337,13 +337,30 @@ static rpc_extra_t *extra_get(const capnp_rpc_conn_t *c, int create)
   return side->extra;
 }
 
+/* A Call that capnp_rpc_handle on this thread is still running, innermost
+ * first. rpc.c++ counts the words of a call from the moment it reads the
+ * Call until the call returns, so a handler that reads more messages
+ * before it returns sees its own call counted. Each entry lives in the
+ * frame of its capnp_rpc_handle and does not depend on `extra`, which a
+ * handler can allocate by setting the first flow limit. */
+typedef struct rpc_running {
+  const capnp_rpc_conn_t *conn;
+  uint64_t words;
+  struct rpc_running *next;
+} rpc_running_t;
+static _Thread_local rpc_running_t *running_calls;
+
 static uint64_t flow_words(const capnp_rpc_conn_t *c, const rpc_extra_t *extra)
 {
   uint64_t words = extra->deferred;
+  const rpc_running_t *r;
   int i;
   for (i = 0; i < CAPNP_RPC_MAX_ANSWERS; i++)
     if (c->answers[i].used == SLOT_MARKED || c->answers[i].used == SLOT_QUIET)
       words += extra->awords[i];
+  for (r = running_calls; r != NULL; r = r->next)
+    if (r->conn == c)
+      words += r->words;
   return words;
 }
 
@@ -3963,11 +3980,20 @@ int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data, size_t len)
     rc = handle_bootstrap(c, &body);
     break;
   case CAPNP_RPC_MSG_CALL:
-    rc = handle_call(c, &body);
-    if (rc == CAPNP_OK && !call_kept) {
-      rpc_extra_t *extra = extra_get(c, 0);
-      if (extra != NULL)
+    {
+      rpc_running_t running;
+      rpc_extra_t *extra;
+      running.conn = c;
+      running.words = call_words;
+      running.next = running_calls;
+      running_calls = &running;
+      rc = handle_call(c, &body);
+      running_calls = running.next;
+      extra = extra_get(c, 0);
+      if (extra != NULL && rc == CAPNP_OK && !call_kept)
         extra->pending = call_words;
+      else
+        flow_maybe_unblock(c);
     }
     break;
   case CAPNP_RPC_MSG_FINISH:

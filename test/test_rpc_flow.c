@@ -346,6 +346,122 @@ static void check_resume(void) {
   }
 }
 
+/* --- handlers that read while they run --------------------------------- */
+
+/* Serves add, and first reads 1 more frame on the connection, so the next
+ * Call runs inside this one, up to `depth_max` calls deep. */
+typedef struct {
+  capnp_rpc_conn_t *c;
+  int fd;
+  size_t set_limit;
+  int depth;
+  int depth_max;
+  int got[8];
+} nest_t;
+
+static int nest_serve(void *server, uint64_t interface_id, uint16_t method_id,
+                      const capnp_ptr_t *params, const capnp_bptr_t *results) {
+  nest_t *n = (nest_t *)server;
+  int d = n->depth++;
+  if (n->set_limit != SIZE_MAX) {
+    capnp_rpc_set_flow_limit(n->c, n->set_limit);
+    n->set_limit = SIZE_MAX;
+  }
+  if (d + 1 < n->depth_max)
+    n->got[d] = capnp_rpc_recv_fd(n->c, n->fd);
+  n->depth--;
+  return adder(server, interface_id, method_id, params, results);
+}
+
+typedef struct {
+  size_t limit;     /* set before the calls, SIZE_MAX for none */
+  size_t in_call;   /* set by the outer handler, SIZE_MAX for none */
+  int depth_max;
+  const char *want; /* what each nested read returned, outer first */
+} nest_case_t;
+
+/* rpc.c++ counts a call until it returns, so each read inside a handler
+ * sees the words of every call still running, as many levels deep as
+ * there are, whether the limit was set before the call or inside it. */
+static void check_nested(void) {
+  buf_t call = {0};
+  size_t w;
+  size_t k;
+  if (put_call(&call, 1, CALL_PLAIN, 0) != 0) {
+    CHECK(0, "nested call frame");
+    return;
+  }
+  /* 1 segment, so the words after the 8-byte header are the call's. */
+  w = (call.n - 8) / 8;
+  free(call.data);
+  {
+    const nest_case_t cases[] = {
+        {SIZE_MAX, SIZE_MAX, 4, "ok ok ok"},
+        {3 * w, SIZE_MAX, 4, "ok ok ok"},
+        {3 * w - 1, SIZE_MAX, 4, "ok ok flow"},
+        {w, SIZE_MAX, 4, "ok flow"},
+        {w - 1, SIZE_MAX, 4, "flow"},
+        {SIZE_MAX, w - 1, 2, "flow"},
+        {SIZE_MAX, w, 3, "ok flow"},
+    };
+    for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+      const nest_case_t *nc = &cases[k];
+      capnp_rpc_conn_t *c = (capnp_rpc_conn_t *)calloc(1, sizeof *c);
+      buf_t frames = {0}, lines = {0};
+      nest_t n;
+      char what[96], got[64];
+      size_t at = 0;
+      int sv[2], i, rc = 0;
+      snprintf(what, sizeof what, "nested reads, case %zu", k);
+      if (c == NULL || socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        free(c);
+        CHECK(0, what);
+        continue;
+      }
+      rc |= put_bootstrap(&frames, 0);
+      for (i = 1; i <= 4; i++)
+        rc |= put_call(&frames, (uint32_t)i, CALL_PLAIN, 0);
+      memset(&n, 0, sizeof n);
+      n.c = c;
+      n.fd = sv[0];
+      n.set_limit = nc->in_call;
+      n.depth_max = nc->depth_max;
+      for (i = 0; i < 8; i++)
+        n.got[i] = -1;
+      capnp_rpc_init(c, note_sent, &lines);
+      capnp_rpc_set_bootstrap(c, &n, nest_serve);
+      if (nc->limit != SIZE_MAX)
+        rc |= capnp_rpc_set_flow_limit(c, nc->limit);
+      rc |= capnp_write_all(sv[1], frames.data, frames.n);
+      rc |= capnp_rpc_recv_fd(c, sv[0]);
+      rc |= capnp_rpc_recv_fd(c, sv[0]);
+      got[0] = '\0';
+      for (i = 0; i < 8 && n.got[i] != -1; i++)
+        at += (size_t)snprintf(got + at, sizeof got - at, "%s%s",
+                               i ? " " : "",
+                               n.got[i] == CAPNP_OK         ? "ok"
+                               : n.got[i] == CAPNP_ERR_FLOW ? "flow"
+                                                            : "error");
+      if (rc != 0 || strcmp(got, nc->want) != 0) {
+        fprintf(stderr, "%s: got \"%s\" want \"%s\" (call %zu words)\n", what,
+                got, nc->want, w);
+        CHECK(0, what);
+      }
+      /* Every call has returned, so only the last one still counts, and
+       * only at the next check. */
+      snprintf(what, sizeof what, "check after nested reads, case %zu", k);
+      CHECK(capnp_rpc_set_flow_limit(c, 1) == CAPNP_OK, what);
+      CHECK(capnp_rpc_flow_check(c) == CAPNP_OK, what);
+      capnp_rpc_free(c);
+      free(c);
+      close(sv[0]);
+      close(sv[1]);
+      free(frames.data);
+      free(lines.data);
+    }
+  }
+}
+
 static int read_file(const char *path, buf_t *out) {
   FILE *f = fopen(path, "rb");
   uint8_t chunk[4096];
@@ -416,6 +532,7 @@ int main(int argc, char **argv) {
   }
   check_all();
   check_resume();
+  check_nested();
   if (g_failures != 0)
     return 1;
   printf("ok rpc flow limit\n");
