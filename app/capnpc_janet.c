@@ -89,19 +89,20 @@ static char *read_all_stdin(size_t *out_len) {
   if (!buf)
     return NULL;
   for (;;) {
-    size_t got;
-    if (n + 4096 > cap) {
-      cap *= 2;
-      char *nb = realloc(buf, cap);
+    size_t got, want;
+    if (n == cap) {
+      char *nb = cap > SIZE_MAX / 2 ? NULL : realloc(buf, cap * 2);
       if (!nb) {
         free(buf);
         return NULL;
       }
       buf = nb;
+      cap *= 2;
     }
-    got = fread(buf + n, 1, 4096, stdin);
+    want = cap - n;
+    got = fread(buf + n, 1, want, stdin);
     n += got;
-    if (got < 4096)
+    if (got < want)
       break;
   }
   *out_len = n;
@@ -362,6 +363,17 @@ static int node_by_id(const capnp_ptr_t *nodes, uint64_t id,
   return 0;
 }
 
+/* An element of a list inside a node. capnpc-c++ reads each node from
+ * the SchemaLoader copy, and that copy charges no nesting level for a
+ * struct list element, so neither does this read. */
+static int node_elem(const capnp_ptr_t *list, uint32_t index,
+                     capnp_ptr_t *out) {
+  int rc = capnp_list_getp(list, index, out);
+  if (rc == CAPNP_OK)
+    out->depth_left = list->depth_left;
+  return rc;
+}
+
 static uint32_t scalar_byte_offset(uint16_t type, uint32_t offset) {
   switch (type) {
   case TYPE_INT16:
@@ -512,8 +524,18 @@ static void emit_union_select(FILE *out, const char *struct_name,
             struct_name, struct_name, field_name);
 }
 
+static void emit_node_annotations(FILE *out, const capnp_ptr_t *node,
+                                  const char *name);
+static void emit_annotation_list(FILE *out, const char *title,
+                                 const capnp_ptr_t *list);
+static void emit_parameters(FILE *out, const capnp_ptr_t *node,
+                            const char *sname);
+static void janet_quote(FILE *out, const char *s, size_t n);
+
 #define MAX_IFACE_WALK 64
 #define MAX_IFACE_METHODS 1024
+/* stream.capnp StreamResult: the result type of a `-> stream` method. */
+#define STREAM_RESULT_ID 0x995f9a3377c0b16eull
 
 typedef struct {
   uint64_t seen[MAX_IFACE_WALK];
@@ -570,8 +592,10 @@ static void emit_methods(FILE *out, const capnp_ptr_t *node,
     fprintf(out,
             "\n   :%s {:ordinal %u :params-dwords %d :params-pwords %d"
             " :results-dwords %d :results-pwords %d"
-            " :interface-id (int/u64 \"0x%016llx\")}",
-            mname, i, pdw, ppw, rdw, rpw, (unsigned long long)id);
+            " :interface-id (int/u64 \"0x%016llx\")%s}",
+            mname, i, pdw, ppw, rdw, rpw, (unsigned long long)id,
+            capnp_get_u64(&m, 16, 0) == STREAM_RESULT_ID ? " :streaming true"
+                                                         : "");
   }
 
   /* interface.superclasses is pointer slot 4; Superclass.id is word 0. */
@@ -584,6 +608,76 @@ static void emit_methods(FILE *out, const capnp_ptr_t *node,
   }
 }
 
+/* One dispatch entry per interface in the superclass closure of `node`,
+ * as the dispatchCall switch of capnpc-c++ has 1 case per interface id.
+ * Each entry holds the interface name for the unimplemented texts and,
+ * by ordinal, the method name and the result struct shape. */
+static void emit_dispatch_entries(FILE *out, const capnp_ptr_t *node,
+                                  const capnp_ptr_t *nodes, uint64_t *seen,
+                                  int *nseen) {
+  capnp_ptr_t methods, supers;
+  uint64_t id = capnp_get_u64(node, 0, 0);
+  uint32_t i, count;
+  const char *name;
+  int k;
+
+  if (capnp_get_u16(node, 12, 0xffff) != NODE_IFACE)
+    return;
+  for (k = 0; k < *nseen; k++)
+    if (seen[k] == id)
+      return;
+  if (*nseen == MAX_IFACE_WALK)
+    return;
+  seen[(*nseen)++] = id;
+
+  name = get_text(node, 0);
+  fprintf(out, "\n   (int/u64 \"0x%016llx\") [", (unsigned long long)id);
+  janet_quote(out, name, strlen(name));
+  fputs(" @{", out);
+  count = capnp_getp(node, 3, &methods) == CAPNP_OK ? capnp_list_len(&methods) : 0;
+  for (i = 0; i < count; i++) {
+    capnp_ptr_t m;
+    int rdw, rpw;
+    if (capnp_list_get_struct(&methods, i, &m) != CAPNP_OK)
+      continue;
+    struct_shape(nodes, capnp_get_u64(&m, 16, 0), &rdw, &rpw);
+    fprintf(out, "%s%u [:%s %d %d]", i ? " " : "", i, get_text(&m, 0), rdw,
+            rpw);
+  }
+  fputs("}]", out);
+
+  count = capnp_getp(node, 4, &supers) == CAPNP_OK ? capnp_list_len(&supers) : 0;
+  for (i = 0; i < count; i++) {
+    capnp_ptr_t sc, base;
+    if (capnp_list_get_struct(&supers, i, &sc) == CAPNP_OK &&
+        node_by_id(nodes, capnp_get_u64(&sc, 0, 0), &base))
+      emit_dispatch_entries(out, &base, nodes, seen, nseen);
+  }
+}
+
+/* Shared by every <Interface>-server of a module. The texts and the
+ * exception type are those of Capability::Server::internalUnimplemented. */
+static const char dispatch_helper[] =
+    "\n(defn- dispatch-call* [table name impl interface-id method-id params"
+    " results]\n"
+    "  (def iface (in table interface-id))\n"
+    "  (def method (and iface (in (iface 1) method-id)))\n"
+    "  (def f (and method (in impl (method 0))))\n"
+    "  (cond\n"
+    "    (nil? iface)\n"
+    "    (do (capnp/rpc-fail 3 (string \"Requested interface not implemented.;"
+    " actualInterfaceName = \" name \"; requestedTypeId = \" interface-id))"
+    " 1)\n"
+    "    (nil? method)\n"
+    "    (do (capnp/rpc-fail 3 (string \"Method not implemented.; interfaceName"
+    " = \" (iface 0) \"; typeId = \" interface-id \"; methodId = \""
+    " method-id)) 1)\n"
+    "    (nil? f)\n"
+    "    (do (capnp/rpc-fail 3 (string \"Method not implemented.; interfaceName"
+    " = \" (iface 0) \"; typeId = \" interface-id \"; methodName = \""
+    " (method 0) \"; methodId = \" method-id)) 1)\n"
+    "    (f params (capnp/alloc-struct results (method 1) (method 2)))))\n";
+
 /* Emit an interface's id, its direct superclass ids, and one entry per
  * method it can be called with.
  *
@@ -591,11 +685,12 @@ static void emit_methods(FILE *out, const capnp_ptr_t *node,
  * interface, which ordinal, and how big the parameter struct is. Emitting
  * them keeps those out of every call site. */
 static void emit_interface(FILE *out, const capnp_ptr_t *node,
-                           const capnp_ptr_t *nodes) {
+                           const capnp_ptr_t *nodes, int *helper_done) {
   char iname[256];
-  capnp_ptr_t supers;
+  capnp_ptr_t supers, methods;
   uint32_t i, count;
   method_walk_t *w;
+  int nseen = 0;
 
   if (capnp_get_u16(node, 12, 0xffff) != NODE_IFACE)
     return;
@@ -616,6 +711,35 @@ static void emit_interface(FILE *out, const capnp_ptr_t *node,
     }
     fprintf(out, "])\n");
   }
+  emit_parameters(out, node, iname);
+  emit_node_annotations(out, node, iname);
+  /* Method.annotations is pointer 1, implicitParameters pointer 4. */
+  count = capnp_getp(node, 3, &methods) == CAPNP_OK ? capnp_list_len(&methods) : 0;
+  for (i = 0; i < count; i++) {
+    capnp_ptr_t m, anns, params;
+    char mname[128], title[512];
+    if (node_elem(&methods, i, &m) != CAPNP_OK)
+      continue;
+    janet_field_ident(get_text(&m, 0), mname, sizeof(mname));
+    if (capnp_getp(&m, 4, &params) == CAPNP_OK &&
+        params.kind == CAPNP_PK_LIST && capnp_list_len(&params) > 0) {
+      uint32_t j, np = capnp_list_len(&params);
+      fprintf(out, "(def %s-%s-parameters @[", iname, mname);
+      for (j = 0; j < np; j++) {
+        capnp_ptr_t param;
+        char pname[128];
+        if (capnp_list_getp(&params, j, &param) != CAPNP_OK)
+          continue;
+        janet_ident(get_text(&param, 0), pname, sizeof(pname));
+        fprintf(out, " \"%s\"", pname);
+      }
+      fprintf(out, "])\n");
+    }
+    if (capnp_getp(&m, 1, &anns) != CAPNP_OK)
+      continue;
+    snprintf(title, sizeof(title), "%s-%s-annotations", iname, mname);
+    emit_annotation_list(out, title, &anns);
+  }
 
   w = calloc(1, sizeof(*w));
   if (!w)
@@ -626,8 +750,45 @@ static void emit_interface(FILE *out, const capnp_ptr_t *node,
     fprintf(out, "(def %s-methods\n  {", iname);
     emit_methods(out, node, nodes, w);
     fprintf(out, "})\n");
+    fprintf(out,
+            "(defn %s-call [conn cap-id method &opt fill stream]\n"
+            "  (def m (in %s-methods method))\n"
+            "  (unless m (errorf \"%s has no method %%v\" method))\n"
+            "  (def call [(m :interface-id) (m :ordinal)\n"
+            "             (m :params-dwords) (m :params-pwords)\n"
+            "             ;(if fill [fill] [])])\n"
+            "  (cond\n"
+            "    (nil? stream)\n"
+            "    (capnp/rpc-call conn cap-id ;call)\n"
+            "    (m :streaming)\n"
+            "    (capnp/rpc-stream-send conn stream cap-id ;call)\n"
+            "    (errorf \"%s method %%v does not stream\" method)))\n",
+            iname, iname, iname, iname);
   }
   free(w);
+
+  if (!*helper_done) {
+    fputs(dispatch_helper, out);
+    *helper_done = 1;
+  }
+  {
+    uint64_t seen[MAX_IFACE_WALK];
+    fprintf(out, "(def %s-dispatch\n  @{", iname);
+    emit_dispatch_entries(out, node, nodes, seen, &nseen);
+    fprintf(out, "})\n");
+  }
+  fprintf(out,
+          "(defn %s-server [impl]\n"
+          "  (fn [interface-id method-id params results]\n"
+          "    (dispatch-call* %s-dispatch ",
+          iname, iname);
+  {
+    const char *dname = get_text(node, 0);
+    janet_quote(out, dname, strlen(dname));
+  }
+  fputs(" impl interface-id method-id\n"
+        "                    params results)))\n",
+        out);
 }
 
 static int type_is_parameter(const capnp_ptr_t *typ, uint64_t *scope,
@@ -657,7 +818,6 @@ static int parameter_name(const capnp_ptr_t *nodes, uint64_t scope,
   return 1;
 }
 
-static void janet_quote(FILE *out, const char *s, size_t n);
 
 /* Janet numbers are doubles. Past 2^53 a literal would round, so the
  * value is boxed. */
@@ -675,80 +835,6 @@ static void emit_u64(FILE *out, uint64_t u64) {
     fprintf(out, "(int/u64 \"%llu\")", (unsigned long long)u64);
   else
     fprintf(out, "%llu", (unsigned long long)u64);
-}
-
-static void emit_value_expr(FILE *out, const capnp_ptr_t *value) {
-  uint16_t which;
-  const char *text;
-  size_t text_len;
-  if (!value || value->kind != CAPNP_PK_STRUCT) {
-    fputs("nil", out);
-    return;
-  }
-  which = capnp_get_u16(value, 0, 0xffff);
-  switch (which) {
-  case TYPE_BOOL:
-    fputs(capnp_get_bool(value, 16, 0) ? "true" : "false", out);
-    break;
-  case TYPE_INT8:
-    fprintf(out, "%d", (int)(int8_t)capnp_get_u8(value, 2, 0));
-    break;
-  case TYPE_UINT8:
-    fprintf(out, "%u", (unsigned)capnp_get_u8(value, 2, 0));
-    break;
-  case TYPE_INT16:
-    fprintf(out, "%d", (int)(int16_t)capnp_get_u16(value, 2, 0));
-    break;
-  case TYPE_UINT16:
-  case TYPE_ENUM:
-    fprintf(out, "%u", (unsigned)capnp_get_u16(value, 2, 0));
-    break;
-  case TYPE_INT32:
-    fprintf(out, "%d", (int)(int32_t)capnp_get_u32(value, 4, 0));
-    break;
-  case TYPE_UINT32:
-    fprintf(out, "%u", (unsigned)capnp_get_u32(value, 4, 0));
-    break;
-  case TYPE_INT64:
-    emit_i64(out, capnp_get_u64(value, 8, 0));
-    break;
-  case TYPE_UINT64:
-    emit_u64(out, capnp_get_u64(value, 8, 0));
-    break;
-  case TYPE_TEXT:
-    if (capnp_get_text(value, 0, &text, &text_len) != CAPNP_OK)
-      fputs("\"\"", out);
-    else
-      janet_quote(out, text, text_len);
-    break;
-  default:
-    fputs("nil", out);
-    break;
-  }
-}
-
-static void emit_annotation_list(FILE *out, const char *title,
-                                 const capnp_ptr_t *list) {
-  uint32_t i, n;
-  if (!list || list->kind != CAPNP_PK_LIST)
-    return;
-  n = capnp_list_len(list);
-  if (n == 0)
-    return;
-  fprintf(out, "(def %s @[\n", title);
-  for (i = 0; i < n; i++) {
-    capnp_ptr_t ann, val;
-    if (capnp_list_getp(list, i, &ann) != CAPNP_OK)
-      continue;
-    fprintf(out, "  {:id (int/u64 \"0x%016llx\") :value ",
-            (unsigned long long)capnp_get_u64(&ann, 0, 0));
-    if (capnp_getp(&ann, 0, &val) == CAPNP_OK)
-      emit_value_expr(out, &val);
-    else
-      fputs("nil", out);
-    fprintf(out, "}\n");
-  }
-  fprintf(out, "])\n");
 }
 
 static void emit_parameters(FILE *out, const capnp_ptr_t *node,
@@ -984,7 +1070,7 @@ static int pointer_value_bytes(const capnp_ptr_t *value, uint8_t **canon,
   uint16_t which;
   int rc;
   which = capnp_get_u16(value, 0, 0xffff);
-  if (which != TYPE_STRUCT && which != TYPE_LIST)
+  if (which != TYPE_STRUCT && which != TYPE_LIST && which != TYPE_ANY_POINTER)
     return 0;
   if (capnp_getp(value, 0, &child) != CAPNP_OK || child.kind == CAPNP_PK_NULL)
     return 0;
@@ -1032,6 +1118,183 @@ static int pointer_value_bytes(const capnp_ptr_t *value, uint8_t **canon,
   return 1;
 }
 
+/* Set when a constant, default or annotation value cannot be read.
+ * capnpc-c++ fails the whole run then, so the module is not kept. */
+static int value_failed;
+
+/* A schema Value as a Janet expression. A struct, list or AnyPointer
+ * value is the root of a message holding its canonical bytes. */
+static void emit_value(FILE *out, const capnp_ptr_t *value) {
+  const char *text;
+  size_t text_len;
+  switch (capnp_get_u16(value, 0, 0xffff)) {
+  case TYPE_VOID:
+    fputs("nil", out);
+    break;
+  case TYPE_BOOL:
+    fputs(capnp_get_bool(value, 16, 0) ? "true" : "false", out);
+    break;
+  case TYPE_INT8:
+    fprintf(out, "%d", (int)(int8_t)capnp_get_u8(value, 2, 0));
+    break;
+  case TYPE_UINT8:
+    fprintf(out, "%u", (unsigned)capnp_get_u8(value, 2, 0));
+    break;
+  case TYPE_INT16:
+    fprintf(out, "%d", (int)(int16_t)capnp_get_u16(value, 2, 0));
+    break;
+  case TYPE_UINT16:
+  case TYPE_ENUM:
+    fprintf(out, "%u", (unsigned)capnp_get_u16(value, 2, 0));
+    break;
+  case TYPE_INT32:
+    fprintf(out, "%d", (int)(int32_t)capnp_get_u32(value, 4, 0));
+    break;
+  case TYPE_UINT32:
+    fprintf(out, "%u", (unsigned)capnp_get_u32(value, 4, 0));
+    break;
+  case TYPE_INT64:
+    emit_i64(out, capnp_get_u64(value, 8, 0));
+    break;
+  case TYPE_UINT64:
+    emit_u64(out, capnp_get_u64(value, 8, 0));
+    break;
+  case TYPE_FLOAT32: {
+    uint32_t bits = capnp_get_u32(value, 4, 0);
+    float f32;
+    memcpy(&f32, &bits, sizeof(f32));
+    if (isnan(f32))
+      fputs("math/nan", out);
+    else if (isinf(f32))
+      fputs(f32 < 0 ? "(- math/inf)" : "math/inf", out);
+    else if (bits == UINT32_C(0x80000000))
+      fputs("-0.0", out);
+    else
+      fprintf(out, "%.17g", (double)f32);
+    break;
+  }
+  case TYPE_FLOAT64: {
+    uint64_t bits = capnp_get_u64(value, 8, 0);
+    double f64;
+    memcpy(&f64, &bits, sizeof(f64));
+    if (isnan(f64))
+      fputs("math/nan", out);
+    else if (isinf(f64))
+      fputs(f64 < 0 ? "(- math/inf)" : "math/inf", out);
+    else if (bits == UINT64_C(0x8000000000000000))
+      fputs("-0.0", out);
+    else
+      fprintf(out, "%.17g", f64);
+    break;
+  }
+  case TYPE_TEXT:
+    if (capnp_get_text(value, 0, &text, &text_len) != CAPNP_OK)
+      fputs("\"\"", out);
+    else
+      janet_quote(out, text, text_len);
+    break;
+  case TYPE_DATA: {
+    const uint8_t *data = NULL;
+    size_t n = 0;
+    if (capnp_get_data(value, 0, &data, &n) != CAPNP_OK || !data)
+      fputs("\"\"", out);
+    else
+      emit_hex_string(out, data, n);
+    break;
+  }
+  case TYPE_INTERFACE:
+    fputs("nil", out);
+    break;
+  case TYPE_STRUCT:
+  case TYPE_LIST:
+  case TYPE_ANY_POINTER: {
+    uint8_t *canon = NULL;
+    size_t clen = 0;
+    int rc = pointer_value_bytes(value, &canon, &clen);
+    if (rc > 0) {
+      fputs("(:root (capnp/message-from-buffer (buffer ", out);
+      emit_hex_string(out, canon, clen);
+      fputs(")))", out);
+    } else {
+      value_failed |= rc < 0;
+      fputs("nil", out);
+    }
+    free(canon);
+    break;
+  }
+  default:
+    value_failed = 1;
+    fputs("nil", out);
+    break;
+  }
+}
+
+/* `list` is a List(Annotation), as on a node, field, enumerant or
+ * method. */
+static void emit_annotation_list(FILE *out, const char *title,
+                                 const capnp_ptr_t *list) {
+  uint32_t i, n;
+  if (!list || list->kind != CAPNP_PK_LIST)
+    return;
+  n = capnp_list_len(list);
+  if (n == 0)
+    return;
+  fprintf(out, "(def %s @[\n", title);
+  for (i = 0; i < n; i++) {
+    capnp_ptr_t ann, val;
+    if (node_elem(list, i, &ann) != CAPNP_OK)
+      continue;
+    fprintf(out, "  {:id (int/u64 \"0x%016llx\") :value ",
+            (unsigned long long)capnp_get_u64(&ann, 0, 0));
+    if (capnp_getp(&ann, 0, &val) == CAPNP_OK && val.kind == CAPNP_PK_STRUCT)
+      emit_value(out, &val);
+    else
+      fputs("nil", out);
+    fprintf(out, "}\n");
+  }
+  fprintf(out, "])\n");
+}
+
+/* The annotations of a node: pointer 2 for every kind. */
+static void emit_node_annotations(FILE *out, const capnp_ptr_t *node,
+                                  const char *name) {
+  capnp_ptr_t anns;
+  char title[320];
+  if (capnp_getp(node, 2, &anns) != CAPNP_OK)
+    return;
+  snprintf(title, sizeof(title), "%s-annotations", name);
+  emit_annotation_list(out, title, &anns);
+}
+
+/* An annotation declaration: its id, value type and targets, which
+ * Node.annotation holds in bits 112 to 123 in this order. */
+static void emit_annotation_decl(FILE *out, const capnp_ptr_t *node) {
+  static const char *const targets[] = {
+      "file",  "const", "enum",      "enumerant", "struct", "field",
+      "union", "group", "interface", "method",    "param",  "annotation"};
+  capnp_ptr_t typ;
+  char name[256];
+  uint16_t tw = 0xffff;
+  unsigned i;
+  int sep = 0;
+  if (capnp_get_u16(node, 12, 0xffff) != NODE_ANNOTATION)
+    return;
+  type_short_name(get_text(node, 0), name, sizeof(name));
+  if (capnp_getp(node, 3, &typ) == CAPNP_OK && typ.kind == CAPNP_PK_STRUCT)
+    tw = capnp_get_u16(&typ, 0, 0xffff);
+  fprintf(out, "(def %s-annotation\n  {:id (int/u64 \"0x%016llx\") :type :%s",
+          name, (unsigned long long)capnp_get_u64(node, 0, 0), type_kw(tw));
+  if (tw == TYPE_STRUCT || tw == TYPE_ENUM || tw == TYPE_INTERFACE)
+    fprintf(out, " :type-id (int/u64 \"0x%016llx\")",
+            (unsigned long long)capnp_get_u64(&typ, 8, 0));
+  fputs("\n   :targets [", out);
+  for (i = 0; i < sizeof(targets) / sizeof(targets[0]); i++)
+    if (capnp_get_bool(node, 112 + i, 0))
+      fprintf(out, "%s:%s", sep++ ? " " : "", targets[i]);
+  fputs("]})\n", out);
+  emit_node_annotations(out, node, name);
+}
+
 /* 1 when a struct or list default was emitted, 0 when there is none, -1
  * on failure. The bytes are a framed canonical message whose root is the
  * default value. */
@@ -1041,9 +1304,12 @@ static int emit_pointer_default(FILE *out, const char *sname, const char *fname,
   uint8_t *canon = NULL;
   size_t clen = 0;
   int rc;
-  if (capnp_getp(field, 3, &value) != CAPNP_OK || value.kind != CAPNP_PK_STRUCT)
+  if (capnp_getp(field, 3, &value) != CAPNP_OK ||
+      value.kind != CAPNP_PK_STRUCT ||
+      capnp_get_u16(&value, 0, 0xffff) == TYPE_ANY_POINTER)
     return 0;
   rc = pointer_value_bytes(&value, &canon, &clen);
+  value_failed |= rc < 0;
   if (rc <= 0)
     return rc;
   fprintf(out, "(def %s-%s-default ", sname, fname);
@@ -1118,14 +1384,7 @@ static void emit_struct(FILE *out, const capnp_ptr_t *node,
   fprintf(out, "(def %s-data-words %u)\n", sname, (unsigned)dwords);
   fprintf(out, "(def %s-pointer-words %u)\n", sname, (unsigned)pwords);
   emit_parameters(out, node, sname);
-  {
-    capnp_ptr_t anns;
-    char title[320];
-    if (capnp_getp(node, 2, &anns) == CAPNP_OK) {
-      snprintf(title, sizeof(title), "%s-annotations", sname);
-      emit_annotation_list(out, title, &anns);
-    }
-  }
+  emit_node_annotations(out, node, sname);
 
   capnp_ptr_t fields;
   if (capnp_getp(node, 3, &fields) != CAPNP_OK || fields.kind != CAPNP_PK_LIST)
@@ -1200,7 +1459,7 @@ static void emit_struct(FILE *out, const capnp_ptr_t *node,
     capnp_ptr_t f, anns;
     char fname[128];
     char title[512];
-    if (capnp_list_getp(&fields, ai, &f) != CAPNP_OK)
+    if (node_elem(&fields, ai, &f) != CAPNP_OK)
       continue;
     if (capnp_getp(&f, 1, &anns) != CAPNP_OK || anns.kind != CAPNP_PK_LIST)
       continue;
@@ -1380,7 +1639,7 @@ static void emit_struct(FILE *out, const capnp_ptr_t *node,
     capnp_ptr_t f;
     char fname[128];
     char dflt[96];
-    if (capnp_list_getp(&fields, i, &f) != CAPNP_OK)
+    if (node_elem(&fields, i, &f) != CAPNP_OK)
       continue;
     janet_field_ident(get_text(&f, 0), fname, sizeof(fname));
     uint16_t fwhich = capnp_get_u16(&f, 8, 0xffff);
@@ -1532,8 +1791,6 @@ static void emit_const(FILE *out, const capnp_ptr_t *node) {
   capnp_ptr_t value;
   char name[256];
   uint16_t which;
-  const char *text;
-  size_t text_len;
   if (capnp_get_u16(node, 12, 0xffff) != NODE_CONST)
     return;
   type_short_name(get_text(node, 0), name, sizeof(name));
@@ -1544,103 +1801,9 @@ static void emit_const(FILE *out, const capnp_ptr_t *node) {
   if (which == TYPE_INTERFACE || which == TYPE_ANY_POINTER)
     return;
   fprintf(out, "(def %s ", name);
-  switch (which) {
-  case TYPE_VOID:
-    fputs("nil", out);
-    break;
-  case TYPE_BOOL:
-    fputs(capnp_get_bool(&value, 16, 0) ? "true" : "false", out);
-    break;
-  case TYPE_INT8:
-    fprintf(out, "%d", (int)(int8_t)capnp_get_u8(&value, 2, 0));
-    break;
-  case TYPE_UINT8:
-    fprintf(out, "%u", (unsigned)capnp_get_u8(&value, 2, 0));
-    break;
-  case TYPE_INT16:
-    fprintf(out, "%d", (int)(int16_t)capnp_get_u16(&value, 2, 0));
-    break;
-  case TYPE_UINT16:
-  case TYPE_ENUM:
-    fprintf(out, "%u", (unsigned)capnp_get_u16(&value, 2, 0));
-    break;
-  case TYPE_INT32:
-    fprintf(out, "%d", (int)(int32_t)capnp_get_u32(&value, 4, 0));
-    break;
-  case TYPE_UINT32:
-    fprintf(out, "%u", (unsigned)capnp_get_u32(&value, 4, 0));
-    break;
-  case TYPE_INT64:
-    emit_i64(out, capnp_get_u64(&value, 8, 0));
-    break;
-  case TYPE_UINT64:
-    emit_u64(out, capnp_get_u64(&value, 8, 0));
-    break;
-  case TYPE_FLOAT32: {
-    uint32_t bits = capnp_get_u32(&value, 4, 0);
-    float f32;
-    memcpy(&f32, &bits, sizeof(f32));
-    if (isnan(f32))
-      fputs("math/nan", out);
-    else if (isinf(f32))
-      fputs(f32 < 0 ? "(- math/inf)" : "math/inf", out);
-    else if (bits == UINT32_C(0x80000000))
-      fputs("-0.0", out);
-    else
-      fprintf(out, "%.9g", (double)f32);
-    break;
-  }
-  case TYPE_FLOAT64: {
-    uint64_t bits = capnp_get_u64(&value, 8, 0);
-    double f64;
-    memcpy(&f64, &bits, sizeof(f64));
-    if (isnan(f64))
-      fputs("math/nan", out);
-    else if (isinf(f64))
-      fputs(f64 < 0 ? "(- math/inf)" : "math/inf", out);
-    else if (bits == UINT64_C(0x8000000000000000))
-      fputs("-0.0", out);
-    else
-      fprintf(out, "%.17g", f64);
-    break;
-  }
-  case TYPE_TEXT:
-    if (capnp_get_text(&value, 0, &text, &text_len) != CAPNP_OK)
-      fputs("\"\"", out);
-    else
-      janet_quote(out, text, text_len);
-    break;
-  case TYPE_DATA: {
-    const uint8_t *data = NULL;
-    size_t n = 0;
-    if (capnp_get_data(&value, 0, &data, &n) != CAPNP_OK || !data)
-      fputs("\"\"", out);
-    else
-      janet_quote(out, (const char *)data, n);
-    break;
-  }
-  case TYPE_STRUCT:
-  case TYPE_LIST: {
-    uint8_t *canon = NULL;
-    size_t clen = 0;
-    int rc = pointer_value_bytes(&value, &canon, &clen);
-    if (rc > 0) {
-      fputs("(:root (capnp/message-from-buffer (buffer ", out);
-      emit_hex_string(out, canon, clen);
-      fputs(")))", out);
-    } else if (rc == 0) {
-      fputs("nil", out);
-    } else {
-      fputs("(error \"unreadable Cap'n Proto pointer constant\")", out);
-    }
-    free(canon);
-    break;
-  }
-  default:
-    fputs("(error \"unsupported Cap'n Proto pointer constant\")", out);
-    break;
-  }
+  emit_value(out, &value);
   fputs(")\n", out);
+  emit_node_annotations(out, node, name);
 }
 
 static void emit_enum(FILE *out, const capnp_ptr_t *node) {
@@ -1667,6 +1830,18 @@ static void emit_enum(FILE *out, const capnp_ptr_t *node) {
     fprintf(out, "\n    :%s %u", en, (unsigned)i);
   }
   fprintf(out, "})\n");
+  emit_node_annotations(out, node, ename);
+  /* Enumerant.annotations is pointer 1. */
+  for (uint32_t i = 0; i < n; i++) {
+    capnp_ptr_t e, anns;
+    char en[128], title[512];
+    if (node_elem(&enumerants, i, &e) != CAPNP_OK ||
+        capnp_getp(&e, 1, &anns) != CAPNP_OK)
+      continue;
+    janet_ident(get_text(&e, 0), en, sizeof(en));
+    snprintf(title, sizeof(title), "%s-%s-annotations", ename, en);
+    emit_annotation_list(out, title, &anns);
+  }
 }
 
 static int write_module(const char *filename, const capnp_ptr_t *nodes,
@@ -1694,14 +1869,17 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
    * including method parameter structs whose scopeId is 0. */
   capnp_ptr_t file_node;
   const char *file_name = NULL;
+  const char *failed_at = filename;
+  int dispatch_helper_done = 0;
   size_t file_name_len = 0;
   if (node_by_id(nodes, file_id, &file_node)) {
     file_name = get_text(&file_node, 0);
     file_name_len = strlen(file_name);
+    emit_node_annotations(out, &file_node, "file");
   }
 
   uint32_t nn = capnp_list_len(nodes);
-  for (uint32_t i = 0; i < nn; i++) {
+  for (uint32_t i = 0; i < nn && !value_failed; i++) {
     capnp_ptr_t node;
     const char *display;
     if (capnp_list_getp(nodes, i, &node) != CAPNP_OK)
@@ -1718,12 +1896,21 @@ static int write_module(const char *filename, const capnp_ptr_t *nodes,
     else if (which == NODE_ENUM)
       emit_enum(out, &node);
     else if (which == NODE_IFACE)
-      emit_interface(out, &node, nodes);
+      emit_interface(out, &node, nodes, &dispatch_helper_done);
     else if (which == NODE_CONST)
       emit_const(out, &node);
+    else if (which == NODE_ANNOTATION)
+      emit_annotation_decl(out, &node);
+    failed_at = display;
   }
 
   fclose(out);
+  if (value_failed) {
+    fprintf(stderr, "capnpc-janet: %s: a constant, default or annotation "
+                    "value cannot be read\n", failed_at);
+    remove(outpath);
+    return -1;
+  }
 
   /* Plugin protocol: print absolute or relative path of generated file */
   {

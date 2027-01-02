@@ -203,6 +203,53 @@ if grep -q Alpha-data "$TMP/multi/two.janet"; then
   exit 1
 fi
 
+# A value nested past the request nesting limit fails the whole run, as
+# in capnpc-c++. capnpc-c++ 1.6.1 reads each node from a SchemaLoader
+# copy, where a struct list element costs no level. With a chain of N
+# structs, capnpc-c++ 1.6.1 generates code up to the N below and fails
+# 1 above it (capnp compile -ocapnpc-c++ on the same schemas).
+mkdir "$TMP/deep"
+deep_schema() {
+  python3 - "$1" "$2" >"$TMP/deep/deep.capnp" <<'PY'
+import sys
+loc, n = sys.argv[1], int(sys.argv[2])
+v = "(c = .k%d)" % (n - 1)
+s = ["@0xd1c3a2b4e5f60802;", "struct N { c @0 :N; n @1 :Int32; }",
+     "annotation an(*) :N;", "const k0 :N = (n = 1);"]
+s += ["const k%d :N = (c = .k%d);" % (i, i - 1) for i in range(1, n)]
+s.append({
+    "const": "const x :N = %s;",
+    "default": "struct H { d @0 :N = %s; }",
+    "struct-annotation": "struct H $an(%s) { f @0 :Int32; }",
+    "field-annotation": "struct H { f @0 :Int32 $an(%s); }",
+    "enumerant-annotation": "enum E { a @0 $an(%s); }",
+    "method-annotation": "interface I { m @0 () -> () $an(%s); }",
+    "file-annotation": "$an(%s);",
+}[loc] % v)
+print("\n".join(s))
+PY
+}
+for row in const:59 default:58 struct-annotation:58 field-annotation:57 \
+           enumerant-annotation:57 method-annotation:57 file-annotation:58; do
+  loc=${row%%:*} last=${row##*:}
+  deep_schema "$loc" "$last"
+  rm -f "$TMP/deep/deep.janet"
+  (cd "$TMP/deep" && capnp compile "-o$PLUGIN" deep.capnp >/dev/null)
+  if grep -Eq ':value nil|^\(def [^ ]+ nil\)|\(error ' "$TMP/deep/deep.janet"; then
+    echo "FAIL: $loc at $last levels lost a value" >&2
+    exit 1
+  fi
+  deep_schema "$loc" $((last + 1))
+  rm -f "$TMP/deep/deep.janet"
+  if (cd "$TMP/deep" && capnp compile "-o$PLUGIN" deep.capnp >/dev/null 2>&1); then
+    echo "FAIL: $loc at $((last + 1)) levels did not fail" >&2
+    exit 1
+  fi
+  test ! -e "$TMP/deep/deep.janet"
+done
+grep -q '(def H-d-default ' < <(deep_schema default 58 && cd "$TMP/deep" &&
+  capnp compile "-o$PLUGIN" deep.capnp >/dev/null && cat deep.janet)
+
 MODULE=${CAPNP_JANET_MODULE:-$BUILD/capnp.so}
 if command -v janet >/dev/null 2>&1 && [[ -f "$MODULE" ]]; then
   cp "$MODULE" "$TMP/capnp.so"
@@ -225,6 +272,7 @@ if command -v janet >/dev/null 2>&1 && [[ -f "$MODULE" ]]; then
   fi
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_builder_smoke.janet"
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_consts.janet"
+  "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_annotations.janet"
   "${RUNTIME_ENV[@]}" janet "$ROOT/test/generated_iface.janet"
   cp "$ROOT/examples/note.capnp" "$ROOT/examples/item.capnp" "$TMP/"
   capnp compile "-o$PLUGIN" note.capnp item.capnp

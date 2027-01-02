@@ -71,7 +71,10 @@ struct capnp_rpc_conn;
  * fill that body. Return 0 to answer, non-zero for an exception.
  * Capabilities the caller put in the params are released as rpc.c++
  * releases them: after a Return with no capability in it, after an
- * exception, and otherwise when the caller finishes the call. */
+ * exception, and otherwise when the caller finishes the call.
+ * The vat keeps state for the call on the stack of capnp_rpc_handle, so
+ * the callback must return normally and must not longjmp out of
+ * capnp_rpc_handle or capnp_rpc_recv_fd. */
 typedef int (*capnp_rpc_dispatch_fn)(void *server, uint64_t interface_id,
                                      uint16_t method_id,
                                      const capnp_ptr_t *params,
@@ -274,6 +277,25 @@ CAPNP_JANET_EXPORT int capnp_rpc_handle(capnp_rpc_conn_t *c, const uint8_t *data
  * the first call that abort waits for the next call here, which sends
  * it and returns CAPNP_ERR_KIND. capnp_rpc_recv_fd calls this itself. */
 CAPNP_JANET_EXPORT int capnp_rpc_idle(capnp_rpc_conn_t *c);
+
+/* RpcSystem::setFlowLimit. Each call counts the words of its Call
+ * message until the call returns. When the count exceeds `words` as a
+ * message is about to be read, reading stops, a Finish included, until
+ * a call returns or the limit changes and the count is below `words`.
+ * As in rpc.c++, a call this vat answers at once still counts at the
+ * next read and returns right after it. A call with
+ * sendResultsTo.yourself counts until its results are taken or it is
+ * finished, and one with onlyPromisePipeline until it is finished;
+ * a Finish that asks for the cancellation workaround keeps it counted
+ * until the next idle report. SIZE_MAX, the default, is no limit. */
+CAPNP_JANET_EXPORT int capnp_rpc_set_flow_limit(capnp_rpc_conn_t *c, size_t words);
+/* The check rpc.c++ makes before reading each message. CAPNP_OK when
+ * the next message may be read, CAPNP_ERR_FLOW when the flow limit
+ * holds it back. While held back the vat is idle, so this runs
+ * capnp_rpc_idle and returns its error, if any. capnp_rpc_recv_fd calls
+ * this first; a caller feeding capnp_rpc_handle calls it before each
+ * frame. */
+CAPNP_JANET_EXPORT int capnp_rpc_flow_check(capnp_rpc_conn_t *c);
 
 /* --- client side -------------------------------------------------- */
 

@@ -466,42 +466,66 @@ static inline uint32_t arg_uint(const Janet *argv, int32_t n) {
   return janet_getuinteger(argv, n);
 }
 
+/* An integer default for a field narrower than 32 bits. */
+static int32_t get_narrow_default(const Janet *argv, int32_t n, int32_t lo,
+                                  int32_t hi, const char *where) {
+  if (!janet_checktype(argv[n], JANET_NUMBER))
+    return janet_getinteger(argv, n);
+  if (!janet_checkint(argv[n]) || janet_unwrap_integer(argv[n]) < lo ||
+      janet_unwrap_integer(argv[n]) > hi)
+    janet_panicf("%s: default out of range, got %v", where, argv[n]);
+  return janet_unwrap_integer(argv[n]);
+}
+
 /* Field readers shared by the struct getters and the struct-list field
  * getters. argv[n] is the offset and argv[n + 1] the optional default. */
 static Janet field_get_u8(const capnp_ptr_t *s, int32_t argc,
-                          const Janet *argv, int32_t n) {
+                          const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  uint8_t dflt = argc > n + 1 ? (uint8_t)janet_getinteger(argv, n + 1) : 0;
+  uint8_t dflt =
+      argc > n + 1 ? (uint8_t)get_narrow_default(argv, n + 1, 0, UINT8_MAX,
+                                                 where)
+                   : 0;
   uint8_t raw = capnp_get_u8(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
 static Janet field_get_i8(const capnp_ptr_t *s, int32_t argc,
-                          const Janet *argv, int32_t n) {
+                          const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  int8_t dflt = argc > n + 1 ? (int8_t)janet_getinteger(argv, n + 1) : 0;
+  int8_t dflt =
+      argc > n + 1 ? (int8_t)get_narrow_default(argv, n + 1, INT8_MIN,
+                                                INT8_MAX, where)
+                   : 0;
   uint8_t raw = capnp_get_u8(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int8_t)(raw ^ (uint8_t)dflt));
 }
 
 static Janet field_get_u16(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  uint16_t dflt = argc > n + 1 ? (uint16_t)janet_getinteger(argv, n + 1) : 0;
+  uint16_t dflt =
+      argc > n + 1 ? (uint16_t)get_narrow_default(argv, n + 1, 0, UINT16_MAX,
+                                                  where)
+                   : 0;
   uint16_t raw = capnp_get_u16(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(raw ^ dflt));
 }
 
 static Janet field_get_i16(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
   int32_t off = arg_int(argv, n);
-  int16_t dflt = argc > n + 1 ? (int16_t)janet_getinteger(argv, n + 1) : 0;
+  int16_t dflt =
+      argc > n + 1 ? (int16_t)get_narrow_default(argv, n + 1, INT16_MIN,
+                                                 INT16_MAX, where)
+                   : 0;
   uint16_t raw = capnp_get_u16(s, (uint32_t)off, 0);
   return janet_wrap_number((double)(int16_t)(raw ^ (uint16_t)dflt));
 }
 
 static Janet field_get_u32(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   uint32_t dflt = argc > n + 1 ? janet_getuinteger(argv, n + 1) : 0;
   uint32_t raw = capnp_get_u32(s, (uint32_t)off, 0);
@@ -509,7 +533,8 @@ static Janet field_get_u32(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_i32(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   int32_t dflt = argc > n + 1 ? janet_getinteger(argv, n + 1) : 0;
   uint32_t raw = capnp_get_u32(s, (uint32_t)off, 0);
@@ -529,7 +554,8 @@ static Janet wrap_i64_lossless(int64_t value) {
 }
 
 static Janet field_get_u64(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   uint64_t dflt = argc > n + 1 ? janet_getuinteger64(argv, n + 1) : 0;
   uint64_t raw = capnp_get_u64(s, (uint32_t)off, 0);
@@ -537,7 +563,8 @@ static Janet field_get_u64(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_i64(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   int64_t dflt = argc > n + 1 ? janet_getinteger64(argv, n + 1) : 0;
   uint64_t bits = capnp_get_u64(s, (uint32_t)off, 0) ^ (uint64_t)dflt;
@@ -547,7 +574,8 @@ static Janet field_get_i64(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_f32(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   float dflt = argc > n + 1 ? (float)janet_getnumber(argv, n + 1) : 0.0f;
   uint32_t dflt_bits;
@@ -560,7 +588,8 @@ static Janet field_get_f32(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_f64(const capnp_ptr_t *s, int32_t argc,
-                           const Janet *argv, int32_t n) {
+                           const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t off = arg_int(argv, n);
   double dflt = argc > n + 1 ? janet_getnumber(argv, n + 1) : 0.0;
   uint64_t dflt_bits;
@@ -573,7 +602,8 @@ static Janet field_get_f64(const capnp_ptr_t *s, int32_t argc,
 }
 
 static Janet field_get_bool(const capnp_ptr_t *s, int32_t argc,
-                            const Janet *argv, int32_t n) {
+                            const Janet *argv, int32_t n, const char *where) {
+  (void)where;
   int32_t bit = arg_int(argv, n);
   int dflt = argc > n + 1 ? janet_getboolean(argv, n + 1) : 0;
   return janet_wrap_boolean(capnp_get_bool(s, (uint32_t)bit, 0) != dflt);
@@ -606,12 +636,13 @@ static void list_field_elem(int32_t argc, Janet *argv, const char *where,
     capnp_ptr_wrap *p;                                                         \
     janet_arity(argc, 2, 3);                                                   \
     p = get_ptr(argv, 0);                                                      \
-    return field_get_##name(&p->ptr, argc, argv, 1);                           \
+    return field_get_##name(&p->ptr, argc, argv, 1, "capnp/get-" #name);       \
   }                                                                            \
   static Janet cfun_list_get_field_##name(int32_t argc, Janet *argv) {         \
     capnp_ptr_t elem;                                                          \
     list_field_elem(argc, argv, "capnp/list-get-field-" #name, &elem);         \
-    return field_get_##name(&elem, argc, argv, 2);                             \
+    return field_get_##name(&elem, argc, argv, 2,                              \
+                            "capnp/list-get-field-" #name);                    \
   }
 
 DEFINE_FIELD_GETTER(u8)
@@ -956,6 +987,8 @@ static Janet cfun_list_get_text(int32_t argc, Janet *argv) {
   size_t n = 0;
   if (capnp_list_get_text(&p->ptr, (uint32_t)idx, &s, &n) != CAPNP_OK)
     janet_panicf("capnp/list-get-text: error");
+  if (n > INT32_MAX)
+    janet_panic("capnp/list-get-text: value exceeds Janet's string limit");
   return janet_stringv((const uint8_t *)s, (int32_t)n);
 }
 
@@ -978,6 +1011,20 @@ static uint16_t get_word_count(const Janet *argv, int32_t n,
   if (value < 0 || value > UINT16_MAX)
     janet_panicf("%s: word count out of range", where);
   return (uint16_t)value;
+}
+
+static uint16_t get_u16_arg(const Janet *argv, int32_t n, const char *where,
+                            const char *what) {
+  if (!janet_checkuint16(argv[n]))
+    janet_panicf("%s: %s out of range, got %v", where, what, argv[n]);
+  return (uint16_t)janet_unwrap_number(argv[n]);
+}
+
+static uint32_t get_u32_arg(const Janet *argv, int32_t n, const char *where,
+                            const char *what) {
+  if (!janet_checkuint(argv[n]))
+    janet_panicf("%s: %s out of range, got %v", where, what, argv[n]);
+  return (uint32_t)janet_unwrap_number(argv[n]);
 }
 
 static void require_data_range(const capnp_builder_ptr_wrap *p,
@@ -1851,12 +1898,16 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
     janet_panic("capnp/build-message: bad dwords/pwords");
   JanetView fields = janet_getindexed(argv, 2);
 
-  capnp_builder_t b;
-  capnp_builder_init(&b);
+  /* A Janet abstract, so a panic below leaves the builder to the GC. */
+  capnp_builder_wrap *w =
+      janet_abstract(&builder_type, sizeof(capnp_builder_wrap));
+  memset(w, 0, sizeof(*w));
+  capnp_builder_t *b = &w->builder;
+  capnp_builder_init(b);
   capnp_bptr_t root, body;
-  if (capnp_builder_root(&b, &root) ||
+  if (capnp_builder_root(b, &root) ||
       capnp_builder_struct(&root, (uint16_t)dwords, (uint16_t)pwords, &body)) {
-    capnp_builder_free(&b);
+    capnp_builder_free(b);
     janet_panic("capnp/build-message: struct alloc failed");
   }
 
@@ -1872,17 +1923,20 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
     const uint8_t *kind = janet_unwrap_keyword(tup[0]);
     if (!janet_checktype(tup[1], JANET_NUMBER))
       janet_panic("capnp/build-message: field offset must be number");
-    int32_t off = janet_unwrap_integer(tup[1]);
+    if (!janet_checkint(tup[1]))
+      janet_panicf("capnp/build-message: field offset out of range, got %v",
+                   tup[1]);
+    int32_t off = (int32_t)janet_unwrap_number(tup[1]);
     if (off < 0)
       janet_panic("capnp/build-message: negative offset");
 
     if (strcmp((const char *)kind, "u16") == 0) {
-      int32_t v = janet_unwrap_integer(tup[2]);
-      if (capnp_builder_set_u16(&body, (uint32_t)off, (uint16_t)v))
+      uint16_t v = get_u16_arg(tup, 2, "capnp/build-message", "u16 value");
+      if (capnp_builder_set_u16(&body, (uint32_t)off, v))
         janet_panic("capnp/build-message: set-u16 failed");
     } else if (strcmp((const char *)kind, "u32") == 0) {
-      int32_t v = janet_unwrap_integer(tup[2]);
-      if (capnp_builder_set_u32(&body, (uint32_t)off, (uint32_t)v))
+      uint32_t v = get_u32_arg(tup, 2, "capnp/build-message", "u32 value");
+      if (capnp_builder_set_u32(&body, (uint32_t)off, v))
         janet_panic("capnp/build-message: set-u32 failed");
     } else if (strcmp((const char *)kind, "u64") == 0) {
       uint64_t v = janet_getuinteger64(&tup[2], 0);
@@ -1907,6 +1961,9 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
       int32_t slen = (int32_t)janet_string_length(s);
       if (off > UINT16_MAX)
         janet_panic("capnp/build-message: pointer index out of range");
+      if (off >= pwords)
+        janet_panic(
+            "capnp/build-message: pointer index exceeds the struct section");
       if (capnp_builder_set_text(&body, (uint16_t)dwords,
                                  (uint16_t)off, (const char *)s,
                                  (size_t)slen))
@@ -1918,11 +1975,11 @@ static Janet cfun_build_message(int32_t argc, Janet *argv) {
 
   uint8_t *flat = NULL;
   size_t flat_len = 0;
-  if (capnp_builder_serialize(&b, &flat, &flat_len)) {
-    capnp_builder_free(&b);
+  if (capnp_builder_serialize(b, &flat, &flat_len)) {
+    capnp_builder_free(b);
     janet_panic("capnp/build-message: serialize failed");
   }
-  capnp_builder_free(&b);
+  capnp_builder_free(b);
   JanetBuffer *out = janet_buffer((int32_t)flat_len);
   janet_buffer_push_bytes(out, flat, (int32_t)flat_len);
   free(flat);
@@ -2448,11 +2505,11 @@ static Janet cfun_rpc_call(int32_t argc, Janet *argv) {
   rpc_fill fill;
   janet_arity(argc, 6, 7);
   memset(&fill, 0, sizeof(fill));
-  cap = (uint32_t)janet_getinteger(argv, 1);
+  cap = get_u32_arg(argv, 1, "capnp/rpc-call", "capability id");
   iface = janet_getuinteger64(argv, 2);
-  method = (uint16_t)janet_getinteger(argv, 3);
-  dwords = (uint16_t)janet_getinteger(argv, 4);
-  pwords = (uint16_t)janet_getinteger(argv, 5);
+  method = get_u16_arg(argv, 3, "capnp/rpc-call", "method id");
+  dwords = get_word_count(argv, 4, "capnp/rpc-call");
+  pwords = get_word_count(argv, 5, "capnp/rpc-call");
   fill.fill = argc == 7 ? argv[6] : janet_wrap_nil();
   fill.dwords = dwords;
   fill.pwords = pwords;
@@ -2471,14 +2528,16 @@ static Janet cfun_rpc_answered(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   janet_fixarity(argc, 2);
   return janet_wrap_boolean(
-      capnp_rpc_is_answered(&w->conn, (uint32_t)janet_getinteger(argv, 1)));
+      capnp_rpc_is_answered(&w->conn, get_u32_arg(argv, 1, "capnp/rpc-answered?",
+                                                   "question id")));
 }
 
 static Janet cfun_rpc_failed(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   janet_fixarity(argc, 2);
   return janet_wrap_boolean(
-      capnp_rpc_is_failed(&w->conn, (uint32_t)janet_getinteger(argv, 1)));
+      capnp_rpc_is_failed(&w->conn, get_u32_arg(argv, 1, "capnp/rpc-failed?",
+                                                 "question id")));
 }
 
 static Janet cfun_rpc_answer(int32_t argc, Janet *argv) {
@@ -2486,11 +2545,13 @@ static Janet cfun_rpc_answer(int32_t argc, Janet *argv) {
   capnp_msg_wrap *msg;
   capnp_ptr_t content;
   Janet msg_abs;
+  uint32_t qid;
   janet_fixarity(argc, 2);
+  qid = get_u32_arg(argv, 1, "capnp/rpc-answer", "question id");
   msg = janet_abstract(&msg_type, sizeof(*msg));
   memset(msg, 0, sizeof(*msg));
-  if (capnp_rpc_answer_content(&w->conn, (uint32_t)janet_getinteger(argv, 1),
-                               &msg->msg, &content) != CAPNP_OK)
+  if (capnp_rpc_answer_content(&w->conn, qid, &msg->msg, &content) !=
+      CAPNP_OK)
     janet_panic("capnp/rpc-answer: no results");
   msg_abs = janet_wrap_abstract(msg);
   return make_ptr(msg_abs, &content);
@@ -2499,7 +2560,8 @@ static Janet cfun_rpc_answer(int32_t argc, Janet *argv) {
 static Janet cfun_rpc_finish(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   janet_fixarity(argc, 2);
-  if (capnp_rpc_send_finish(&w->conn, (uint32_t)janet_getinteger(argv, 1)) != 0)
+  if (capnp_rpc_send_finish(&w->conn, get_u32_arg(argv, 1, "capnp/rpc-finish",
+                                                   "question id")) != 0)
     janet_panic("capnp/rpc-finish: send failed");
   return janet_wrap_nil();
 }
@@ -2958,7 +3020,7 @@ static Janet cfun_rpc_listen_tcp(int32_t argc, Janet *argv) {
   rpc_listen_wrap *w;
   janet_fixarity(argc, 2);
   host = janet_getcstring(argv, 0);
-  port = (uint16_t)janet_getinteger(argv, 1);
+  port = get_u16_arg(argv, 1, "capnp/rpc-listen-tcp", "port");
   if (capnp_listen_tcp(host, port, &fd, &bound) != CAPNP_OK)
     janet_panic("capnp/rpc-listen-tcp: bind failed");
   w = janet_abstract(&listen_type, sizeof(*w));
@@ -3013,9 +3075,12 @@ static Janet dial_conn(int fd) {
 
 static Janet cfun_rpc_dial_tcp(int32_t argc, Janet *argv) {
   int fd = -1;
+  const char *host;
+  uint16_t port;
   janet_fixarity(argc, 2);
-  if (capnp_dial_tcp(janet_getcstring(argv, 0),
-                     (uint16_t)janet_getinteger(argv, 1), &fd) != CAPNP_OK)
+  host = janet_getcstring(argv, 0);
+  port = get_u16_arg(argv, 1, "capnp/rpc-dial-tcp", "port");
+  if (capnp_dial_tcp(host, port, &fd) != CAPNP_OK)
     janet_panic("capnp/rpc-dial-tcp: connect failed");
   return dial_conn(fd);
 }
@@ -3035,6 +3100,10 @@ static Janet cfun_rpc_recv(int32_t argc, Janet *argv) {
   if (w->fd < 0)
     janet_panic("capnp/rpc-recv: connection has no socket");
   bad = capnp_rpc_recv_fd(&w->conn, w->fd);
+  if (bad == CAPNP_ERR_FLOW) {
+    raise_pending(w);
+    janet_panic("capnp/rpc-recv: unanswered calls exceed the flow limit");
+  }
   if (bad == CAPNP_ERR_FRAMING || bad == CAPNP_ERR_BOUNDS ||
       bad == CAPNP_ERR_IO || bad == CAPNP_ERR_ALLOC)
     janet_panic("capnp/rpc-recv: short frame");
@@ -3046,11 +3115,20 @@ static Janet cfun_rpc_recv(int32_t argc, Janet *argv) {
   return janet_wrap_nil();
 }
 
+static Janet cfun_rpc_set_flow_limit(int32_t argc, Janet *argv) {
+  rpc_conn_wrap *w = get_rpc(argv, 0);
+  janet_fixarity(argc, 2);
+  if (capnp_rpc_set_flow_limit(&w->conn, janet_getsize(argv, 1)) != CAPNP_OK)
+    janet_panic("capnp/rpc-set-flow-limit: out of memory");
+  return janet_wrap_nil();
+}
+
 static Janet cfun_rpc_answer_cap(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   int id;
   janet_fixarity(argc, 2);
-  id = capnp_rpc_answer_cap_id(&w->conn, (uint32_t)janet_getinteger(argv, 1));
+  id = capnp_rpc_answer_cap_id(
+      &w->conn, get_u32_arg(argv, 1, "capnp/rpc-answer-cap", "question id"));
   if (id < 0)
     janet_panic("capnp/rpc-answer-cap: no capability");
   return janet_wrap_number((double)id);
@@ -3076,19 +3154,23 @@ static Janet cfun_rpc_stream_send(int32_t argc, Janet *argv) {
   rpc_conn_wrap *w = get_rpc(argv, 0);
   rpc_stream_wrap *s = janet_getabstract(argv, 1, &stream_type);
   rpc_fill fill;
+  uint32_t cap;
+  uint64_t iface;
+  uint16_t method;
   int rc;
   janet_arity(argc, 7, 8);
   memset(&fill, 0, sizeof(fill));
-  fill.dwords = (uint16_t)janet_getinteger(argv, 5);
-  fill.pwords = (uint16_t)janet_getinteger(argv, 6);
+  cap = get_u32_arg(argv, 2, "capnp/rpc-stream-send", "capability id");
+  iface = janet_getuinteger64(argv, 3);
+  method = get_u16_arg(argv, 4, "capnp/rpc-stream-send", "method id");
+  fill.dwords = get_word_count(argv, 5, "capnp/rpc-stream-send");
+  fill.pwords = get_word_count(argv, 6, "capnp/rpc-stream-send");
   fill.fill = argc == 8 ? argv[7] : janet_wrap_nil();
   if (argc == 8)
     require_fill(argv[7]);
-  rc = capnp_rpc_stream_send(&w->conn, &s->stream,
-                             (uint32_t)janet_getinteger(argv, 2),
-                             janet_getuinteger64(argv, 3),
-                             (uint16_t)janet_getinteger(argv, 4), fill.dwords,
-                             fill.pwords, argc == 8 ? rpc_fill_cb : NULL,
+  rc = capnp_rpc_stream_send(&w->conn, &s->stream, cap, iface, method,
+                             fill.dwords, fill.pwords,
+                             argc == 8 ? rpc_fill_cb : NULL,
                              argc == 8 ? &fill : NULL);
   raise_fill(&fill);
   if (rc)
@@ -3503,7 +3585,12 @@ static const JanetReg capnp_cfuns[] = {
     {"rpc-dial-tcp", cfun_rpc_dial_tcp, "(capnp/rpc-dial-tcp host port)"},
     {"rpc-dial-unix", cfun_rpc_dial_unix, "(capnp/rpc-dial-unix path)"},
     {"rpc-recv", cfun_rpc_recv,
-     "(capnp/rpc-recv conn)\n\nRead one frame from the socket and handle it."},
+     "(capnp/rpc-recv conn)\n\nRead one frame from the socket and handle it. "
+     "Panics without reading while unanswered calls exceed the flow limit."},
+    {"rpc-set-flow-limit", cfun_rpc_set_flow_limit,
+     "(capnp/rpc-set-flow-limit conn words)\n\n"
+     "Stop reading while calls not yet returned hold more than words "
+     "words of Call messages, as RpcSystem::setFlowLimit does."},
     {"rpc-answer-cap", cfun_rpc_answer_cap,
      "(capnp/rpc-answer-cap conn question-id)"},
     {"rpc-stream", cfun_rpc_stream,

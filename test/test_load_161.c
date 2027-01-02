@@ -2,7 +2,8 @@
  * over all of its nodes does. load-161.tsv comes from
  * scripts/gen-load-161.sh: "ok", or "err" with the exception description
  * that capnp_dyn_init_ex must write. load-161-gaps.tsv lists the open
- * differences with this library's present result, so a gap that closes
+ * differences with this library's present result, "ok" when it loads the
+ * request, so a gap that closes
  * or changes fails here until its line is removed. */
 #include <capnp-janet/capnp_dyn.h>
 
@@ -48,11 +49,13 @@ static int check_gap(const char *file, int g, const uint8_t *b, size_t n) {
   capnp_dyn_t *d = NULL;
   int rc = capnp_dyn_init_ex(&d, b, n, err, sizeof err);
   capnp_dyn_free(d);
-  if (rc != CAPNP_ERR_SCHEMA || strcmp(err, gaps[g][1]) != 0) {
+  if (strcmp(gaps[g][1], "ok") == 0 ? rc != CAPNP_OK || err[0]
+                                     : rc != CAPNP_ERR_SCHEMA ||
+                                           strcmp(err, gaps[g][1]) != 0) {
     fprintf(stderr, "FAIL %s: gap changed, rc %d: %s\n", file, rc, err);
     return 1;
   }
-  printf("gap %s: %s\n", file, err);
+  printf("gap %s: %s\n", file, gaps[g][1]);
   return 0;
 }
 

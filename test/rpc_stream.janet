@@ -1,7 +1,28 @@
 # Stream three add calls at the capnp-C++ Adder, then echo 70000 bytes.
+# With `flow <words>`, serve add for interop/rpc_peer_client flow with
+# that flow limit instead, and report whether reading stopped.
 (import capnp)
 
 (unless (get (dyn :args) 1)
+  (os/exit 0))
+
+(when (= "flow" ((dyn :args) 1))
+  (def [listener port] (capnp/rpc-listen-tcp "127.0.0.1" 0))
+  (print port)
+  (file/flush stdout)
+  (def conn (capnp/rpc-accept listener))
+  (capnp/rpc-set-flow-limit conn (scan-number ((dyn :args) 2)))
+  (capnp/rpc-serve conn
+                   (fn [iface method params results]
+                     (capnp/set-u64 (capnp/alloc-struct results 1 0) 0
+                                    (+ (capnp/get-u64 params 0 0)
+                                       (capnp/get-u64 params 8 0)))))
+  (forever
+    (def [ok err] (protect (capnp/rpc-recv conn)))
+    (unless ok
+      (print (if (string/find "flow limit" err) "janet host: blocked"
+               "janet host: closed"))
+      (break)))
   (os/exit 0))
 (def port (scan-number ((dyn :args) 1)))
 (def adder (int/u64 "0xea01e10cbc414411"))

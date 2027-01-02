@@ -925,6 +925,8 @@ struct pad_fr {
 struct pad_boost {
   uint16_t which;
   int depth;
+  /* Nonzero gives a Value the depth of a Type or a Brand. */
+  int values;
 };
 
 struct pad_stk {
@@ -933,6 +935,7 @@ struct pad_stk {
   int cap;
   int max;
   int heap;
+  int saw_cap;
 };
 
 static int copy_on(const capnp_message_t *m) {
@@ -1024,7 +1027,7 @@ static void pads_add(capnp_message_t *m, uint64_t n) {
     return;
   m->traversal_left += n;
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_push(capnp_message_t *m, struct pad_stk *st, uint32_t seg,
         uint32_t word, uint32_t left, uint32_t tag, int depth, int mode,
         uint8_t role) {
@@ -1063,7 +1066,7 @@ sz_push(capnp_message_t *m, struct pad_stk *st, uint32_t seg,
       (struct pad_fr){word, left, tag, depth, seg, mode, 0, 0, role};
   return 0;
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_span(capnp_message_t *m, uint32_t seg, size_t word, size_t n,
                    int what, int k) {
   if (seg >= m->nsegs || (n == 0 ? word > m->segs[seg].words
@@ -1074,7 +1077,7 @@ sz_span(capnp_message_t *m, uint32_t seg, size_t word, size_t n,
   }
   return charge(m, n);
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                      uint64_t *tag, uint32_t *oseg, size_t *oword) {
   uint32_t tseg, toff, cseg;
@@ -1112,7 +1115,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   landing = read_word(m, tseg, toff);
   if (!two) {
     if (capnp_wp_kind(landing) == CAPNP_WK_FAR)
-      { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, CAPNP_WK_FAR);
+      { fault_set(m, CAPNP_FAULT_FAR_TAG, 0, 0, 0);
       return 1;
     }
     *oword = check_off(m, tseg, (int64_t)toff + 1, capnp_wp_offset(landing));
@@ -1129,7 +1132,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
     return 1;
   }
   if (capnp_wp_kind(landing) != CAPNP_WK_FAR)
-    { fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, capnp_wp_kind(landing));
+    { fault_set(m, CAPNP_FAULT_FAR_PAD, 0, 0, capnp_wp_kind(landing));
     return 1;
   }
   *tag = tg;
@@ -1137,7 +1140,7 @@ sz_follow(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
   *oword = check_off(m, cseg, 0, (int64_t)capnp_wp_far_off(landing));
   return 0;
 }
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                   int depth, uint64_t *give, struct pad_stk *st,
                   uint8_t role) {
@@ -1172,9 +1175,13 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                    role);
   }
   if (kind != CAPNP_WK_LIST) {
-    if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP)
+    if (kind == CAPNP_WK_CAP && (uint32_t)tag == CAPNP_WK_CAP) {
+      st->saw_cap = 1;
       return 0;
-    fault_set(m, CAPNP_FAULT_NEED_STRUCT, 0, 0, kind);
+    }
+    /* totalSize names the tag kind it cannot size. */
+    fault_set(m, kind == CAPNP_WK_FAR ? CAPNP_FAULT_FAR_TAG : CAPNP_FAULT_OTHER,
+              0, 0, kind);
     return 1;
   }
   es = capnp_wp_list_esize(tag);
@@ -1233,13 +1240,15 @@ sz_ptr(capnp_message_t *m, uint32_t seg, size_t pword, uint64_t w,
                  depth, 1, role);
 }
 /* Pointer pindex of a frame in role. *deep is 1 when that pointer holds a
- * Type or a Brand. The return is the role of the child.
+ * Type or a Brand, or a Value when values is nonzero. The return is the
+ * role of the child.
  * Node: 2 annotations, 3 fields, enumerants, methods, or the const and
- * annotation type, 4 superclasses. Field: 1 annotations, 2 type.
- * Method: 1 annotations, 2 param brand, 3 result brand.
- * Superclass: 0 brand. Annotation: 1 brand. Enumerant: 1 annotations. */
+ * annotation type, 4 superclasses or the const value. Field: 1
+ * annotations, 2 type, 3 default value. Method: 1 annotations, 2 param
+ * brand, 3 result brand. Superclass: 0 brand. Annotation: 0 value,
+ * 1 brand. Enumerant: 1 annotations. */
 static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
-                         int *deep) {
+                         int values, int *deep) {
   *deep = 0;
   switch (role) {
   case PAD_ROLE_NODE:
@@ -1258,6 +1267,7 @@ static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
     }
     if (pindex == 4 && which == 3)
       return PAD_ROLE_SUPERS;
+    *deep = values && pindex == 4 && which == 4;
     return 0;
   case PAD_ROLE_FIELDS:
   case PAD_ROLE_METHODS:
@@ -1265,14 +1275,15 @@ static uint8_t pad_child(uint8_t role, uint16_t pindex, uint16_t which,
     if (pindex == 1)
       return PAD_ROLE_ANNS;
     if ((pindex == 2 && role != PAD_ROLE_ENUMS) ||
-        (pindex == 3 && role == PAD_ROLE_METHODS))
+        (pindex == 3 && role == PAD_ROLE_METHODS) ||
+        (pindex == 3 && role == PAD_ROLE_FIELDS && values))
       *deep = 1;
     return 0;
   case PAD_ROLE_SUPERS:
     *deep = pindex == 0;
     return 0;
   case PAD_ROLE_ANNS:
-    *deep = pindex == 1;
+    *deep = pindex == 1 || (values && pindex == 0);
     return 0;
   default:
     return 0;
@@ -1456,7 +1467,7 @@ out:
   return ok ? n : 0;
 }
 
-__attribute__((noinline, optimize("Os"))) static int
+CAPNP_OPT_SIZE __attribute__((noinline)) static int
 pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
   capnp_message_t *m;
   struct pad_fr local[512];
@@ -1473,6 +1484,7 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
   st.cap = 512;
   st.max = boost ? boost->depth : 512;
   st.heap = 0;
+  st.saw_cap = 0;
   /* StructReader::totalSize passes this nestingLimit through.
    * The pointer walk subtracts 1. */
   depth = node->depth_left;
@@ -1531,7 +1543,8 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
       int use = f->depth, at = st.sp - 1, deep = 0;
       uint8_t child = 0;
       if (boost && f->role) {
-        child = pad_child(f->role, f->pindex, boost->which, &deep);
+        child = pad_child(f->role, f->pindex, boost->which, boost->values,
+                          &deep);
         if (deep && use < boost->depth)
           use = boost->depth;
       }
@@ -1544,6 +1557,12 @@ pads_walk(const capnp_ptr_t *node, const struct pad_boost *boost) {
    * display name's body is part of the count. copyToUnchecked reads
    * the objects again, and validate reads the name on the copy. */
   pads_add(m, give);
+  /* totalSize accepts a capability pointer. The copy after it rejects
+   * one, since a schema request carries no capabilities. */
+  if (st.saw_cap) {
+    fault_set(m, CAPNP_FAULT_CAP, 0, 0, 0);
+    goto out;
+  }
   rc = 0;
 out:
   if (st.heap)
@@ -1551,18 +1570,19 @@ out:
   return rc;
 }
 
-__attribute__((noinline, optimize("Os"))) int
+CAPNP_OPT_SIZE __attribute__((noinline)) int
 capnp_struct_pads(const capnp_ptr_t *node) {
   return pads_walk(node, NULL);
 }
 
-__attribute__((noinline, optimize("Os"))) int
-capnp_struct_pads_node(const capnp_ptr_t *node, int depth) {
+CAPNP_OPT_SIZE __attribute__((noinline)) int
+capnp_struct_pads_node(const capnp_ptr_t *node, int depth, int values) {
   struct pad_boost b;
   if (!node || node->kind != CAPNP_PK_STRUCT || !node->msg)
     return pads_walk(node, NULL);
   b.which = capnp_get_u16(node, 12, 0);
   b.depth = depth;
+  b.values = values;
   return pads_walk(node, &b);
 }
 
@@ -2117,6 +2137,7 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
   }
   if (list->esize == CAPNP_SZ_COMPOSITE) {
     size_t start;
+    uint16_t dwords = list->dwords, pwords = list->pwords;
     /* ListReader::getStructElement multiplies the index by the step.
      * A list whose span check passed already proved every in-range
      * pointer word fits, so that product needs no second overflow
@@ -2140,8 +2161,8 @@ int capnp_list_getp(const capnp_ptr_t *list, uint32_t index, capnp_ptr_t *out) {
       return capnp_nest_struct_fail(list);
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT,
              list->depth_left - 1);
-    out->dwords = list->dwords;
-    out->pwords = list->pwords;
+    out->dwords = dwords;
+    out->pwords = pwords;
     return CAPNP_OK;
   }
   return CAPNP_ERR_KIND;
@@ -2290,7 +2311,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
    * and before that word is read. */
   if (list->esize == CAPNP_SZ_COMPOSITE) {
     size_t start;
-    uint16_t pwords = list->pwords;
+    uint16_t dwords = list->dwords, pwords = list->pwords;
     /* ListReader::getStructElement: index * step, then nestingLimit - 1.
      * readListPointer already bounds-checked the span, recorded in
      * body_byte, so an element of that list skips the segment walk.
@@ -2322,7 +2343,7 @@ int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
       return capnp_nest_struct_fail(list);
     depth = list->depth_left - 1;
     fill_obj(out, list->msg, list->seg, start, CAPNP_PK_STRUCT, depth);
-    out->dwords = list->dwords;
+    out->dwords = dwords;
     out->pwords = pwords;
     return CAPNP_OK;
   }

@@ -275,6 +275,8 @@ CAPNP_LIST_READER int capnp_list_get_bool_inline(const capnp_ptr_t *list,
  * than List(Text). capnp_list_get_text and Data use getPointerElement
  * and do not call getStructElement, so those bytes are still read when
  * depth_left is already zero.
+ *
+ * `out` of capnp_list_get_struct and capnp_list_getp may be `list`.
  */
 CAPNP_JANET_EXPORT int capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                           capnp_ptr_t *out);

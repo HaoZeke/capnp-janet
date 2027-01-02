@@ -21,6 +21,13 @@
 #define CAPNP_JANET_HIDDEN
 #endif
 
+/* Clang has no optimize attribute and warns on it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define CAPNP_OPT_SIZE __attribute__((optimize("Os")))
+#else
+#define CAPNP_OPT_SIZE
+#endif
+
 /* tryGetSegment. An id past the end and a zero-word segment are both
  * nullptr. A single far throws expected segment != nullptr before the
  * landing-pad bounds check. A double-far content segment throws
@@ -119,6 +126,18 @@ CAPNP_JANET_HIDDEN int capnp_builder_init_list(const capnp_bptr_t *body,
                                                uint32_t nitems,
                                                capnp_bptr_t *start);
 
+/* capnp_dyn_init_ex reading the request with a traversal limit of
+ * traversal_words instead of CAPNP_DEFAULT_TRAVERSAL_WORDS. A nonzero
+ * deep_values walks default, const and annotation values to the depth of
+ * a type, as `capnp` does with the schema it compiles in-process. Zero
+ * keeps the reader nesting limit of 64 for them, as a plugin that reads
+ * the request with the default ReaderOptions does. */
+CAPNP_JANET_HIDDEN int capnp_dyn_init_limit(capnp_dyn_t **out,
+                                            const uint8_t *request, size_t len,
+                                            uint64_t traversal_words,
+                                            int deep_values, char *err,
+                                            size_t err_len);
+
 /* Nesting allowed when a `capnp_dyn_t` encodes text or JSON, or parses
  * text, for every instance in the process. Defaults to
  * CAPNP_DEFAULT_DEPTH_LIMIT. JSON parsing keeps the limit of 64 that C++
@@ -178,6 +197,58 @@ CAPNP_JANET_HIDDEN const char *capnp_dyn_eval_msg(void);
  * file. */
 CAPNP_JANET_HIDDEN int capnp_dyn_main_scope_has(capnp_dyn_t *d,
                                                 const char *name, size_t n);
+/* Data and pointer section words of root type @type_name. Both are 0
+ * when the type does not resolve. */
+CAPNP_JANET_HIDDEN int capnp_dyn_root_sections(capnp_dyn_t *d,
+                                               const char *type_name,
+                                               uint16_t *dwords,
+                                               uint16_t *pwords);
+/* A `using` declaration of a schema file. The request has no node for
+ * it. `scope` is the dotted name of the declaration it is nested in, ""
+ * at the top level of the file. `import_name` is the string of an
+ * `import` that starts the target, or NULL. `path` is the rest of the
+ * target as written: ".a.b" after an import or from the file scope,
+ * "a.b" looked up from the declaring scope outward. NULL when the target
+ * is not a plain name path, such as a generic instance. */
+typedef struct {
+  uint64_t file;
+  const char *scope;
+  const char *name;
+  const char *import_name;
+  const char *path;
+} capnp_eval_alias_t;
+/* Aliases that capnp_dyn_eval* follows on this thread. Not copied; the
+ * table must outlive those calls. */
+CAPNP_JANET_HIDDEN void capnp_dyn_eval_aliases(const capnp_eval_alias_t *a,
+                                               size_t n);
+/* Looks up the dotted name @name, with an optional leading ".", from the
+ * first requested file through nested nodes and the aliases of
+ * capnp_dyn_eval_aliases, as the compiler reads a root type. 0 when it
+ * names a node, with *is_struct set. 1 when the name starting at byte
+ * *bad is not a member of the node before it. -1 when the request
+ * cannot tell, such as for a node it does not hold. */
+CAPNP_JANET_HIDDEN int capnp_dyn_type_path(capnp_dyn_t *d, const char *name,
+                                           int *is_struct, size_t *bad);
+/* Walks the names of eval path @expr up to its first "[" as
+ * capnp_dyn_type_path does. 0 when all of them name nodes, with *id the
+ * last. 1 when the name at byte *stop is not a member of node *id. -1
+ * otherwise. */
+CAPNP_JANET_HIDDEN int capnp_dyn_path_node(capnp_dyn_t *d, const char *expr,
+                                           uint64_t *id, size_t *stop);
+/* Calls @cb with the file id and the dotted path in that file of node
+ * @id and of each struct, enum, interface and group its fields or its
+ * const type use, directly or not, with the types their brands bind.
+ * With @json, also each annotation on those nodes, their fields and
+ * enumerants, and the annotation's type. */
+CAPNP_JANET_HIDDEN int capnp_dyn_node_uses(
+    capnp_dyn_t *d, uint64_t id, int json,
+    void (*cb)(void *ctx, uint64_t file, const char *path, size_t len),
+    void *ctx);
+/* Id of requested file @i, and in *nimports the number of its imports.
+ * Nonzero past the last file. */
+CAPNP_JANET_HIDDEN int capnp_dyn_requested_file(capnp_dyn_t *d, uint32_t i,
+                                                uint64_t *id,
+                                                uint32_t *nimports);
 /* The kj description and code location of the first error the last
  * decode_*_recover call went on after, or "" when there was none. */
 CAPNP_JANET_HIDDEN const char *capnp_dyn_soft_desc(void);
@@ -198,6 +269,14 @@ CAPNP_JANET_HIDDEN int capnp_canonicalize_recover(const capnp_ptr_t *root,
  * root returns CAPNP_ERR_KIND once its far pointers resolve. A non-null
  * root at depth_limit 0 returns CAPNP_ERR_DEPTH before those. */
 CAPNP_JANET_HIDDEN int capnp_root_struct(capnp_message_t *m, capnp_ptr_t *out);
+
+/* capnp_copy_ptr_to_word that keeps each struct's full size, the copy
+ * C++ makes for setRoot and for a default value. Not reentrant with the
+ * other copies on the same thread. */
+CAPNP_JANET_HIDDEN int capnp_copy_ptr_keep_size(capnp_builder_t *b,
+                                                uint32_t slot_seg,
+                                                size_t slot_word,
+                                                const capnp_ptr_t *src);
 
 /* Segment bytes of one pointer, with no segment table. keep_size 0
  * trims like canonicalize. keep_size 1 keeps each struct's full size,
@@ -241,7 +320,11 @@ enum {
   CAPNP_FAULT_DEPTH,
   CAPNP_FAULT_SEGMENT,
   CAPNP_FAULT_SEGMENT2,
-  CAPNP_FAULT_FAR
+  CAPNP_FAULT_FAR,
+  CAPNP_FAULT_CAP,
+  CAPNP_FAULT_OTHER,
+  CAPNP_FAULT_FAR_TAG,
+  CAPNP_FAULT_FAR_PAD
 };
 
 typedef struct {
@@ -261,6 +344,9 @@ struct capnp_load_st {
   uint64_t hold;
   int held;
   int copy_on;
+  /* Nonzero walks default, const and annotation values on load to the
+   * depth of a type. Zero keeps the reader nesting limit for them. */
+  int deep_values;
   uint32_t load_i;
   uint32_t early;
   uint32_t nph;
@@ -328,8 +414,11 @@ CAPNP_JANET_HIDDEN int capnp_list_follow_elem(const capnp_ptr_t *list,
  * later read spends that for lists it opens. The rest stays pending. */
 CAPNP_JANET_HIDDEN int capnp_struct_pads(const capnp_ptr_t *node);
 /* Same walk over a schema Node. Every Type and Brand under the node is
- * walked to `depth`. Every other pointer keeps the node's reader depth. */
-CAPNP_JANET_HIDDEN int capnp_struct_pads_node(const capnp_ptr_t *node, int depth);
+ * walked to `depth`, and every default, const and annotation value too
+ * when `values` is nonzero. Every other pointer keeps the node's reader
+ * depth. */
+CAPNP_JANET_HIDDEN int capnp_struct_pads_node(const capnp_ptr_t *node, int depth,
+                                              int values);
 /* Distinct pointer words reachable from the root of m, without charging
  * the traversal limit. Data, Text and other primitive bodies count 0.
  * 0 when the message is empty or memory runs out. */

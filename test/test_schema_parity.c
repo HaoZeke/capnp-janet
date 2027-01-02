@@ -5,7 +5,11 @@
  * copy_on leaves out the copy's second charge of a composite list. */
 int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
                         int copy_on);
+int capnp_dyn_init_limit(capnp_dyn_t **out, const uint8_t *request, size_t len,
+                         uint64_t traversal_words, int deep_values, char *err,
+                         size_t err_len);
 #include <capnp-janet/capnp_pointer.h>
+#include <capnp-janet/capnp_transport.h>
 #include "wire_words.h"
 
 #include <stdint.h>
@@ -18,6 +22,10 @@ int capnp_dyn_init_copy(capnp_dyn_t **out, const uint8_t *request, size_t len,
 static int g_fail;
 static int count_void;
 static uint64_t void_reads;
+/* Superclass count of the first interface in check_super_dups. */
+#define SUPERS_N 4093u
+static int count_supers;
+static uint64_t super_reads;
 
 int __real_capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
                                  capnp_ptr_t *out);
@@ -27,7 +35,21 @@ int __wrap_capnp_list_get_struct(const capnp_ptr_t *list, uint32_t index,
   if (count_void && list && list->kind == CAPNP_PK_LIST &&
       list->esize == CAPNP_SZ_VOID && list->count == 4200000u)
     void_reads++;
+  if (count_supers && list && list->kind == CAPNP_PK_LIST &&
+      list->esize == CAPNP_SZ_COMPOSITE && list->count == SUPERS_N)
+    super_reads++;
   return __real_capnp_list_get_struct(list, index, out);
+}
+
+static int count_calloc;
+static uint64_t calloc_bytes;
+
+void *__real_calloc(size_t n, size_t size);
+
+void *__wrap_calloc(size_t n, size_t size) {
+  if (count_calloc && size && n <= UINT64_MAX / size)
+    calloc_bytes += (uint64_t)n * size;
+  return __real_calloc(n, size);
 }
 
 static void fail(const char *name, const char *why) {
@@ -640,6 +662,8 @@ static void check_super(const char *dir) {
       {"super-farzcomp8388584.bin", "BadIface", "()", 1, NULL, NULL},
       {"super-dfarzcomp8388583.bin", "BadIface", "()", 1, NULL, NULL},
       {"ann-nest20.bin", "BadIface", "()", 1, NULL, NULL},
+      /* SchemaLoader 1.6.1 over this request read with the default
+       * ReaderOptions. */
       {"ann-nest21.bin", "BadIface", "()", 2, "nestingLimit > 0",
        "too deeply-nested"},
       {"super-self.bin", "BadIface", "()", 2, "nestingLimit > 0",
@@ -1940,6 +1964,262 @@ static void check_void_charge(const char *dir) {
   capnp_dyn_free(d);
 }
 
+/* SchemaLoader 1.6.1 over super-void8388598 read with
+ * traversalLimitInWords 8388608 fails with the traversal limit, and at
+ * 8388609 or 1 << 30 it loads. */
+static void check_init_limit(const char *dir) {
+  static const struct {
+    uint64_t words;
+    int rc;
+  } rows[] = {
+      {8388608u, CAPNP_ERR_SCHEMA},
+      {8388609u, CAPNP_OK},
+      {1ull << 30, CAPNP_OK},
+  };
+  char path[512], label[64], err[512];
+  uint8_t *buf = NULL;
+  size_t n = 0, i;
+  join_path(path, sizeof(path), dir, "super-void8388598.bin");
+  if (read_file(path, &buf, &n)) {
+    fail("init-limit", "unreadable");
+    return;
+  }
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    capnp_dyn_t *d = NULL;
+    int rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, 0, err, sizeof(err));
+    snprintf(label, sizeof(label), "init-limit %llu",
+             (unsigned long long)rows[i].words);
+    if (rc != rows[i].rc || (rc == CAPNP_OK) != (d != NULL))
+      fail(label, err[0] ? err : "wrong result");
+    else if (rc == CAPNP_ERR_SCHEMA &&
+             strcmp(err, "Exceeded message traversal limit.  See "
+                         "capnp::ReaderOptions.") != 0)
+      fail(label, err);
+    capnp_dyn_free(d);
+  }
+  free(buf);
+}
+
+/* The smallest traversal limit at which SchemaLoader 1.6.1 over a
+ * FlatArrayMessageReader loads every node. In g1, g2 and wide a group
+ * loads before its scope, so the scope is copied again at its own size
+ * and 12 more words stay charged than in mid. */
+static void check_exact_limits(const char *dir) {
+  static const struct {
+    const char *bin;
+    uint64_t words;
+  } rows[] = {
+      {"group-write-outer-g1.bin", 97},
+      {"group-write-outer-g2.bin", 97},
+      {"group-write-wide.bin", 96},
+      {"group-write-outer-mid.bin", 85},
+      /* Text and Data in a doc comment, consts, defaults and
+       * annotations, and a List(Text) default. */
+      {"blob-positions.bin", 1097},
+  };
+  char path[512], label[96], err[512];
+  size_t i;
+  for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    uint8_t *buf = NULL;
+    size_t n = 0;
+    capnp_dyn_t *d = NULL;
+    int rc;
+    snprintf(label, sizeof(label), "exact-limit %s", rows[i].bin);
+    join_path(path, sizeof(path), dir, rows[i].bin);
+    if (read_file(path, &buf, &n)) {
+      fail(label, "unreadable");
+      continue;
+    }
+    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words, 0, err, sizeof(err));
+    capnp_dyn_free(d);
+    d = NULL;
+    if (rc != CAPNP_OK)
+      fail(label, err[0] ? err : "no load at the limit");
+    rc = capnp_dyn_init_limit(&d, buf, n, rows[i].words - 1, 0, err,
+                              sizeof(err));
+    capnp_dyn_free(d);
+    if (rc != CAPNP_ERR_SCHEMA ||
+        strcmp(err, "Exceeded message traversal limit.  See "
+                    "capnp::ReaderOptions.") != 0)
+      fail(label, rc == CAPNP_OK ? "loads below the limit" : err);
+    free(buf);
+  }
+}
+
+/* blob-positions.bin with a third segment of 8388609 zero words that no
+ * pointer reaches. 1.6.1 SchemaLoader loads it from a
+ * FlatArrayMessageReader, which charges only the words it reads.
+ * InputStreamMessageReader refuses it before any read: "expected
+ * totalWords <= options.traversalLimitInWords [8390039 <= 8388608];
+ * Message is too large." capnp_read_frame_alloc is that stream check. */
+/* An interface with SUPERS_N superclasses, then 64 interface nodes with
+ * its id and none, so each is older and the first stays (1.6.1 loads it).
+ * Each compare reads the list of the later node; the kept node's list is
+ * read once. */
+typedef struct {
+  uint64_t *w;
+  size_t n;
+} sd_msg_t;
+
+static size_t sd_alloc(sd_msg_t *m, size_t n) {
+  size_t at = m->n;
+  m->n += n;
+  return at;
+}
+
+static void sd_ptr(sd_msg_t *m, size_t at, size_t target, uint64_t hi,
+                   int list) {
+  uint64_t off = (uint64_t)(target - at - 1) & 0x3fffffffu;
+  m->w[at] = (uint64_t)list | (off << 2) | hi;
+}
+
+static size_t sd_comp(sd_msg_t *m, size_t at, uint32_t n, uint16_t dw,
+                      uint16_t pw) {
+  size_t step = (size_t)dw + pw, t = sd_alloc(m, 1 + n * step);
+  m->w[t] = ((uint64_t)n << 2) | ((uint64_t)dw << 32) | ((uint64_t)pw << 48);
+  sd_ptr(m, at, t, (7ull << 32) | ((uint64_t)(n * step) << 35), 1);
+  return t + 1;
+}
+
+static void check_super_dups(void) {
+  const uint32_t nodes = 65;
+  size_t cap = 16 + (size_t)nodes * 16 + 2u * SUPERS_N, root, first, i, j;
+  sd_msg_t m;
+  uint8_t *buf;
+  char err[512];
+  capnp_dyn_t *d = NULL;
+  int rc;
+  m.w = (uint64_t *)calloc(cap, sizeof(uint64_t));
+  if (!m.w) {
+    fail("super_dups", "alloc");
+    return;
+  }
+  m.n = 1;
+  root = sd_alloc(&m, 2);
+  sd_ptr(&m, 0, root, 2ull << 48, 0);
+  first = sd_comp(&m, root, nodes, 5, 6);
+  for (i = 0; i < nodes; i++) {
+    size_t s = first + i * 11, t;
+    m.w[s] = 0x7001;
+    m.w[s + 1] = 2ull | (3ull << 32);
+    t = sd_alloc(&m, 1);
+    m.w[t] = 0x493a61u;
+    sd_ptr(&m, s + 5, t, (2ull << 32) | (4ull << 35), 1);
+    if (i == 0) {
+      size_t e = sd_comp(&m, s + 5 + 4, SUPERS_N, 1, 1);
+      for (j = 0; j < SUPERS_N; j++)
+        m.w[e + 2 * j] = 0x9000 + j;
+    }
+  }
+  buf = (uint8_t *)malloc(8 + m.n * 8);
+  if (!buf) {
+    free(m.w);
+    fail("super_dups", "alloc");
+    return;
+  }
+  capnp_store_le64(buf, (uint64_t)m.n << 32);
+  store_words(buf + 8, m.w, m.n);
+  super_reads = 0;
+  count_supers = 1;
+  rc = capnp_dyn_init_ex(&d, buf, 8 + m.n * 8, err, sizeof err);
+  count_supers = 0;
+  capnp_dyn_free(d);
+  if (rc != CAPNP_OK)
+    fail("super_dups", err);
+  else if (super_reads > 4u * SUPERS_N) {
+    char why[96];
+    snprintf(why, sizeof why, "%llu superclass reads",
+             (unsigned long long)super_reads);
+    fail("super_dups", why);
+  }
+  free(buf);
+  free(m.w);
+}
+
+static void check_unreached_segment(const char *dir) {
+  const char *label = "unreached-segment";
+  const uint32_t extra = 8388609u;
+  char path[512], err[512];
+  uint8_t *req = NULL, *big, *got = NULL;
+  size_t n = 0, tb, body, len, got_len = 0;
+  uint32_t nseg, i, total = 0;
+  capnp_dyn_t *d = NULL;
+  FILE *f;
+  int rc;
+  join_path(path, sizeof(path), dir, "blob-positions.bin");
+  if (read_file(path, &req, &n) || n < 8) {
+    fail(label, "unreadable");
+    free(req);
+    return;
+  }
+  nseg = capnp_load_le32(req) + 1u;
+  tb = (4u + 4u * (size_t)nseg + 7u) & ~(size_t)7u;
+  for (i = 0; i < nseg && 8u + 4u * i <= n; i++)
+    total += capnp_load_le32(req + 4u + 4u * i);
+  body = (size_t)total * 8u;
+  if (nseg != 2 || tb + body != n) {
+    fail(label, "fixture is not 2 segments");
+    free(req);
+    return;
+  }
+  /* 3 segment sizes after the count fill the table to 16 bytes. */
+  len = 16u + body + (size_t)extra * 8u;
+  big = (uint8_t *)calloc(len, 1);
+  if (!big) {
+    fail(label, "no memory");
+    free(req);
+    return;
+  }
+  capnp_store_le32(big, 2u);
+  memcpy(big + 4, req + 4, 8);
+  capnp_store_le32(big + 12, extra);
+  memcpy(big + 16, req + tb, body);
+  free(req);
+  rc = capnp_dyn_init_ex(&d, big, len, err, sizeof(err));
+  capnp_dyn_free(d);
+  if (rc != CAPNP_OK)
+    fail(label, err[0] ? err : "no load");
+  f = tmpfile();
+  if (!f || fwrite(big, 1, 16, f) != 16 || fflush(f) || fseek(f, 0, SEEK_SET)) {
+    fail(label, "tmpfile");
+  } else {
+    rc = capnp_read_frame_alloc(fileno(f), &got, &got_len);
+    free(got);
+    if (rc != CAPNP_ERR_BOUNDS)
+      fail(label, "frame read accepts more than the traversal limit");
+  }
+  if (f)
+    fclose(f);
+  free(big);
+}
+
+/* 8388600 zero-size enumerants, which 1.6.1 rejects at the second for a
+ * duplicate empty name. SchemaLoader allocates 1 byte per enumerant for
+ * sawCodeOrder before that check, and nothing else in proportion. */
+static void check_enum_zero_size(const char *dir) {
+  const char *label = "enum-zero-size-8388600.bin";
+  char path[512], err[512];
+  uint8_t *buf = NULL;
+  size_t n = 0;
+  capnp_dyn_t *d = NULL;
+  int rc;
+  join_path(path, sizeof(path), dir, label);
+  if (read_file(path, &buf, &n)) {
+    fail(label, "unreadable");
+    return;
+  }
+  calloc_bytes = 0;
+  count_calloc = 1;
+  rc = capnp_dyn_init_ex(&d, buf, n, err, sizeof(err));
+  count_calloc = 0;
+  capnp_dyn_free(d);
+  free(buf);
+  if (rc != CAPNP_ERR_SCHEMA || strcmp(err, "duplicate name; name = ") != 0)
+    fail(label, err);
+  if (calloc_bytes > 2u * 8388600u)
+    fail(label, "allocates in proportion to the enumerant count");
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "test/fixtures/schema-parity";
   check_g1(dir);
@@ -1963,6 +2243,11 @@ int main(int argc, char **argv) {
   check_comp_slack(dir);
   check_zcomp_words(dir);
   check_brand_rss(dir);
+  check_init_limit(dir);
+  check_exact_limits(dir);
+  check_enum_zero_size(dir);
+  check_unreached_segment(dir);
+  check_super_dups();
   if (g_fail) {
     fprintf(stderr, "schema parity failed\n");
     return 1;

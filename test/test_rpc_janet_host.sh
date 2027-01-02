@@ -86,4 +86,44 @@ done
 [[ -n "$SPORT" ]]
 run_janet "$ROOT/test/rpc_stream.janet" "$SPORT"
 kill $SPID 2>/dev/null || true
+
+# The capnp-C++ client sends 3 onlyPromisePipeline calls of 15 words,
+# then add(20, 22). Each limit is served by capnp-C++ with
+# RpcSystem::setFlowLimit and by the Janet vat; the client prints the
+# same line for both. The expected lines are the capnp-C++ 1.6.1 ones.
+await_port() {
+  local file=$1 port=""
+  for _ in $(seq 1 40); do
+    if [[ -s "$file" ]]; then
+      port=$(head -1 "$file")
+      break
+    fi
+    sleep 0.05
+  done
+  echo "$port"
+}
+for want in "0 cpp client: no answer" "44 cpp client: no answer" \
+  "45 cpp client: sum 42" "46 cpp client: sum 42"; do
+  limit=${want%% *}
+  want=${want#* }
+  FPORTFILE=$(mktemp)
+  "$SERVER" 0 "flow:$limit" >"$FPORTFILE" &
+  FPID=$!
+  FPORT=$(await_port "$FPORTFILE")
+  [[ -n "$FPORT" ]]
+  cpp=$("$CLIENT" "$FPORT" flow)
+  kill $FPID 2>/dev/null || true
+  wait $FPID 2>/dev/null || true
+  run_janet "$ROOT/test/rpc_stream.janet" flow "$limit" >"$FPORTFILE" &
+  FPID=$!
+  FPORT=$(await_port "$FPORTFILE")
+  [[ -n "$FPORT" ]]
+  janet_side=$("$CLIENT" "$FPORT" flow)
+  wait $FPID
+  rm -f "$FPORTFILE"
+  if [[ "$cpp" != "$want" || "$janet_side" != "$want" ]]; then
+    echo "flow limit $limit: capnp-C++ [$cpp] Janet [$janet_side] want [$want]" >&2
+    exit 1
+  fi
+done
 echo "ok janet host suite"

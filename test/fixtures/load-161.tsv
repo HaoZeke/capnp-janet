@@ -29,8 +29,87 @@ rpc-restore-unterminated.bin	err	expected ref->kind() == WirePointer::LIST [0 ==
 rpc-restore-zero-text.bin	err	expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
 schema-crafted/ann-type-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/ann-type-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/bind-ann-bool.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (bool = void)
+schema-crafted/bind-const-list-uint16.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (uint16 = void)
+schema-crafted/bind-field-enum-bind-data.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584, brand = (scopes = [(scopeId = 30583, bind = [(type = (data = void))])])))
+schema-crafted/bind-field-enum-bind-int16.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int16 = void)
+schema-crafted/bind-field-enum-bind-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/bind-field-enum.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584))
+schema-crafted/bind-field-float64.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (float64 = void)
+schema-crafted/bind-field-void.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (void = void)
+schema-crafted/bind-param-enum-brand.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584, brand = ()))
+schema-crafted/bind-param-enum-scopes0.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584, brand = (scopes = [])))
+schema-crafted/bind-param-enum.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (enum = (typeId = 30584))
+schema-crafted/bind-super-int8.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int8 = void)
+schema-crafted/brand-ann-enum-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-ann-list-bind-struct-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-const-iface-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-bind-enum-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-enum-eight-list-offset.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-enum-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-field-list-struct-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-param-bind-enum-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-param-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/brand-result-bind-int32.bin	err	expected isPointer; generic type parameter must be a pointer type; type = (int32 = void)
+schema-crafted/brand-result-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/cap-ann-brand.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-ann-value-ptr.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-ann-value.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-file-params.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-implicit-name.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-nested-name.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-param-name.bin	err	Message contained invalid capability pointer.
+schema-crafted/cap-then-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
 schema-crafted/const-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/const-list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
+schema-crafted/damage-non-struct-pointer.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/damage-unreachable-branch.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/data-default-eight-list.bin	ok
+schema-crafted/data-default-struct.bin	ok
+schema-crafted/dep-ann-tag.bin	ok
+schema-crafted/dep-const-bind-any.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-const-list-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-field-any-kind.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-field-bind-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-field-list-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-field-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-field-which2-tag.bin	ok
+schema-crafted/dep-param-bind-any.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-result-bind-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dep-super-bind-tag.bin	err	Supposedly-unreachable branch executed.
+schema-crafted/dup-bytes-to-data.bin	err	expected value.which() == replacement.which() [14 == 13]
+schema-crafted/dup-data-to-text.bin	err	expected value.which() == replacement.which() [13 == 12]
+schema-crafted/dup-default-bool.bin	err	expected value.getBool() == replacement.getBool() [true == false]; default value changed
+schema-crafted/dup-default.bin	err	expected value.getInt32() == replacement.getInt32() [1 == 2]; default value changed
+schema-crafted/dup-disc-pos.bin	err	expected replacement.getDiscriminantOffset() == structNode.getDiscriminantOffset() [3 == 2]; union discriminant position changed
+schema-crafted/dup-enum-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-enum-newer.bin	ok
+schema-crafted/dup-enum-type.bin	err	expected replacement.getEnum().getTypeId() == type.getEnum().getTypeId() [28690 == 28689]; type changed enum type
+schema-crafted/dup-field-disc.bin	err	expected discriminant == replacementDiscriminant [0 == 1]; Field discriminant changed.
+schema-crafted/dup-field-pos.bin	err	expected slot.getOffset() == replacementSlot.getOffset() [0 == 1]; field position changed
+schema-crafted/dup-field-to-union.bin	ok
+schema-crafted/dup-group-id.bin	err	expected field.getGroup().getTypeId() == replacement.getGroup().getTypeId() [28689 == 28690]; group id changed
+schema-crafted/dup-group-scope.bin	err	expected replacementScopeId == scopeId [28690 == 28689]; group node's scope changed
+schema-crafted/dup-group-to-slot.bin	ok
+schema-crafted/dup-iface-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-iface-params.bin	err	expected method.getParamStructType() == replacement.getParamStructType() [28689 == 28691]; Updated method has different parameters.
+schema-crafted/dup-iface-results.bin	err	expected method.getResultStructType() == replacement.getResultStructType() [28690 == 28691]; Updated method has different results.
+schema-crafted/dup-iface-supers.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-iface-type.bin	err	expected replacement.getInterface().getTypeId() == type.getInterface().getTypeId() [28690 == 28689]; type changed to incompatible interface type
+schema-crafted/dup-int-to-any.bin	err	a type was changed
+schema-crafted/dup-list-to-struct.bin	ok
+schema-crafted/dup-list-type.bin	err	a type was changed
+schema-crafted/dup-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-newer.bin	ok
+schema-crafted/dup-older.bin	ok
+schema-crafted/dup-params-mixed.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-same.bin	ok
+schema-crafted/dup-struct-type.bin	err	expected replacement.getStruct().getTypeId() == type.getStruct().getTypeId() [28690 == 28689]; type changed to incompatible struct type
+schema-crafted/dup-text-to-any.bin	err	expected value.which() == replacement.which() [12 == 18]
+schema-crafted/dup-text-to-data-older.bin	err	Schema node contains some changes that are upgrades and some that are downgrades.  All changes must be in the same direction for compatibility.
+schema-crafted/dup-text-to-data.bin	err	expected value.which() == replacement.which() [12 == 13]
+schema-crafted/dup-to-group.bin	ok
+schema-crafted/dup-type-changed.bin	err	a type was changed
 schema-crafted/enumerant-ann-ptr-name.bin	ok
 schema-crafted/enumerants-ptr-codeorder.bin	err	expected enumerant.getCodeOrder() < enumerants.size() && !sawCodeOrder[enumerant.getCodeOrder()]; invalid codeOrder; enumerant.getName() = b
 schema-crafted/enumerants-ptr-dup.bin	err	duplicate name; name = a
@@ -56,11 +135,15 @@ schema-crafted/json-enumerant-name-null.bin	ok
 schema-crafted/json-enumerant-name-valtext.bin	ok
 schema-crafted/json-field-anns-bit.bin	ok
 schema-crafted/json-field-anns-struct.bin	ok
+schema-crafted/json-field-base64-struct.bin	ok
+schema-crafted/json-field-disc-data.bin	ok
 schema-crafted/json-field-flatten-ptr0text.bin	ok
 schema-crafted/json-field-flatten-void.bin	ok
+schema-crafted/json-field-hex-struct.bin	ok
 schema-crafted/json-field-name-ptr0struct.bin	ok
 schema-crafted/json-field-name-valtext.bin	ok
 schema-crafted/json-node-anns-struct.bin	ok
+schema-crafted/json-node-disc-optname-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
 schema-crafted/json-node-disc-optname-struct.bin	ok
 schema-crafted/list-struct-is-enum-near-limit.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
 schema-crafted/list70-struct-is-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 40961; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = l:E
@@ -83,20 +166,73 @@ schema-crafted/slot-value-text.bin	err	expected ref->kind() == WirePointer::STRU
 schema-crafted/super-list-elem-eight-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
 schema-crafted/super-list-elem-null.bin	ok
 schema-crafted/super-list-elem-text.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-crafted/text-default-eight-list.bin	ok
+schema-crafted/text-default-struct.bin	ok
+schema-damage/damage003-67a702b13c8b.bin	ok
+schema-damage/damage003-936d82383684.bin	ok
+schema-damage/damage003-a5a59bc52b02.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage003-cd218d7b3d3f.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-damage/damage004-b0ddf676fe76.bin	err	Unknown pointer type.
+schema-damage/damage006-37f8354d069a.bin	err	expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where text was expected.
+schema-damage/damage006-c11d4302cbe4.bin	err	expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where text was expected.
+schema-damage/damage024-51fcfbfa804d.bin	err	Unknown pointer type.
+schema-damage/damage025-19cd8958704e.bin	ok
+schema-damage/damage025-210bbe0bef25.bin	err	Unknown pointer type.
+schema-damage/damage025-26ff7932910d.bin	err	Unknown pointer type.
+schema-damage/damage025-2a14cec3a2f5.bin	err	Unknown pointer type.
+schema-damage/damage025-3c87e1e32640.bin	err	Unknown pointer type.
+schema-damage/damage025-7d6c3d04a95c.bin	err	Unknown pointer type.
+schema-damage/damage025-919ab4ae35d0.bin	err	Unknown pointer type.
+schema-damage/damage025-a0efbb7c4df5.bin	err	Unknown pointer type.
+schema-damage/damage025-d3049b2d2447.bin	err	Unknown pointer type.
+schema-damage/damage025-d62b9dba0673.bin	err	Unknown pointer type.
+schema-damage/damage025-d9a808c35a9a.bin	err	Unknown pointer type.
+schema-damage/damage025-e755cfa624fb.bin	err	Unknown pointer type.
+schema-damage/damage028-0d90dd5443fd.bin	err	Unknown pointer type.
+schema-damage/damage028-685036766ef9.bin	err	Unknown pointer type.
+schema-damage/damage030-3e4033b0e1e3.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage030-6b34653ccc41.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage030-c39d2e60fae5.bin	err	Unknown pointer type.
+schema-damage/damage045-c149e5c641fe.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/damage045-cf9f0b7f9f85.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/damage045-e904a4afe808.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/damage047-26a4ea6de5de.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage048-843202687f64.bin	err	Unknown pointer type.
+schema-damage/damage048-8f670c741175.bin	err	Unknown pointer type.
+schema-damage/damage048-add8d02ec865.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage048-c40386b44b11.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage048-dd4295994b9d.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage049-1abf96ad7c81.bin	err	Supposedly-unreachable branch executed.
+schema-damage/damage050-19d26127a73e.bin	err	Unknown pointer type.
+schema-damage/damage050-277bf33cbc4f.bin	err	Unknown pointer type.
+schema-damage/damage050-4d0994309cf3.bin	err	Unknown pointer type.
+schema-damage/damage050-83d5c191e54a.bin	err	Unknown pointer type.
+schema-damage/damage050-aae0b0d756ec.bin	err	Unknown pointer type.
+schema-damage/damage050-c2b43a02681a.bin	err	Unknown pointer type.
+schema-damage/damage050-c43d60ecfa82.bin	err	Unknown pointer type.
+schema-damage/damage053-2e7eb6780d03.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-damage/damage059-e15dbd7d22bc.bin	ok
+schema-damage/field-unknown-which.bin	ok
+schema-damage/size-double-far-pad.bin	err	expected pad->kind() == WirePointer::FAR [1 == 2]; Second word of double-far pad must be far pointer.
+schema-damage/size-unknown-pointer.bin	err	Unknown pointer type.
+schema-damage/text-default-damaged.bin	ok
 schema-parity/ann-dfarvoid.bin	ok
 schema-parity/ann-farvoid.bin	ok
 schema-parity/ann-farzcomp.bin	ok
 schema-parity/ann-nest20.bin	ok
 schema-parity/ann-nest21.bin	ok
 schema-parity/ann-void.bin	ok
+schema-parity/blob-positions.bin	ok
 schema-parity/brand-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
 schema-parity/brand-depth-32.bin	ok
 schema-parity/brand-fzero.bin	err	expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
 schema-parity/brand-oob.bin	err	expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/dup-node-id.bin	err	a type was changed
 schema-parity/encode-conform.bin	ok
 schema-parity/encode-conform.req	ok
 schema-parity/encode-kinds-child.bin	ok
 schema-parity/encode-kinds-x2.bin	ok
+schema-parity/enum-zero-size-8388600.bin	err	duplicate name; name = 
 schema-parity/g1-disc.bin	err	expected (static_cast<uint64_t>(structNode.getDiscriminantOffset()) + 1) * 16 <= dataSizeInBits [68719476736 <= 64]; union discriminant is out-of-bounds
 schema-parity/g10-offset.bin	err	expected fieldBits * (offset + 1) <= dataSizeInBits && fieldIsPointer * (offset + 1) <= pointerCount; field offset out-of-bounds; offset = 4294967295; dataSizeInBits = 64; pointerCount = 0
 schema-parity/g2-count.bin	err	expected structNode.getDiscriminantCount() != 1 [1 != 1]; union must have at least two members
@@ -145,6 +281,8 @@ schema-parity/kind-scopes.bin	ok
 schema-parity/kind-struct-enum.bin	err	expected node.which() == expectedKind [2 == 1]; expected a different kind of node for this ID; id = 17258543597875836294; (uint)expectedKind = 1; (uint)node.which() = 2; node.getDisplayName() = tmp/sl/h-before/schemas/h.capnp:Small
 schema-parity/name-no-nul.bin	err	expected cptr[unboundedSize] == '\0' [X == 
 schema-parity/name-oob.bin	err	expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+schema-parity/request-enum-brand-list.bin	err	expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+schema-parity/request-list-elem-tag.bin	err	Supposedly-unreachable branch executed.
 schema-parity/schema-loader-probe.bin	err	expected node.which() == expectedKind [1 == 3]; expected a different kind of node for this ID; id = 12289; (uint)expectedKind = 3; (uint)node.which() = 1; node.getDisplayName() = probe.capnp:NotIface
 schema-parity/scope-d0-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
 schema-parity/scope-d1-bit.bin	err	Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.

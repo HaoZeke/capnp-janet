@@ -46,7 +46,9 @@ CAPNP_JANET_EXPORT int capnp_link_recv(capnp_link_t *link);
 /* Reads one frame from `fd` for `conn` and handles it, buffering what
  * arrives early as C++ BufferedMessageStream does. A stream that ends,
  * or a frame C++ would refuse, is answered with the Abort rpc.c++ sends,
- * and the call fails. capnp_link_recv is this on the link's socket. */
+ * and the call fails. capnp_link_recv is this on the link's socket.
+ * CAPNP_ERR_FLOW: capnp_rpc_flow_check held the message back and
+ * nothing was read. */
 CAPNP_JANET_EXPORT int capnp_rpc_recv_fd(capnp_rpc_conn_t *conn, int fd);
 CAPNP_JANET_EXPORT void capnp_link_close(capnp_link_t *link);
 

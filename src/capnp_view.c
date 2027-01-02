@@ -32,20 +32,25 @@ static int list_span(uint32_t count, size_t stride, size_t elem_bytes,
   return 1;
 }
 
-int capnp_struct_list_view_open(const capnp_ptr_t *list,
+int capnp_struct_list_view_open(const capnp_ptr_t *list_in,
                                 capnp_struct_list_view_t *v) {
   const capnp_message_t *m;
   const capnp_segment_t *s;
+  capnp_ptr_t list_copy;
+  const capnp_ptr_t *list = &list_copy;
   size_t seg_bytes, base, stride = 0, elem_bytes = 0, span;
   uint32_t data_bits = 0;
   int bit_list = 0;
 
-  if (list && list->msg == &capnp_poison_msg)
+  if (list_in && list_in->msg == &capnp_poison_msg)
     capnp_poison_read = 1;
   if (!v)
     return CAPNP_ERR_ARG;
+  /* list_in may point at v->list. */
+  if (list_in)
+    list_copy = *list_in;
   memset(v, 0, sizeof(*v));
-  if (!list || list->kind != CAPNP_PK_LIST)
+  if (!list_in || list->kind != CAPNP_PK_LIST)
     return CAPNP_ERR_KIND;
   m = list->msg;
   if (!m || list->seg >= m->nsegs || !m->segs[list->seg].data)

@@ -281,10 +281,11 @@ def many_members(which, n):
 
 def many_nodes(shape, n):
     # Struct S, then n structs or consts with distinct ids. A "groups"
-    # struct has 1 group field naming a group id no node has. A "structs"
-    # struct has 1 pointer field whose type names the last struct. An
-    # "orphan" request puts a group whose scope no node has before n
-    # empty structs.
+    # struct has 1 group field naming a group id no node has, and a
+    # "disc-groups" struct also puts $Json.discriminator on that field. A
+    # "structs" struct has 1 pointer field whose type names the last
+    # struct. An "orphan" request puts a group whose scope no node has
+    # before n empty structs.
     def make():
         r = Req(n + 1)
         r.node(0, 0x5554, "a:S", ND_STRUCT)
@@ -302,8 +303,11 @@ def many_nodes(shape, n):
                 continue
             s = r.node(k + 1, 0xE000 + k, "h:G%d" % k, ND_STRUCT)
             (f,) = r.members(s, 1, FIELD)
-            if shape == "groups":
+            if shape in ("groups", "disc-groups"):
                 r.group_field(f, "g", 0, 0x100000 + k)
+                if shape == "disc-groups":
+                    json_ann_list(r, r.ptr(f, FIELD, 1), "list", JSON_DISC,
+                                  "opts")
                 continue
             r.m.put_at(s, 24, "H", 1)
             r.m.text(r.ptr(f, FIELD, 0), "f")
@@ -311,6 +315,24 @@ def many_nodes(shape, n):
             r.m.put_at(t, 0, "H", TY_STRUCT)
             r.m.put_at(t, 8, "Q", 0xE000 + n - 1)
             r.m.put_at(r.m.struct(r.ptr(f, FIELD, 3), VALUE), 0, "H", TY_STRUCT)
+        return r.bytes()
+    return make
+
+
+def pending_groups(n, dup):
+    # n groups whose scope no node has, 1 group scoped to struct 0xE0000,
+    # then n structs. With dup set, each of them has id 0xE0000, so each
+    # one's load looks for the groups scoped to it. Otherwise their ids
+    # differ and no group names them.
+    def make():
+        r = Req(2 * n + 1)
+        for k in range(n):
+            r.set_group(r.node(k, 0x100000 + k, "p:O%d" % k, ND_STRUCT,
+                               scope=0xFFFF0))
+        r.set_group(r.node(n, 0x200000, "p:G", ND_STRUCT, scope=0xE0000))
+        for k in range(n):
+            r.node(n + 1 + k, 0xE0000 if dup else 0x300000 + k, "p:S%d" % k,
+                   ND_STRUCT, scope=0xE0001)
         return r.bytes()
     return make
 
@@ -481,6 +503,7 @@ def enumerant_ann_ptr():
 
 
 JSON_FLATTEN, JSON_DISC = 0x82D3E852AF0336BF, 0xCFA794E8D19A0162
+JSON_HEX = 0xF061E22F0AE5C7B5
 
 
 def json_ann_list(r, at, shape, aid=0, value=None):
@@ -488,7 +511,8 @@ def json_ann_list(r, at, shape, aid=0, value=None):
     # or 1 annotation aid whose value is a text pointer ("valtext"), null,
     # a Value with a struct at pointer 0 ("ptr0struct"), a Value with a
     # text at pointer 0 ("ptr0text"), or a Value whose pointer 0 is an
-    # options struct with a struct pointer as its name ("optname-struct").
+    # options struct with a struct pointer ("optname-struct") or an
+    # out-of-bounds list pointer ("optname-oob") as its name.
     # A Value with "prefix" holds FlattenOptions(prefix = "p_") under the
     # Void union member.
     if shape == "struct":
@@ -516,9 +540,16 @@ def json_ann_list(r, at, shape, aid=0, value=None):
         r.m.put_at(v, 0, "H", TY_STRUCT)
         o = r.m.struct(p0, (0, 2))
         r.m.struct(o, (1, 0))
+    elif value == "optname-oob":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        o = r.m.struct(p0, (0, 2))
+        r.m.lptr(o, 0x100000, BYTE, 8)
     elif value == "prefix":
         o = r.m.struct(p0, (0, 1))
         r.m.text(o, "p_")
+    elif value == "opts":
+        r.m.put_at(v, 0, "H", TY_STRUCT)
+        r.m.struct(p0, (1, 0))
 
 
 def json_ann(field=None, node=None, enumerant=None, flat=False):
@@ -585,6 +616,29 @@ def slot_ptrs(typ, val):
                 r.m.struct(at, TYPE if idx == 2 else VALUE)
             else:
                 not_struct(r, at, kind)
+        return r.bytes()
+    return make
+
+
+def blob_default(which, kind):
+    # Struct S has 1 pointer field x of type Text (12) or Data (13).
+    # The default value has the same tag, and its pointer is an empty
+    # struct or the not_struct kind. 1.6.1 reads that default on each
+    # get of x.
+    def make():
+        r = Req(1)
+        n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+        r.m.put_at(n, 24, "H", 1)
+        (f,) = r.members(n, 1, FIELD)
+        r.field_name(f, "x", 0)
+        t = r.m.struct(r.ptr(f, FIELD, 2), TYPE)
+        r.m.put_at(t, 0, "H", which)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", which)
+        if kind == "struct":
+            r.m.sptr(r.ptr(v, VALUE, 0), r.m.alloc(1), 1, 0)
+        else:
+            not_struct(r, r.ptr(v, VALUE, 0), kind)
         return r.bytes()
     return make
 
@@ -901,6 +955,284 @@ def tail_req(tail, pad):
     return make
 
 
+BRAND = (0, 1)
+SCOPE = (2, 1)
+BINDING = (1, 1)
+TY_IFACE, TY_ANY = 17, 18
+
+
+def odd_type(r, t, how):
+    # Fill Type struct t. "tag" is a Type kind past anyPointer, "any" an
+    # AnyPointer kind past implicitMethodParameter. "<kind>-<ptr>" is a
+    # struct, enum or interface type whose brand pointer is the not_struct
+    # ptr. "bind-<how>" is a struct type whose brand binds 1 type of how.
+    m = r.m
+    if how == "tag":
+        m.put_at(t, 0, "H", 55)
+    elif how == "any":
+        m.put_at(t, 0, "H", TY_ANY)
+        m.put_at(t, 8, "H", 7)
+    elif how.startswith("bind-"):
+        m.put_at(t, 0, "H", TY_STRUCT)
+        m.put_at(t, 8, "Q", 0x7777)
+        bind_brand(r, r.ptr(t, TYPE, 0), how[5:])
+    else:
+        kind, ptr = how.split("-")
+        m.put_at(t, 0, "H", {"enum": TY_ENUM, "struct": TY_STRUCT,
+                             "iface": TY_IFACE}[kind])
+        m.put_at(t, 8, "Q", 0x7778)
+        not_struct(r, r.ptr(t, TYPE, 0), ptr)
+
+
+PRIMS = ("void", "bool", "int8", "int16", "int32", "int64", "uint8",
+         "uint16", "uint32", "uint64", "float32", "float64")
+
+
+def bind_brand(r, at, how):
+    # A brand at pointer word at with 1 scope that binds 1 type of how,
+    # or the not_struct how itself.
+    if how in ("text", "eight"):
+        not_struct(r, at, how)
+        return
+    b = r.m.struct(at, BRAND)
+    (sc,) = r.m.comp(b, 1, SCOPE)
+    r.m.put_at(sc, 0, "Q", 0x7777)
+    (bd,) = r.m.comp(r.ptr(sc, SCOPE, 0), 1, BINDING)
+    r.m.put_at(bd, 0, "H", 1)
+    t = r.m.struct(r.ptr(bd, BINDING, 0), TYPE)
+    if how in PRIMS:
+        r.m.put_at(t, 0, "H", PRIMS.index(how))
+    elif how == "data":
+        r.m.put_at(t, 0, "H", 13)
+    elif how == "enum":
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+    elif how == "enum-brand":
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+        r.m.struct(r.ptr(t, TYPE, 0), BRAND)
+    elif how == "enum-scopes0":
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+        r.m.comp(r.m.struct(r.ptr(t, TYPE, 0), BRAND), 0, SCOPE)
+    elif how.startswith("enum-bind-"):
+        r.m.put_at(t, 0, "H", TY_ENUM)
+        r.m.put_at(t, 8, "Q", 0x7778)
+        bind_brand(r, r.ptr(t, TYPE, 0), how[10:])
+    else:
+        odd_type(r, t, how)
+
+
+def odd_slot(node, how, lists=0, which=0, dwords=1):
+    # A field, const or annotation whose type, under lists List levels,
+    # is the odd_type how. The value matches the outer type.
+    def make():
+        r = Req(1)
+        if node == ND_STRUCT:
+            n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+            r.m.put_at(n, 14, "H", dwords)
+            r.m.put_at(n, 24, "H", 1)
+            (f,) = r.members(n, 1, FIELD)
+            r.field_name(f, "x", 0)
+            r.m.put_at(f, 8, "H", which)
+            tat, vat = r.ptr(f, FIELD, 2), r.ptr(f, FIELD, 3)
+        else:
+            n = r.node(0, 0x7001, "a:N", node)
+            tat = r.ptr(n, NODE, 3)
+            vat = r.ptr(n, NODE, 4) if node == ND_CONST else None
+        t = r.m.struct(tat, TYPE)
+        for _ in range(lists):
+            r.m.put_at(t, 0, "H", TY_LIST)
+            t = r.m.struct(r.ptr(t, TYPE, 0), TYPE)
+        odd_type(r, t, how)
+        if vat is not None:
+            tw = TY_LIST if lists else struct.unpack_from("<H", r.m.b, 8 * t)[0]
+            v = r.m.struct(vat, VALUE)
+            r.m.put_at(v, 0, "H", tw if tw <= TY_ANY else 0)
+        return r.bytes()
+    return make
+
+
+def iface_brand(where, how):
+    # Interface I1 whose superclass brand, or whose 1 method's param or
+    # result brand, is the bind_brand how.
+    def make():
+        r = Req(2)
+        r.node(0, 0x7002, "a:I0", ND_IFACE)
+        i1 = r.node(1, 0x7003, "a:I1", ND_IFACE)
+        if where == "super":
+            (sup,) = r.m.comp(r.ptr(i1, NODE, 4), 1, (1, 1))
+            r.m.put_at(sup, 0, "Q", 0x7002)
+            bind_brand(r, sup + 1, how)
+        else:
+            (mt,) = r.members(i1, 1, METHOD)
+            r.m.text(r.ptr(mt, METHOD, 0), "m")
+            r.m.put_at(mt, 8, "Q", 0x7101)
+            r.m.put_at(mt, 16, "Q", 0x7102)
+            bind_brand(r, r.ptr(mt, METHOD, 2 if where == "param" else 3), how)
+        return r.bytes()
+    return make
+
+
+def cap_slot(where):
+    # A capability pointer in a node slot the loader does not validate:
+    # a nested node name, a parameter name, a method implicit parameter
+    # name, an annotation value or brand, a pointer inside an annotation
+    # value, or the parameter list of a file node. "then-oob" puts an
+    # out-of-bounds list after the capability in the nested node list.
+    def cap(at):
+        r.m.put(at, 3)
+
+    r = Req(1)
+    if where == "implicit-name":
+        i = r.node(0, 0x7003, "a:I", ND_IFACE)
+        (mt,) = r.members(i, 1, METHOD)
+        r.m.text(r.ptr(mt, METHOD, 0), "m")
+        r.m.put_at(mt, 8, "Q", 0x7101)
+        r.m.put_at(mt, 16, "Q", 0x7102)
+        (p,) = r.m.comp(r.ptr(mt, METHOD, 4), 1, (0, 1))
+        cap(p)
+        return r.bytes()
+    if where == "file-params":
+        f = r.node(0, 0x7001, "a:F", ND_FILE)
+        cap(r.ptr(f, NODE, 5))
+        return r.bytes()
+    n = r.node(0, 0x7001, "a:S", ND_STRUCT)
+    if where in ("nested-name", "then-oob"):
+        nn = r.m.comp(r.ptr(n, NODE, 1), 2 if where == "then-oob" else 1, (1, 1))
+        r.m.put_at(nn[0], 0, "Q", 0x7009)
+        cap(nn[0] + 1)
+        if where == "then-oob":
+            r.m.lptr(nn[1] + 1, 0x100000, BYTE, 8)
+    elif where == "param-name":
+        r.m.put_at(n, 36, "B", 1)
+        (p,) = r.m.comp(r.ptr(n, NODE, 5), 1, (0, 1))
+        cap(p)
+    else:
+        (a,) = r.m.comp(r.ptr(n, NODE, 2), 1, (1, 2))
+        r.m.put_at(a, 0, "Q", 0x7777)
+        if where == "ann-value":
+            cap(a + 1)
+        elif where == "ann-brand":
+            cap(a + 2)
+        else:
+            v = r.m.struct(a + 1, VALUE)
+            r.m.put_at(v, 0, "H", 18)
+            cap(r.ptr(v, VALUE, 0))
+    return r.bytes()
+
+
+VAL_AT = {"bool": ("B", 2), "int8": ("b", 2), "int16": ("h", 2),
+          "int32": ("i", 4), "int64": ("q", 8), "uint8": ("B", 2),
+          "uint16": ("H", 2), "uint32": ("I", 4), "uint64": ("Q", 8),
+          "enum": ("H", 2)}
+
+
+def dup_type(r, at, typ):
+    # Type typ at pointer word at: a PRIMS name, "text", "data", "any",
+    # "list-<typ>", or "<enum|struct|iface>:<id>". Returns the kind.
+    t = r.m.struct(at, TYPE)
+    if typ.startswith("list-"):
+        r.m.put_at(t, 0, "H", TY_LIST)
+        dup_type(r, r.ptr(t, TYPE, 0), typ[5:])
+        return TY_LIST
+    if ":" in typ:
+        kind, tid = typ.split(":")
+        w = {"enum": TY_ENUM, "struct": TY_STRUCT, "iface": TY_IFACE}[kind]
+        r.m.put_at(t, 8, "Q", int(tid, 16))
+    else:
+        w = (PRIMS + ("text", "data", None, None, None, None, "any")).index(typ)
+    r.m.put_at(t, 0, "H", w)
+    return w
+
+
+def dup_struct(r, i, nid, spec):
+    # Struct node i from spec: dw, pw, dc and do (discriminant count and
+    # offset), np (parameter count), group (scope id) and fields. Each
+    # field is (type or "group:<id>", offset, discriminant, default).
+    n = r.node(i, nid, spec.get("name", "a:S"), ND_STRUCT,
+               scope=spec.get("group", 0))
+    r.m.put_at(n, 14, "H", spec.get("dw", 1))
+    r.m.put_at(n, 24, "H", spec.get("pw", 1))
+    r.m.put_at(n, 30, "H", spec.get("dc", 0))
+    r.m.put_at(n, 32, "I", spec.get("do", 0))
+    if "group" in spec:
+        r.set_group(n)
+    if spec.get("np"):
+        r.m.put_at(n, 36, "B", 1)
+        ps = r.m.comp(r.ptr(n, NODE, 5), spec["np"], (0, 1))
+        for k, p in enumerate(ps):
+            r.m.text(p, "T%d" % k)
+    fs = spec.get("fields", [])
+    for k, (f, (typ, off, disc, dv)) in enumerate(
+            zip(r.members(n, len(fs), FIELD), fs)):
+        r.field_name(f, "f%d" % k, k)
+        r.m.put_at(f, 2, "H", 0xFFFF ^ disc)
+        if typ.startswith("group:"):
+            r.m.put_at(f, 8, "H", 1)
+            r.m.put_at(f, 16, "Q", int(typ[6:], 16))
+            continue
+        r.m.put_at(f, 4, "I", off)
+        w = dup_type(r, r.ptr(f, FIELD, 2), typ)
+        v = r.m.struct(r.ptr(f, FIELD, 3), VALUE)
+        r.m.put_at(v, 0, "H", w)
+        kind = typ.split(":")[0]
+        if dv and kind in VAL_AT:
+            fmt, byte = VAL_AT[kind]
+            r.m.put_at(v, byte, fmt, dv)
+
+
+def dup_iface(r, i, nid, spec):
+    # Interface node i from spec: np, supers (ids) and methods, each
+    # (param struct id, result struct id).
+    n = r.node(i, nid, "a:I", ND_IFACE)
+    if spec.get("np"):
+        r.m.put_at(n, 36, "B", 1)
+        ps = r.m.comp(r.ptr(n, NODE, 5), spec["np"], (0, 1))
+        for k, p in enumerate(ps):
+            r.m.text(p, "T%d" % k)
+    sups = spec.get("supers", [])
+    for s, sid in zip(r.m.comp(r.ptr(n, NODE, 4), len(sups), (1, 1)), sups):
+        r.m.put_at(s, 0, "Q", sid)
+    ms = spec.get("methods", [])
+    for k, (mt, (ps, rs)) in enumerate(zip(r.members(n, len(ms), METHOD), ms)):
+        r.m.text(r.ptr(mt, METHOD, 0), "m%d" % k)
+        r.m.put_at(mt, 0, "H", k)
+        r.m.put_at(mt, 8, "Q", ps)
+        r.m.put_at(mt, 16, "Q", rs)
+
+
+def dup_enum(r, i, nid, spec):
+    n = r.node(i, nid, "a:E", ND_ENUM)
+    if spec.get("np"):
+        r.m.put_at(n, 36, "B", 1)
+        ps = r.m.comp(r.ptr(n, NODE, 5), spec["np"], (0, 1))
+        for k, p in enumerate(ps):
+            r.m.text(p, "T%d" % k)
+    es = r.members(n, spec.get("n", 1), ENUMERANT)
+    for k, e in enumerate(es):
+        r.m.put_at(e, 0, "H", k)
+        r.m.text(r.ptr(e, ENUMERANT, 0), "e%d" % k)
+
+
+def dup_node(a, b, kind="struct", extra=()):
+    # 2 nodes with id 0x7001 from specs a and b, then the struct specs in
+    # extra with ids 0x7011 and up.
+    def make():
+        r = Req(2 + len(extra))
+        mk = {"struct": dup_struct, "iface": dup_iface, "enum": dup_enum}[kind]
+        mk(r, 0, 0x7001, a)
+        mk(r, 1, 0x7001, b)
+        for k, s in enumerate(extra):
+            dup_struct(r, 2 + k, 0x7011 + k, s)
+        return r.bytes()
+    return make
+
+
+def fld(typ, dv=0, off=0, disc=0xFFFF):
+    return (typ, off, disc, dv)
+
+
 CASES = {
     "ref-group-enum": ref_group_enum,
     "list70-struct-is-enum": deep_list_kind(70),
@@ -939,6 +1271,10 @@ CASES = {
     "slot-type-eight-list": slot_ptrs("eight", None),
     "slot-value-text": slot_ptrs(None, "text"),
     "slot-value-eight-list": slot_ptrs(None, "eight"),
+    "text-default-struct": blob_default(12, "struct"),
+    "text-default-eight-list": blob_default(12, "eight"),
+    "data-default-struct": blob_default(13, "struct"),
+    "data-default-eight-list": blob_default(13, "eight"),
     "ann-type-text": ann_type("text"),
     "ann-type-eight-list": ann_type("eight"),
     "field-list-elem-text": list_elem("text", ND_STRUCT),
@@ -955,12 +1291,140 @@ CASES = {
     "json-field-name-ptr0struct": json_ann(field=("comp", JSON_NAME, "ptr0struct")),
     "json-field-flatten-ptr0text": json_ann(field=("comp", JSON_FLATTEN, "ptr0text"), flat=True),
     "json-field-flatten-void": json_ann(field=("comp", JSON_FLATTEN, "prefix"), flat=True),
+    # JsonCodec checks the field type of these annotations at each call.
+    "json-field-disc-data": json_ann(field=("comp", JSON_DISC, None)),
+    "json-field-base64-struct": json_ann(field=("comp", JSON_BASE64, None), flat=True),
+    "json-field-hex-struct": json_ann(field=("comp", JSON_HEX, None), flat=True),
     "json-node-anns-struct": json_ann(node=("struct",)),
     "json-node-disc-optname-struct": json_ann(node=("comp", JSON_DISC, "optname-struct")),
+    # The size walk of the load rejects this name before the options are read.
+    "json-node-disc-optname-oob": json_ann(node=("comp", JSON_DISC, "optname-oob")),
     "json-enumerant-anns-struct": json_ann(enumerant=("struct",)),
     "json-enumerant-name-valtext": json_ann(enumerant=("comp", JSON_NAME, "valtext")),
     "json-enumerant-name-null": json_ann(enumerant=("comp", JSON_NAME, None)),
     "generic-list-chain": generic_list_chain(3, 250),
+    # 1.6.1 builds the dependencies of a validated node and stops on a
+    # Type or AnyPointer kind it does not know. An annotation has none,
+    # and a field past group has neither type nor dependency.
+    "dep-field-tag": odd_slot(ND_STRUCT, "tag"),
+    "dep-field-list-tag": odd_slot(ND_STRUCT, "tag", lists=1),
+    "dep-field-any-kind": odd_slot(ND_STRUCT, "any"),
+    "dep-field-bind-tag": odd_slot(ND_STRUCT, "bind-tag"),
+    "dep-field-which2-tag": odd_slot(ND_STRUCT, "tag", which=2),
+    "dep-const-list-tag": odd_slot(ND_CONST, "tag", lists=1),
+    "dep-const-bind-any": odd_slot(ND_CONST, "bind-any"),
+    "dep-ann-tag": odd_slot(ND_ANN, "tag"),
+    "dep-super-bind-tag": iface_brand("super", "tag"),
+    "dep-param-bind-any": iface_brand("param", "any"),
+    "dep-result-bind-tag": iface_brand("result", "tag"),
+    # validate(Type) reads the brand of a struct, enum or interface type.
+    "brand-field-enum-eight-list": odd_slot(ND_STRUCT, "enum-eight"),
+    "brand-field-list-struct-text": odd_slot(ND_STRUCT, "struct-text", lists=1),
+    "brand-field-bind-enum-eight-list": odd_slot(ND_STRUCT, "bind-enum-eight"),
+    "brand-const-iface-text": odd_slot(ND_CONST, "iface-text"),
+    "brand-ann-enum-text": odd_slot(ND_ANN, "enum-text"),
+    "brand-ann-list-bind-struct-eight-list": odd_slot(ND_ANN, "bind-struct-eight", lists=1),
+    "brand-param-text": iface_brand("param", "text"),
+    "brand-result-eight-list": iface_brand("result", "eight"),
+    "brand-param-bind-enum-text": iface_brand("param", "enum-text"),
+    # Listed in load-161-gaps.tsv.
+    "brand-field-enum-eight-list-offset": odd_slot(ND_STRUCT, "enum-eight", dwords=0),
+    "brand-result-bind-int32": iface_brand("result", "int32"),
+    # A non-pointer type bound to a generic parameter. 1.6.1 prints the
+    # bound type after the check.
+    "bind-field-void": odd_slot(ND_STRUCT, "bind-void"),
+    "bind-field-float64": odd_slot(ND_STRUCT, "bind-float64"),
+    "bind-field-enum": odd_slot(ND_STRUCT, "bind-enum"),
+    "bind-const-list-uint16": odd_slot(ND_CONST, "bind-uint16", lists=1),
+    "bind-ann-bool": odd_slot(ND_ANN, "bind-bool"),
+    "bind-super-int8": iface_brand("super", "int8"),
+    "bind-param-enum": iface_brand("param", "enum"),
+    "bind-param-enum-brand": iface_brand("param", "enum-brand"),
+    "bind-param-enum-scopes0": iface_brand("param", "enum-scopes0"),
+    "bind-field-enum-bind-int16": odd_slot(ND_STRUCT, "bind-enum-bind-int16"),
+    "bind-field-enum-bind-text": odd_slot(ND_STRUCT, "bind-enum-bind-text"),
+    # Listed in load-161-gaps.tsv.
+    "bind-field-enum-bind-data": odd_slot(ND_STRUCT, "bind-enum-bind-data"),
+    # The node copy in 1.6.1 rejects a capability pointer anywhere in a
+    # node, after totalSize has passed every pointer.
+    "cap-nested-name": lambda: cap_slot("nested-name"),
+    "cap-param-name": lambda: cap_slot("param-name"),
+    "cap-implicit-name": lambda: cap_slot("implicit-name"),
+    "cap-ann-value": lambda: cap_slot("ann-value"),
+    "cap-ann-brand": lambda: cap_slot("ann-brand"),
+    "cap-ann-value-ptr": lambda: cap_slot("ann-value-ptr"),
+    "cap-file-params": lambda: cap_slot("file-params"),
+    "cap-then-oob": lambda: cap_slot("then-oob"),
+    # 2 nodes with 1 id. 1.6.1 keeps the first unless the second is newer
+    # and fails when the 2 are not compatible.
+    "dup-same": dup_node({"fields": [fld("int32")]}, {"fields": [fld("int32")]}),
+    "dup-newer": dup_node({"fields": [fld("int32")]},
+                          {"fields": [fld("int32"), fld("int32", off=1)]}),
+    "dup-older": dup_node({"fields": [fld("int32"), fld("int32", off=1)]},
+                          {"fields": [fld("int32")]}),
+    "dup-type-changed": dup_node({"fields": [fld("int32")]},
+                                 {"fields": [fld("int64")]}),
+    "dup-mixed": dup_node({"dw": 1, "pw": 1, "fields": [fld("int32")]},
+                          {"dw": 2, "pw": 0, "fields": [fld("int32")]}),
+    "dup-params-mixed": dup_node({"fields": [fld("int32"), fld("int32", off=1)]},
+                                 {"np": 1, "fields": [fld("int32")]}),
+    "dup-disc-pos": dup_node(
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=0), fld("int32", disc=1)]},
+        {"dc": 2, "do": 3, "fields": [fld("int32", disc=0), fld("int32", disc=1)]}),
+    "dup-field-disc": dup_node(
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=0), fld("int32", disc=1)]},
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=1), fld("int32", disc=0)]}),
+    "dup-field-to-union": dup_node(
+        {"fields": [fld("int32")]},
+        {"dc": 2, "do": 2, "fields": [fld("int32", disc=0), fld("int32", disc=1)]}),
+    "dup-field-pos": dup_node({"fields": [fld("int32")]},
+                              {"fields": [fld("int32", off=1)]}),
+    "dup-default": dup_node({"fields": [fld("int32", 1)]},
+                            {"fields": [fld("int32", 2)]}),
+    "dup-default-bool": dup_node({"fields": [fld("bool", 1)]},
+                                 {"fields": [fld("bool", 0)]}),
+    "dup-enum-type": dup_node({"fields": [fld("enum:7011")]},
+                              {"fields": [fld("enum:7012")]}),
+    "dup-struct-type": dup_node({"fields": [fld("struct:7011")]},
+                                {"fields": [fld("struct:7012")]}),
+    "dup-iface-type": dup_node({"fields": [fld("iface:7011")]},
+                               {"fields": [fld("iface:7012")]}),
+    "dup-list-type": dup_node({"fields": [fld("list-int32")]},
+                              {"fields": [fld("list-int64")]}),
+    "dup-text-to-data": dup_node({"fields": [fld("text")]},
+                                 {"fields": [fld("data")]}),
+    "dup-data-to-text": dup_node({"fields": [fld("data")]},
+                                 {"fields": [fld("text")]}),
+    "dup-bytes-to-data": dup_node({"fields": [fld("list-uint8")]},
+                                  {"fields": [fld("data")]}),
+    "dup-text-to-any": dup_node({"fields": [fld("text")]},
+                                {"fields": [fld("any")]}),
+    "dup-int-to-any": dup_node({"fields": [fld("int32")]},
+                               {"fields": [fld("any")]}),
+    "dup-text-to-data-older": dup_node(
+        {"fields": [fld("text"), fld("int32")]},
+        {"fields": [fld("data")]}),
+    "dup-group-id": dup_node({"fields": [fld("group:7011")]},
+                             {"fields": [fld("group:7012")]}),
+    "dup-group-to-slot": dup_node({"fields": [fld("group:7011")]},
+                                  {"fields": [fld("int32")]}),
+    "dup-list-to-struct": dup_node({"fields": [fld("list-int32")]},
+                                   {"fields": [fld("list-struct:7011")]}),
+    "dup-group-scope": dup_node({"group": 0x7011, "fields": [fld("int32")]},
+                                {"group": 0x7012, "fields": [fld("int32")]}),
+    "dup-to-group": dup_node({"fields": [fld("int32")]},
+                             {"group": 0x7011, "fields": [fld("int32")]}),
+    "dup-enum-newer": dup_node({"n": 1}, {"n": 2}, kind="enum"),
+    "dup-enum-mixed": dup_node({"n": 2}, {"n": 1, "np": 1}, kind="enum"),
+    "dup-iface-params": dup_node({"methods": [(0x7011, 0x7012)]},
+                                 {"methods": [(0x7013, 0x7012)]}, kind="iface"),
+    "dup-iface-results": dup_node({"methods": [(0x7011, 0x7012)]},
+                                  {"methods": [(0x7011, 0x7013)]}, kind="iface"),
+    "dup-iface-mixed": dup_node({"methods": [(0x7011, 0x7012)] * 2},
+                                {"supers": [0x7021],
+                                 "methods": [(0x7011, 0x7012)]}, kind="iface"),
+    "dup-iface-supers": dup_node({"supers": [0x7021, 0x7023]},
+                                 {"supers": [0x7022]}, kind="iface"),
 }
 
 
@@ -981,6 +1445,10 @@ LARGE = {
     "many-consts": many_nodes("consts", 64000),
     "many-structs": many_nodes("structs", 64000),
     "many-after-orphan": many_nodes("orphan", 256000),
+    "many-disc-groups": many_nodes("disc-groups", 40000),
+    "many-groups-40000": many_nodes("groups", 40000),
+    "pending-groups-dup": pending_groups(25000, True),
+    "pending-groups-plain": pending_groups(25000, False),
     # 1.6.1 loads the first and fails the second on the traversal limit.
     "ann-alias-json-3964": ann_alias(3964, 300),
     "ann-alias-json-3965": ann_alias(3965, 300),

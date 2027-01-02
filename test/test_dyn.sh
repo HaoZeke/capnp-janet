@@ -152,9 +152,10 @@ capnp encode -I"$INC" "$PARITY_SCHEMA" Parity <<< '(lF32 = [-0.0], lF64 = [-0.0]
 "$CLI" encode -I"$INC" "$PARITY_SCHEMA" Parity <<< '(lF32 = [-0.0], lF64 = [-0.0])' >"$TMP/negz_our.bin"
 cmp "$TMP/negz_ref.bin" "$TMP/negz_our.bin"
 
-# More than eight list elements forces both piece tables to grow. A
+# More than 64 list elements makes both length tables grow twice. A
 # failed growth must not free a block the list still owns.
-capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<'EOF'
+scores=$(seq -s ', ' 1 70)
+capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<EOF
 ( flag = false,
   tiny = 1,
   wide = 1,
@@ -162,7 +163,7 @@ capnp encode "$SCHEMA" Conform >"$TMP/grow.bin" <<'EOF'
   title = "t",
   blob = "b",
   inner = (n = 1, label = "l"),
-  buckets = [(name = "a", scores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])],
+  buckets = [(name = "a", scores = [$scores])],
   matrix = [["x"]],
   note = "n",
   meta = (rev = 1, comment = "c") )
@@ -414,6 +415,34 @@ cmp "$TMP/onetag-ref.bin" "$TMP/onetag-our.bin"
 capnp compile -o- "$TMP/bigconst.capnp" >"$TMP/bigconst.bin"
 "$BIN" repeat "$TMP/bigconst.bin" big 400
 
+# The load of a 4500000 word const and one evaluation of it each read
+# about 4500000 words, under the 8 Mi word limit apart but over it
+# together. capnp evaluates it from the copy SchemaLoader made at load.
+head -c 36000000 /dev/zero >"$TMP/blob4.bin"
+{
+  echo '@0xe4a8c0ffee2600b5;'
+  echo 'struct Box { d @0 :Data; }'
+  echo 'const box :Box = (d = embed "blob4.bin");'
+} >"$TMP/blobconst.capnp"
+capnp compile -o- "$TMP/blobconst.capnp" >"$TMP/blobconst.bin"
+capnp eval -obinary "$TMP/blobconst.capnp" box >"$TMP/blobconst-ref.bin"
+"$BIN" repeat "$TMP/blobconst.bin" box 2 "$TMP/blobconst-our.bin"
+cmp "$TMP/blobconst-ref.bin" "$TMP/blobconst-our.bin"
+rm -f "$TMP/blob4.bin" "$TMP/blobconst"*
+
+# capnp-eval reads the request it compiled with the 1 Gi word limit of
+# capnpc-c++, so a 9437184 word request loads, as it does in capnp.
+head -c 75497472 /dev/zero >"$TMP/blob9.bin"
+{
+  echo '@0xe4a8c0ffee2600b6;'
+  echo 'struct Root { n @0 :UInt32; }'
+  echo 'const blob :Data = embed "blob9.bin";'
+} >"$TMP/bigreq.capnp"
+echo '(n = 7)' | capnp convert text:binary "$TMP/bigreq.capnp" Root >"$TMP/bigreq-ref.bin"
+echo '(n = 7)' | "$CLI" convert text:binary "$TMP/bigreq.capnp" Root >"$TMP/bigreq-our.bin"
+cmp "$TMP/bigreq-ref.bin" "$TMP/bigreq-our.bin"
+rm -f "$TMP/blob9.bin" "$TMP/bigreq"*
+
 # A failed allocation during a load gives CAPNP_ERR_ALLOC or the same
 # result as the load without it, never a load that drops a rejection.
 "$BIN" oom-load "$TMP/request.bin" "$TMP/parity_req.bin" \
@@ -442,10 +471,38 @@ if command -v timeout >/dev/null; then
     "load-error:Exceeded message traversal limit.  See capnp::ReaderOptions."
 fi
 
+# A segment table that claims more words than the input holds is refused
+# before any node is read. 1.6.1 refuses each one too, but it reads later
+# segments lazily, so its error can name a pointer or the traversal limit
+# first, or "Premature EOF".
+for t in table first later; do
+  "$BIN" json-trip "$ROOT/test/fixtures/schema-damage/truncated-$t.frame" S '{}' "load-error:"
+done
+
 # A field whose union tag is neither slot nor group has no type for
 # 1.6.1 to validate, so a bad List element type under it still loads.
-"$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' '{}'
-"$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' '{}'
+# Field::getType of that field reaches KJ_UNREACHABLE, which the JSON
+# handler walk and the text codec both call.
+UNREACHABLE='Supposedly-unreachable branch executed.'
+"$BIN" json-trip "$CRAFTED/field-unknown-which-list-elem-eight-list.bin" S '{}' "error:$UNREACHABLE"
+"$BIN" json-trip "$CRAFTED/field-unknown-which-offset.bin" S '{}' "error:$UNREACHABLE"
+"$BIN" json-trip "$ROOT/test/fixtures/schema-damage/field-unknown-which.bin" All '{}' "error:$UNREACHABLE"
+for h in damage025-19cd8958704e damage003-67a702b13c8b damage003-936d82383684 damage059-e15dbd7d22bc; do
+  "$BIN" json-trip "$ROOT/test/fixtures/schema-damage/$h.bin" All '{}' "error:$UNREACHABLE"
+done
+# 1.6.1 reads the Text or Data default of a field on each get, so a
+# default it cannot read fails each call that gets the field.
+NONLIST='expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where'
+NONBYTE="expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where"
+"$BIN" json-trip "$CRAFTED/text-default-struct.bin" S '{}' '{}'
+"$BIN" json-trip "$CRAFTED/text-default-struct.bin" S '{"x":"a"}' "encode-error:$NONLIST text was expected."
+"$BIN" json-trip "$CRAFTED/text-default-eight-list.bin" S '{"x":"a"}' "encode-error:$NONBYTE text was expected."
+"$BIN" json-trip "$CRAFTED/data-default-struct.bin" S '{"x":[97]}' "encode-error:$NONLIST data was expected."
+"$BIN" json-trip "$CRAFTED/data-default-eight-list.bin" S '{}' '{}'
+"$BIN" json-trip "$ROOT/test/fixtures/schema-damage/text-default-damaged.bin" All '{"i32":5}' \
+  '{"v": null, "b": false, "i8": 0, "i16": 0, "i32": 5, "i64": "0", "u8": 0, "u16": 0, "u32": 0, "u64": "0", "f32": 0, "f64": 0, "e": "red", "un": {"none": null}, "g": {"p": "0", "q": 0}, "dflt": 42, "df": 1.5, "db": true, "de": "blue"}'
+"$BIN" json-trip "$ROOT/test/fixtures/schema-damage/text-default-damaged.bin" All '{"t":"x"}' "encode-error:$NONLIST text was expected."
+"$BIN" json-trip "$CRAFTED/data-default-eight-list.bin" S '{"x":[97]}' "encode-error:$NONBYTE data was expected."
 "$BIN" json-trip "$CRAFTED/field-ann-eight-base64.bin" S '{"d":"AQI="}' '{"d": "AQI="}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"d":[1,2]}' '{"d": [1, 2]}'
 "$BIN" json-trip "$CRAFTED/field-ann-ptr-name.bin" S '{"zz":[1,2]}' '{}'
@@ -471,6 +528,46 @@ done
 # $Json.flatten value is read as FlattenOptions whatever its union member.
 "$BIN" json-trip "$CRAFTED/json-enumerant-name-null.bin" S '{"e":"aa"}' error
 "$BIN" json-trip "$CRAFTED/json-field-flatten-void.bin" S '{"p_n":3,"e":"aa"}' '{"p_n": 3, "e": "aa"}'
+
+# JsonCodec in 1.6.1 checks the field of a $Json.discriminator, base64 or
+# hex annotation when it reads the annotation, in annotation order.
+B64_DATA="expected field.getType().isData(); only Data can be marked for base64 encoding"
+HEX_DATA="expected field.getType().isData(); only Data can be marked for hex encoding"
+"$BIN" json-trip "$CRAFTED/json-field-disc-data.bin" S '{"e":"aa"}' \
+  "error:expected fieldProto.isGroup(); only unions can have discriminator"
+"$BIN" json-trip "$CRAFTED/json-field-base64-struct.bin" S '{"e":"aa"}' "error:$B64_DATA"
+"$BIN" json-trip "$CRAFTED/json-field-hex-struct.bin" S '{"e":"aa"}' "error:$HEX_DATA"
+cat >"$TMP/jsonchk.capnp" <<'EOF'
+@0xe4a8c0ffee2600b5;
+using Json = import "/capnp/compat/json.capnp";
+struct B64Text { t @0 :Text $Json.base64; }
+struct HexList { l @0 :List(UInt8) $Json.hex; }
+struct HexAny { a @0 :AnyPointer $Json.hex; }
+struct B64Data { a @0 :Data $Json.base64; }
+struct Inner { x @0 :UInt32; }
+struct FlatThenB64 { p @0 :Inner $Json.flatten() $Json.base64; }
+struct B64ThenFlat { p @0 :Text $Json.base64 $Json.flatten(); }
+struct G(T) { a @0 :T $Json.base64; }
+struct UseGData { g @0 :G(Data); }
+struct UseGText { g @0 :G(Text); }
+struct Nested { n @0 :B64Text; }
+EOF
+for c in B64Text:B64_DATA HexList:HEX_DATA HexAny:HEX_DATA B64Data: \
+  FlatThenB64:B64_DATA B64ThenFlat:B64_DATA UseGData: UseGText:B64_DATA \
+  Nested:B64_DATA; do
+  want=${c##*:}
+  got=$(printf '{}\n' | "$CLI" convert -I"$INC" json:binary "$TMP/jsonchk.capnp" "${c%%:*}" 2>&1 >/dev/null || true)
+  if [ -n "$want" ]; then want="capnp-eval: ${!want}"; fi
+  if [ "$got" != "$want" ]; then
+    echo "jsonchk ${c%%:*}: got '$got', want '$want'" >&2
+    exit 1
+  fi
+done
+
+# Of 2 struct nodes with 1 id, 1.6.1 keeps the one with more fields,
+# whichever comes first.
+"$BIN" json-trip "$CRAFTED/dup-older.bin" S '{"f0":1,"f1":5}' '{"f0": 1, "f1": 5}'
+"$BIN" json-trip "$CRAFTED/dup-newer.bin" S '{"f0":1,"f1":5}' '{"f0": 1, "f1": 5}'
 
 # Members are checked for a duplicate name or code order in 1 pass.
 # 1.6.1 loads these requests, which hold 8000 fields, 8000 enumerants
@@ -575,6 +672,27 @@ if command -v python3 >/dev/null; then
   done
 fi
 
+# The same limit holds for 2 more hostile requests. In the first, 25000
+# structs share 1 id after 25000 groups that no struct scopes, and the
+# plain request gives each struct its own id. In the second, 40000 group
+# fields name missing groups under $Json.discriminator, and the plain
+# request leaves the annotation out. 1.6.1 loads all 4.
+if command -v python3 >/dev/null; then
+  for p in pending-groups-dup:pending-groups-plain \
+    many-disc-groups:many-groups-40000; do
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write ${p%%:*} \
+      "$TMP/flood.bin"
+    python3 "$ROOT/scripts/gen-schema-crafted.py" --write ${p##*:} \
+      "$TMP/plain.bin"
+    plain=$("$BIN" load-time "$TMP/plain.bin" 3)
+    flood=$("$BIN" load-time "$TMP/flood.bin" 3)
+    if ((flood > 4 * plain + 20000000)); then
+      echo "${p%%:*} took $flood ns against $plain ns for ${p##*:}" >&2
+      exit 1
+    fi
+  done
+fi
+
 # Each generic level below binds its parameter in 250 more lists.
 # A binding past 65535 lists fails the JSON walk like a spent binding
 # budget. 1.6.1 keeps a 16-bit list depth that wraps, and it cannot read
@@ -585,5 +703,43 @@ if command -v python3 >/dev/null; then
   "$BIN" json-trip "$TMP/wrap.bin" R '{}' \
     "error:too many generic type bindings for JSON; typeName = g:S262"
 fi
+
+# A value nested k source levels in an annotation, a field annotation, a
+# field default and a const. 1.6.1 reads the request with the default
+# ReaderOptions and loads it into SchemaLoader: the first k of each pair
+# loads, and the second fails the nesting limit of 64. `capnp encode`
+# compiles in-process with no limit, and capnp-eval encodes the deeper one
+# with the same bytes.
+nested() {
+  local v="(x = 1)" i
+  for ((i = 1; i < $1; i++)); do v="(n = $v)"; done
+  printf '%s' "$v"
+}
+for p in ann:59 fieldann:58 default:59 const:60; do
+  site=${p%%:*}
+  for k in ${p##*:} $((${p##*:} + 1)); do
+    v=$(nested "$k")
+    {
+      printf '@0xd4c4b1d9b1c0a2f0;\nstruct N {\n  n @0 :N;\n  x @1 :Int32;\n}\n'
+      printf 'annotation deep(*) :N;\n'
+      case $site in
+        ann) printf 'struct T $deep(%s) {\n  f @0 :N;\n}\n' "$v" ;;
+        fieldann) printf 'struct T {\n  f @0 :N $deep(%s);\n}\n' "$v" ;;
+        default) printf 'struct T {\n  f @0 :N = %s;\n}\n' "$v" ;;
+        const) printf 'struct T {\n  f @0 :N;\n}\nconst c :N = %s;\n' "$v" ;;
+      esac
+    } >"$TMP/nest.capnp"
+    capnp compile -o- "$TMP/nest.capnp" >"$TMP/nest.bin"
+    if ((k == ${p##*:})); then
+      "$BIN" json-trip "$TMP/nest.bin" T '{"f":{"x":2}}' '{"f": {"x": 2}}'
+    else
+      "$BIN" json-trip "$TMP/nest.bin" T '{}' \
+        "load-error:expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested."
+      echo '(f = (x = 2))' | capnp encode "$TMP/nest.capnp" T >"$TMP/nest.ref"
+      echo '(f = (x = 2))' | "$CLI" encode "$TMP/nest.capnp" T >"$TMP/nest.out"
+      cmp "$TMP/nest.ref" "$TMP/nest.out"
+    fi
+  done
+done
 
 echo "ok dyn"

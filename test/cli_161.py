@@ -11,20 +11,35 @@ kj exception in `capnp`, whose text carries C++ source lines and a stack;
 they compare stdout and the exit status, and capnp-eval's stderr must
 contain the listed token. "uncaught" cases record the "<location>: failed:
 <description>" line of that exception, which capnp-eval must print after
-"capnp-eval: ", with the error blocks of earlier messages before it. The exit status is the number of failing cases.
+"capnp-eval: ", with the error blocks of earlier messages before it.
+"warning" cases record the "*** WARNING ***" block of the format check,
+which capnp-eval's stderr must start with, or an empty block; they also
+compare stdout and the exit status. "usage" cases record the usage error
+of `capnp`, with the program name it was run as changed to "capnp-eval",
+and compare like "exact" cases. "repeat" cases are packed streams on
+which `capnp` writes the same message and error block without end; the
+first REPEAT_CAP bytes of each stream are recorded. capnp-eval must end
+with a nonzero status, its stdout must be a nonempty prefix of the recorded
+one, and its stderr must be a prefix of the recorded one followed by a last
+line that contains the listed token. The exit status is the number of
+failing cases.
 """
 import difflib
 import json
 import os
+import selectors
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "test", "fixtures", "cli-161")
 SCHEMA = os.path.join(FIX, "root.capnp")
 ANN = os.path.join(FIX, "ann.capnp")
 EXPECTED = os.path.join(FIX, "expected.json")
+REPEAT_CAP = 4096
 
 
 def frame(*words):
@@ -53,8 +68,8 @@ CASES = [
      b"(data = `abc\n)", None),
     ("text-backtick-empty", "exact", ["encode", SCHEMA, "Root"],
      b"(text = `\n)", None),
-    ("text-backtick-unclosed", "status", ["encode", SCHEMA, "Root"],
-     b"(text = `abc)", "("),
+    ("text-backtick-unclosed", "uncaught", ["encode", SCHEMA, "Root"],
+     b"(text = `abc)", None),
     ("json-data-string-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
      b'{"data": ["a", 7, "bb"]}', None),
     ("json-data-other-elements", "exact", ["convert", "json:binary", SCHEMA, "Root"],
@@ -165,6 +180,18 @@ CASES += [
      ["convert", "--quiet", "binary:json", SCHEMA, "Root"], frame(1 << 32), None),
     ("packed-truncated", "status", ["convert", "--quiet", "packed:json", SCHEMA, "Root"],
      b"\x10\x01\x00", "premature EOF"),
+    ("packed-repeat-zero-run", "repeat", ["convert", "--quiet", "packed:text", SCHEMA, "Root"],
+     b"\x00\x01", "the next message would repeat this one"),
+    ("packed-repeat-zero-run-binary", "repeat",
+     ["convert", "--quiet", "packed:binary", SCHEMA, "Root"],
+     b"\x00\x01", "the next message would repeat this one"),
+    ("packed-repeat-literal-run", "repeat",
+     ["convert", "--quiet", "packed:json", SCHEMA, "Root"],
+     b"\xff" + b"\x00\x00\x00\x00\x01\x00\x00\x00" + b"\x01" + bytes(range(1, 9)),
+     "the next message would repeat this one"),
+    ("packed-repeat-second-message", "repeat",
+     ["convert", "--quiet", "packed:text", SCHEMA, "Root"],
+     b"\x10\x01\x00\x00\x00\x00\x00\x01", "the next message would repeat this one"),
     ("flat-list-root", "exact", ["convert", "--quiet", "flat:json", SCHEMA, "Root"],
      struct.pack("<Q", 1), None),
     ("eval-index", "exact", ["eval", SCHEMA, "nums[1]"], b"", None),
@@ -385,10 +412,191 @@ for _name, _text in [
     CASES.append(("json-fatal-" + _name, "uncaught",
                   ["convert", "json:binary", ANN, "Tagged"], _text, None))
 
+# The compiler lexer fails past 64 levels of tokens, an operator or name
+# inside 64 parentheses included, and then returns no tokens. 63 levels
+# lex, and the empty value is a recoverable parse error.
+for _n, _mode in [(63, "exact"), (64, "uncaught"), (65, "uncaught")]:
+    CASES.append(("text-lex-empty-leaf-%d" % _n, _mode, ENCODE,
+                  b"(child = " * _n + b")" * _n, None))
+def _pack(data):
+    out = b""
+    for i in range(0, len(data), 8):
+        w = data[i:i + 8]
+        tag = sum(1 << k for k in range(8) if w[k])
+        out += bytes([tag]) + bytes(b for b in w if b)
+        if tag in (0, 0xff):
+            out += b"\0"
+    return out
+
+
+# The format check on the first read buffer. A root struct of 1000 data
+# words is the wrong type for Root, and also lexes as a 1-segment binary
+# frame. A segment count of 257 is implausible for binary.
+_WIDE = struct.pack("<QQ", 1000 << 32, 0)
+_WIDE_FAR = struct.pack("<QQ", 0x100 | (1000 << 32), 0)
+for _name, _fmt, _data, _quiet in [
+    ("flat-wrong-type-binary", "flat", _WIDE, False),
+    ("flat-wrong-type", "flat", _WIDE_FAR, False),
+    ("flat-packed-wrong-type-packed", "flat-packed", _pack(_WIDE), False),
+    ("flat-implausible", "flat", struct.pack("<QQ", 0x0001000120000000, 0),
+     False),
+    ("binary-implausible-flat", "binary",
+     struct.pack("<QQ", 5 << 32, 0x001c000a67000000) + b"\0" * 40, False),
+    ("quiet", "flat", _WIDE, True),
+]:
+    CASES.append(("format-warning-" + _name, "warning",
+                  ["convert"] + (["--quiet"] if _quiet else []) +
+                  [_fmt + ":text", SCHEMA, "Root"], _data, None))
+# 2^21 runs of 256 zero words unpack to 1 segment of 2^29 words, 1 more
+# than a segment may hold. Recording touches 4 GiB in capnp.
+CASES.append(("flat-packed-segment-too-large", "uncaught",
+              ["convert", "flat-packed:binary"], b"\0\xff" * (1 << 21), None))
+# flat-packed input is sized by computeUnpackedSizeInWords before it is
+# unpacked, and a too short result fails the first read. The checks on a
+# tag at the end print 2 pointers, so only their text is compared. Without
+# --quiet, the format check rejects input that starts with a full word.
+FLAT_PACKED = ["convert", "flat-packed:text", SCHEMA, "Root"]
+for _name, _mode, _loud, _data, _token in [
+    ("text", "uncaught", "uncaught", b'(u8 = 1, text = "hi")', None),
+    ("ascii", "uncaught", "uncaught", b"hello world\n" * 4, None),
+    ("short-run", "uncaught", "usage",
+     b"\xff" + b"\1" * 8 + b"\2" + b"\1" * 8, None),
+    ("zero-tag-last", "status", "status", b"\0",
+     "capnp/serialize-packed.c++:493: failed: expected ptr < end ["),
+    ("full-tag-last", "status", "usage", b"\xff" + b"\1" * 8,
+     "capnp/serialize-packed.c++:496: failed: expected ptr < end ["),
+]:
+    CASES.append(("flat-packed-invalid-" + _name, _loud, FLAT_PACKED, _data,
+                  _token))
+    CASES.append(("flat-packed-invalid-quiet-" + _name, _mode,
+                  FLAT_PACKED[:1] + ["--quiet"] + FLAT_PACKED[1:], _data,
+                  _token))
+# A canonical message needs 1 word; `capnp` checks the empty one it reads
+# from a shorter input.
+CASES.append(("canonical-short", "uncaught",
+              ["convert", "--quiet", "canonical:text", SCHEMA, "Root"], b"\1\2",
+              None))
+for _name, _text in [
+    ("unclosed", b"(u8 = 1"),
+    ("extra-close", b"(u8 = 1))"),
+    ("blank", b"  \n"),
+]:
+    CASES.append(("text-lex-" + _name, "uncaught", ENCODE, _text, None))
+# Input that cannot be in the requested format is a usage error, which
+# names the format guessed from the first read buffer.
+for _name, _args, _data in [
+    ("text-assignment", ENCODE, b"u8 = 1"),
+    ("text-json", ["convert", "text:binary", SCHEMA, "Root"], b'{"u8": 1}'),
+    ("text-packed", ["convert", "text:binary", SCHEMA, "Root"], b"\xff" * 8),
+    ("text-no-guess", ["convert", "text:binary", SCHEMA, "Root"],
+     b"\xff\xff\xff\x7f" + b"\x01\x7f" * 40),
+    ("json-array", FROM_JSON, b"[1]"),
+    ("json-number", FROM_JSON, b"5"),
+    ("json-string", FROM_JSON, b'"x"'),
+    ("json-null", FROM_JSON, b"null"),
+    ("json-text", FROM_JSON, b"(u8 = 1)"),
+]:
+    CASES.append(("format-impossible-" + _name, "usage", _args, _data, None))
+# Without --quiet, the first read for the format check fails on empty
+# input.
+for _name, _args in [
+    ("encode", ENCODE),
+    ("json", FROM_JSON),
+    ("decode", ["decode", SCHEMA, "Root"]),
+    ("binary", ["convert", "binary:text", SCHEMA, "Root"]),
+    ("packed", ["convert", "packed:json", SCHEMA, "Root"]),
+]:
+    CASES.append(("empty-input-" + _name, "uncaught", _args, b"", None))
+# A bare name, member, application, import or embed in a value goes to
+# the resolver of TextCodec, which throws.
+for _name, _text in [
+    ("enum-unknown", b"(color = pink)"),
+    ("bool-word", b"(b = yes)"),
+    ("enum-void", b"(color = void)"),
+    ("member", b"(color = foo.bar)"),
+    ("absolute", b"(color = .Foo)"),
+    ("application", b"(u8 = f(1))"),
+    ("import", b'(u8 = import "x")'),
+    ("embed", b'(data = embed "x")'),
+    ("embed-member", b'(text = embed "x".y)'),
+    ("list-element", b"(ints = [x])"),
+    ("nested", b"(child = (u8 = x))"),
+    ("after-unknown-field", b"(nope = 1, u8 = x)"),
+    ("second-message", b"(u8 = 1)\n(u8 = x)"),
+]:
+    CASES.append(("text-extern-" + _name, "uncaught", ENCODE, _text, None))
+# TextCodec requires the root expression to take every token.
+for _name, _text in [
+    ("name", b"(u8 = 1) x"),
+    ("number", b"(u8 = 1) 5"),
+    ("after-bad-value", b"(u8 = x) y"),
+    ("after-parse-error", b"(u8: 1) x"),
+    ("second-message", b"(u8 = 1)\n(u8 = 2) zz"),
+]:
+    CASES.append(("text-extra-" + _name, "uncaught", ENCODE, _text, None))
+QUIET_TEXT = ["convert", "--quiet", "text:binary", SCHEMA, "Root"]
+CASES += [
+    ("text-quiet-extra", "uncaught", QUIET_TEXT, b"u8 = 1", None),
+    ("text-quiet-number", "exact", QUIET_TEXT, b"5", None),
+    ("text-quiet-name", "exact", QUIET_TEXT, b"x", None),
+    ("text-quiet-string", "exact", QUIET_TEXT, b'"a"', None),
+    ("text-quiet-list", "exact", QUIET_TEXT, b"[1]", None),
+]
+# ParseListItems reports a parse error from the parser's best position,
+# 1 past the furthest token it looked at, to the end of the item.
+for _name, _text in [
+    ("colon", b"(u8: 1)"),
+    ("three-values", b"(u8 = 1 2 3)"),
+    ("name-name", b"(x y = 1)"),
+    ("negative", b"(u8 = 1 -2)"),
+    ("operator", b"(u8 = 1 -- 2)"),
+    ("string", b'(u8 = 1 "a" 3)'),
+    ("bytes", b'(u8 = 1 0x"ab" 3)'),
+    ("group", b"(u8 = 1 [2] 3)"),
+    ("float", b"(u8 = 1 1.5e-3 x)"),
+    ("comment", b"(u8 = 1 # c\n 2 3)"),
+    ("list-item", b"(ints = [1, 2 3 4])"),
+    ("nested", b"(child = (u8: 1))"),
+]:
+    CASES.append(("text-span-" + _name, "exact", ENCODE, _text, None))
+
 
 def run(argv, stdin):
     p = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
+
+
+def run_capped(argv, stdin, cap=REPEAT_CAP, timeout=10):
+    """The first `cap` bytes of each stream; the process is killed once both
+    reach it or after `timeout` seconds. The status is None when killed."""
+    with tempfile.TemporaryFile() as out_tmp, tempfile.TemporaryFile() as err_tmp:
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+        p.stdin.write(stdin)
+        p.stdin.close()
+        bufs = {p.stdout: out_tmp, p.stderr: err_tmp}
+        sel = selectors.DefaultSelector()
+        for s in bufs:
+            sel.register(s, selectors.EVENT_READ)
+        deadline = time.monotonic() + timeout
+        killed = False
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0 or all(f.tell() >= cap for f in bufs.values()):
+                p.kill()
+                killed = True
+                break
+            for key, _ in sel.select(left):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                else:
+                    bufs[key.fileobj].write(chunk)
+        rc = p.wait()
+        out_tmp.seek(0)
+        err_tmp.seek(0)
+        so, se = out_tmp.read(cap), err_tmp.read(cap)
+    return (None if killed else rc), so, se.decode("utf-8", "replace")
 
 
 def uncaught_line(stderr):
@@ -398,18 +606,52 @@ def uncaught_line(stderr):
     return head + "capnp-eval: " + tail.splitlines()[0] + "\n"
 
 
+def warning_block(stderr):
+    end = "*** END WARNING ***\n"
+    if not stderr.startswith("*** WARNING ***\n") or end not in stderr:
+        return ""
+    return stderr[:stderr.index(end) + len(end)]
+
+
 def record(capnp):
     out = {}
     for name, mode, args, stdin, _ in CASES:
+        if mode == "repeat":
+            rc, so, se = run_capped([capnp] + args, stdin)
+            if rc is not None:
+                raise SystemExit("%s: capnp ended with status %d" % (name, rc))
+            out[name] = {"ok": False, "stdout": so.hex(), "stderr": se}
+            continue
         rc, so, se = run([capnp] + args, stdin)
         if mode == "status":
             se = ""
         elif mode == "uncaught":
             se = uncaught_line(se)
+        elif mode == "warning":
+            se = warning_block(se)
+        elif mode == "usage":
+            se = se.replace(capnp + " " + args[0], "capnp-eval " + args[0])
         out[name] = {"ok": rc == 0, "stdout": so.hex(), "stderr": se}
     with open(EXPECTED, "w") as f:
         json.dump(out, f, indent=1, sort_keys=True)
         f.write("\n")
+
+
+def check_repeat(cli, args, stdin, token, e):
+    rc, so, se = run_capped([cli] + args, stdin)
+    if rc is None:
+        return ["did not end"]
+    why = []
+    if rc == 0:
+        why.append("exit status 0, 1.6.1 repeats without end")
+    if not so or not bytes.fromhex(e["stdout"]).startswith(so):
+        why.append("stdout is not a nonempty prefix of the 1.6.1 stdout")
+    head, _, last = se.rstrip("\n").rpartition("\n")
+    if token not in last:
+        why.append("last stderr line does not name %r: %r" % (token, last))
+    if head and not e["stderr"].startswith(head + "\n"):
+        why.append("stderr before the last line is not a prefix of the 1.6.1 stderr")
+    return why
 
 
 def compare(build):
@@ -423,16 +665,24 @@ def compare(build):
             fails += 1
             continue
         e = exp[name]
+        if mode == "repeat":
+            why = check_repeat(cli, args, stdin, token, e)
+            if why:
+                print("FAIL %s: %s" % (name, "; ".join(why)))
+                fails += 1
+            continue
         rc, so, se = run([cli] + args, stdin)
         why = []
         if (rc == 0) != e["ok"]:
             why.append("exit status %d, 1.6.1 %s" % (rc, "0" if e["ok"] else "nonzero"))
         if so.hex() != e["stdout"]:
             why.append("stdout differs")
-        if mode in ("exact", "uncaught") and se != e["stderr"]:
+        if mode in ("exact", "uncaught", "usage") and se != e["stderr"]:
             diff = list(difflib.unified_diff(
                 e["stderr"].splitlines(), se.splitlines(), "1.6.1", "capnp-eval", lineterm=""))
             why.append("stderr differs:\n" + "\n".join(diff[:24]))
+        if mode == "warning" and warning_block(se) != e["stderr"]:
+            why.append("warning differs: %r" % warning_block(se))
         if mode == "status" and token not in se:
             why.append("stderr does not name %r: %r" % (token, se))
         if why:

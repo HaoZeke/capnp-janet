@@ -301,6 +301,29 @@ test_list_evolution = executable(
 )
 test('list_evolution', test_list_evolution)
 
+test_builder_edit = executable(
+  'test_builder_edit',
+  'test/test_builder_edit.c',
+  include_directories: test_inc,
+  dependencies: capnp_janet_dep,
+)
+test('builder_edit', test_builder_edit)
+
+# Linked from the objects so the test can fail the allocator calls.
+test_builder_edit_fail = executable(
+  'test_builder_edit_fail',
+  'test/test_builder_edit_fail.c',
+  objects: capnp_janet_lib.extract_all_objects(recursive: true),
+  include_directories: [inc, test_inc],
+  dependencies: [threads],
+  link_args: [
+    '-Wl,--wrap=calloc',
+    '-Wl,--wrap=malloc',
+    '-Wl,--wrap=realloc',
+  ],
+)
+test('builder_edit_fail', test_builder_edit_fail)
+
 test_multiseg = executable(
   'test_multiseg',
   'test/test_multiseg.c',
@@ -314,7 +337,7 @@ test_canonical = executable(
   'test_canonical',
   'test/test_canonical.c',
   include_directories: test_inc,
-  dependencies: capnp_janet_dep,
+  dependencies: [capnp_janet_dep, threads],
 )
 test(
   'canonical',
@@ -381,6 +404,13 @@ test_struct_list_view = executable(
 )
 test('struct_list_view', test_struct_list_view)
 
+test_handle_alias = executable(
+  'test_handle_alias',
+  'test/test_handle_alias.c',
+  dependencies: capnp_janet_dep,
+)
+test('handle_alias', test_handle_alias)
+
 # Documented programs. They exercise the public headers and exit non-zero
 # when a read-back disagrees with the value just written, or when the
 # segment sizes disagree with the usage guide.
@@ -416,6 +446,22 @@ if python3.found()
     ],
     depends: [example_hello, example_wire_tour],
     workdir: meson.project_source_root(),
+  )
+endif
+
+# The library sources build under Clang with no warning, whichever
+# compiler this build uses.
+clang = find_program('clang', required: false)
+if clang.found() and host_machine.system() != 'windows'
+  test(
+    'clang_warnings',
+    clang,
+    args: [
+      '-fsyntax-only', '-std=c11', '-Wall', '-Wextra', '-Werror',
+      '-D_FILE_OFFSET_BITS=64', '-DCAPNP_JANET_BUILDING',
+      '-I' + (meson.project_source_root() / 'include'),
+      lib_sources,
+    ],
   )
 endif
 
@@ -488,14 +534,15 @@ test(
   timeout: 180,
 )
 
-# Linked from the objects so the test can count capnp_list_get_struct.
+# Linked from the objects so the test can count capnp_list_get_struct
+# and calloc.
 test_schema_parity = executable(
   'test_schema_parity',
   'test/test_schema_parity.c',
   objects: capnp_janet_lib.extract_all_objects(recursive: true),
   include_directories: [inc, test_inc],
   dependencies: [threads],
-  link_args: ['-Wl,--wrap=capnp_list_get_struct'],
+  link_args: ['-Wl,--wrap=capnp_list_get_struct', '-Wl,--wrap=calloc'],
 )
 test(
   'schema_parity',
@@ -579,6 +626,14 @@ if bash.found()
       'CAPNP_JANET_NEED_MODULE': janet_dep.found() ? '1' : '',
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
+  )
+  test(
+    'codegen_stream',
+    bash,
+    args: [meson.project_source_root() / 'test/test_codegen_stream.sh'],
+    depends: [capnpc_janet],
+    workdir: meson.project_source_root(),
+    env: {'CAPNP_JANET_BUILD': meson.project_build_root()},
   )
   test(
     'list_bytes',
@@ -675,6 +730,7 @@ if bash.found()
     args: [meson.project_source_root() / 'test/test_eval.sh'],
     depends: [capnp_eval],
     workdir: meson.project_source_root(),
+    timeout: 90,
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
@@ -688,6 +744,25 @@ if bash.found()
     # 24 s and 56 s alone on debug pixi builds on 2 machines.
     # 180 s covers a parallel CI run.
     timeout: 180,
+    env: {
+      'CAPNP_JANET_BUILD': meson.project_build_root(),
+    },
+  )
+  read_guard_deps = [capnp_eval, capnpc_janet, dump_request]
+  if host_machine.system() == 'linux'
+    read_guard_deps += shared_module(
+      'read_guard_shim',
+      'test/read_guard_shim.c',
+      dependencies: libdl,
+      override_options: ['b_sanitize=none'],
+    )
+  endif
+  test(
+    'read_guard',
+    bash,
+    args: [meson.project_source_root() / 'test/test_read_guard.sh'],
+    depends: read_guard_deps,
+    workdir: meson.project_source_root(),
     env: {
       'CAPNP_JANET_BUILD': meson.project_build_root(),
     },
@@ -817,6 +892,15 @@ test(
   timeout: 120,
 )
 
+test_rpc_flow = executable(
+  'test_rpc_flow',
+  'test/test_rpc_flow.c',
+  dependencies: capnp_janet_dep,
+  include_directories: test_inc,
+  c_args: ['-D_POSIX_C_SOURCE=200809L'],
+)
+test('rpc_flow', test_rpc_flow)
+
 test_transport = executable(
   'test_transport',
   'test/test_transport.c',
@@ -925,6 +1009,25 @@ if cpp_ok and capnp_rpc_dep.found() and capnp_tool.found() and capnpc_cpp.found(
     override_options: ['cpp_std=c++17'],
   )
 
+  flow_peer = executable(
+    'flow_peer',
+    ['interop' / 'flow_peer.c++', adder_cpp],
+    dependencies: capnp_rpc_dep,
+    override_options: ['cpp_std=c++17'],
+  )
+
+  test(
+    'rpc_flow_peer',
+    bash,
+    args: [
+      meson.project_source_root() / 'test/test_rpc_flow_peer.sh',
+      flow_peer.full_path(),
+      test_rpc_flow.full_path(),
+    ],
+    depends: [flow_peer, test_rpc_flow],
+    timeout: 120,
+  )
+
   rpc_client_c = executable(
     'rpc_client_c',
     'interop' / 'rpc_client.c',
@@ -995,6 +1098,8 @@ if bash.found()
     test_packed,
     test_lists,
     test_list_evolution,
+    test_builder_edit,
+    test_builder_edit_fail,
     test_multiseg,
     test_canonical,
     test_list_depth,

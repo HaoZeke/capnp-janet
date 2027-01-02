@@ -24,18 +24,15 @@
  * system allocator, so it stays out. The other checks still run. */
 #else
 #include <dlfcn.h>
-/* The text and JSON encoders grow their piece lists with malloc.
- * Fail the second 128-byte malloc, which is the size array of the
- * 8-to-16 growth, and count every block handed out while armed. */
+/* The text and JSON encoders keep the lengths of up to 16 pieces in
+ * place, then in a heap array of 64 bytes that realloc doubles. Fail the
+ * first realloc of a block to 128 bytes, which is the 64-to-128 growth,
+ * and count every block handed out while armed. */
 static void *(*real_malloc)(size_t);
 static void (*real_free)(void *);
 static void *(*real_realloc)(void *, size_t);
 static int hook_ready;
 static int grow_arm;
-/* malloc is a compiler builtin. A plain int is not a visible side
- * effect of the call, so an optimizing build deletes the store that
- * tells malloc this realloc is a fresh buffer. */
-static volatile int in_realloc;
 static int seen128;
 static int double_free;
 static int track_fail;
@@ -103,12 +100,6 @@ void *malloc(size_t n) {
     return NULL;
   if (oom_countdown > 0 && --oom_countdown == 0)
     return NULL;
-  /* realloc(NULL, n) is a fresh buffer, not a piece-list growth. */
-  if (grow_arm && !in_realloc && n == 128) {
-    seen128++;
-    if (seen128 == 2)
-      return NULL;
-  }
   r = real_malloc(n);
   if (grow_arm && r)
     push_ptr(&livep, &nlive, &clive, r);
@@ -132,16 +123,13 @@ void free(void *p) {
 void *realloc(void *p, size_t n) {
   void *r;
   int was;
-  if (!p) {
-    void *fresh;
-    in_realloc = 1;
-    fresh = malloc(n);
-    in_realloc = 0;
-    return fresh;
-  }
+  if (!p)
+    return malloc(n);
   if (!hook_ready || !real_realloc)
     return NULL;
   if (oom_countdown > 0 && --oom_countdown == 0)
+    return NULL;
+  if (grow_arm && n == 128 && ++seen128 == 1)
     return NULL;
   was = grow_arm && take_live(p);
   r = real_realloc(p, n);
@@ -859,8 +847,9 @@ static int cmd_grow(const char *req, const char *msg_path) {
 }
 
 /* Evaluates the same struct const count times on one loader. Every result
- * must equal the first. */
-static int cmd_repeat(const char *req, const char *expr, const char *count) {
+ * must equal the first, which is written to out when out is not NULL. */
+static int cmd_repeat(const char *req, const char *expr, const char *count,
+                      const char *out_path) {
   capnp_dyn_t *d = NULL;
   uint8_t *buf = NULL, *first = NULL;
   size_t len = 0, fn = 0;
@@ -890,6 +879,8 @@ static int cmd_repeat(const char *req, const char *expr, const char *count) {
     free(out);
   }
   rc = first ? 0 : 1;
+  if (first && out_path && write_file(out_path, first, fn))
+    rc = 1;
 done:
   free(first);
   capnp_dyn_free(d);
@@ -1060,8 +1051,17 @@ static int cmd_json_trip(const char *req, const char *type, const char *json,
     fprintf(stderr, "%s: decode of %s failed: %s\n", req, json, capnp_dyn_error(d));
     goto done;
   }
-  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK ||
-      capnp_dyn_encode_json(d, type, &root, &text, &tn) != CAPNP_OK)
+  if (capnp_message_from_flat(&m, msg, mn) != CAPNP_OK || capnp_root(&m, &root) != CAPNP_OK)
+    goto done;
+  drc = capnp_dyn_encode_json(d, type, &root, &text, &tn);
+  if (strncmp(want, "encode-error:", 13) == 0) {
+    rc = drc == CAPNP_OK || strcmp(capnp_dyn_error(d), want + 13) != 0;
+    if (rc)
+      fprintf(stderr, "%s: encode of %s gave rc %d \"%s\", want %s\n", req, json,
+              drc, drc == CAPNP_OK ? "" : capnp_dyn_error(d), want);
+    goto done;
+  }
+  if (drc != CAPNP_OK)
     goto done;
   rc = tn != strlen(want) || memcmp(text, want, tn) != 0;
   if (rc)
@@ -1166,7 +1166,9 @@ int main(int argc, char **argv) {
   if (argc == 4 && strcmp(argv[1], "disc") == 0)
     return cmd_disc(argv[2], argv[3]);
   if (argc == 5 && strcmp(argv[1], "repeat") == 0)
-    return cmd_repeat(argv[2], argv[3], argv[4]);
+    return cmd_repeat(argv[2], argv[3], argv[4], NULL);
+  if (argc == 6 && strcmp(argv[1], "repeat") == 0)
+    return cmd_repeat(argv[2], argv[3], argv[4], argv[5]);
   fprintf(stderr, "usage: test_dyn <mode> ...\n");
   return 2;
 }
