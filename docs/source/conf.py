@@ -28,7 +28,6 @@ html_extra_path = [
     "robots.txt",
     "404.html",
     "_headers",
-    "_routes.json",
     "capnp-janet-badge.svg",
     "capnp-janet-badge-light.svg",
     "capnp-janet-shield.svg",
