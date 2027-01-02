@@ -9,6 +9,16 @@
   border: 1px solid #fed7aa;
   box-shadow: 0 1px 0 rgba(194, 65, 12, 0.06);
 }
+/* The banner shows the name in large letters. The title of the page stays there for screen readers. */
+h1:has(+ .cj-hero) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 html.dark .cj-hero {
   background:
     radial-gradient(120% 80% at 0% 0%, rgba(234, 88, 12, 0.22), transparent 55%),

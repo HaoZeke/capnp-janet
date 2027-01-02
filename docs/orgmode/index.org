@@ -8,7 +8,7 @@
      <div class="cj-hero-brand">
        <img class="cj-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
        <div>
-         <p class="cj-hero-name">capnp-janet</p>
+         <p class="cj-hero-name" aria-hidden="true">capnp-janet</p>
        </div>
      </div>
      <p class="cj-hero-tagline">Native Cap&rsquo;n Proto runtime for Janet, plus a standalone C library embedders can link without the Janet VM. Packed and canonical codecs, dynamic reflection, <code>capnpc-janet</code>, and RPC support.</p>
